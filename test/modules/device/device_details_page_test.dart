@@ -9,6 +9,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
@@ -31,6 +32,7 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/modules/device/device_details_page.dart';
 import 'package:thingsboard_democloud_app/modules/main/navigation_page.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
@@ -772,6 +774,45 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Production Chiller A'), findsWidgets);
+    });
+
+    testWidgets('header card shows live label, metric count and tonal tiles', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('device-header-card')), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('device-header-live-label')))
+            .data,
+        'Live',
+      );
+      final count = tester.widget<TbAnimatedNumber>(
+        find.byKey(const Key('device-header-metric-count')),
+      );
+      expect(count.value, 2);
+
+      Color tileColor(String key) {
+        final box = tester.widget<Container>(
+          find
+              .descendant(
+                of: find.byKey(ValueKey<String>('metric-$key')),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        return (box.decoration! as BoxDecoration).color!;
+      }
+
+      final status = TbStatusColors.light();
+      final scheme = tbLightTheme().colorScheme;
+      expect(find.byType(TbTelemetryTile), findsNWidgets(2));
+      expect(tileColor('temperature'), status.warningContainer);
+      expect(tileColor('flowRate'), scheme.tertiaryContainer);
+      expect(find.text('7.4'), findsWidgets);
+      expect(find.text('120.5'), findsWidgets);
     });
 
     testWidgets(

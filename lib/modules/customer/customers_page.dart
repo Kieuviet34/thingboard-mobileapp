@@ -291,6 +291,10 @@ class _CustomerListCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // Sub-customers get the secondary tone, top-level customers primary.
+    final (tileBg, tileFg) = customer.parentCustomerId != null
+        ? (scheme.secondaryContainer, scheme.onSecondaryContainer)
+        : (scheme.primaryContainer, scheme.onPrimaryContainer);
 
     return Semantics(
       button: true,
@@ -307,21 +311,34 @@ class _CustomerListCard extends StatelessWidget {
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: TbListRow(
-          title: customer.title,
-          meta: customer.locationSummary.isNotEmpty
-              ? customer.locationSummary
-              : (customer.email.isNotEmpty ? customer.email : customer.phone),
-          leading: TbIcon(
-            TbIconKind.customerOrg,
-            size: DesignTokens.iconMedium,
-            color: scheme.primary,
-          ),
-          trailing: Icon(
-            Icons.chevron_right,
-            color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
-          ),
+        child: TbPressScale(
           onTap: onTap,
+          borderRadius: DesignTokens.borderRadiusLarge,
+          child: TbListRow(
+            title: customer.title,
+            meta: customer.locationSummary.isNotEmpty
+                ? customer.locationSummary
+                : (customer.email.isNotEmpty ? customer.email : customer.phone),
+            leading: Container(
+              key: Key('customer-tile-${customer.id}'),
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tileBg,
+                borderRadius: DesignTokens.borderRadiusLarge,
+              ),
+              child: TbIcon(
+                TbIconKind.customerOrg,
+                size: DesignTokens.iconMedium,
+                color: tileFg,
+              ),
+            ),
+            trailing: Icon(
+              Icons.chevron_right,
+              color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ),
     );

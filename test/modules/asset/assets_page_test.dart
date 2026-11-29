@@ -362,5 +362,31 @@ void main() {
       expect(find.text('Assets'), findsOneWidget);
       expect(find.text('Berlin Solar Facility'), findsOneWidget);
     });
+
+    testWidgets('rows show a tonal tile per asset', (tester) async {
+      final repo = _FakeAssetRepo(
+        assets: _sampleAssets,
+        profiles: _sampleProfiles,
+      );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      final tiles = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('asset-tile-'),
+      );
+      expect(tiles, findsNWidgets(2));
+      final scheme = tbLightTheme().colorScheme;
+      for (final element in tiles.evaluate()) {
+        final color =
+            ((element.widget as Container).decoration! as BoxDecoration).color;
+        expect([
+          scheme.primaryContainer,
+          scheme.secondaryContainer,
+          scheme.tertiaryContainer,
+        ], contains(color));
+      }
+    });
   });
 }

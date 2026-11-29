@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
@@ -297,6 +298,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
               return Padding(
                 padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
                 child: TbStaggeredEntry(
+                  key: ValueKey<String>(device.id),
                   index: index,
                   child: _DeviceListRow(
                     device: device,
@@ -358,6 +360,8 @@ class _DeviceListRow extends StatelessWidget {
   final bool enableHero;
   final VoidCallback onTap;
 
+  static const double _rowMinHeight = 110;
+
   String _relativeTime(int epochMs) {
     if (epochMs <= 0) return '';
     final diff = DateTime.now().difference(
@@ -380,18 +384,27 @@ class _DeviceListRow extends StatelessWidget {
       if (device.label.isEmpty && device.ownerName.isNotEmpty) device.ownerName,
     ];
 
+    final statusColors = TbStatusColors.of(context);
+    final tileBg = device.active
+        ? statusColors.onlineContainer
+        : statusColors.offlineContainer;
+    final tileFg = device.active
+        ? statusColors.onOnlineContainer
+        : statusColors.onOfflineContainer;
+
     final iconBox = Container(
-      width: 40,
-      height: 40,
+      key: Key('device-tile-${device.id}'),
+      width: 44,
+      height: 44,
       decoration: BoxDecoration(
-        color: scheme.secondaryContainer,
-        borderRadius: DesignTokens.borderRadiusMedium,
+        color: tileBg,
+        borderRadius: DesignTokens.borderRadiusLarge,
       ),
       alignment: Alignment.center,
       child: TbIcon(
         iconKind,
         size: DesignTokens.iconMedium,
-        color: scheme.onSecondaryContainer,
+        color: tileFg,
         semanticLabel: device.type,
       ),
     );
@@ -414,51 +427,69 @@ class _DeviceListRow extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: TbPressScale(
         onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TbListRow(
-              title: device.name,
-              meta: subtitleParts.join(' · '),
-              leading: heroOrIcon,
-              trailing: TbStatusBadge.online(device.active, compact: true),
-            ),
-            if (telemetryEntries.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  DesignTokens.spacing16,
-                  0,
-                  DesignTokens.spacing16,
-                  DesignTokens.spacing12,
+        child: ConstrainedBox(
+          // Equal row heights whether or not telemetry is present.
+          constraints: const BoxConstraints(minHeight: _rowMinHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TbListRow(
+                title: device.name,
+                meta: subtitleParts.join(' · '),
+                leading: heroOrIcon,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: DesignTokens.spacing16,
+                  vertical: DesignTokens.spacing8,
                 ),
-                child: Wrap(
-                  spacing: DesignTokens.spacing8,
-                  runSpacing: DesignTokens.spacing8,
-                  children: [
-                    for (final entry in telemetryEntries)
-                      TbMetricPill(
-                        icon: TbIcons.kindForTelemetryKey(entry.key),
-                        value: entry.value,
-                      ),
-                  ],
-                ),
-              )
-            else if (device.createdTime > 0)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  DesignTokens.spacing16,
-                  0,
-                  DesignTokens.spacing16,
-                  DesignTokens.spacing12,
-                ),
-                child: Text(
-                  _relativeTime(device.createdTime),
-                  style: TbTextStyles.tabular(
-                    textTheme.labelSmall ?? TbTextStyles.labelSmall,
-                  ).copyWith(color: scheme.onSurfaceVariant),
+                trailing: AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : DesignTokens.motionMedium,
+                  child: TbStatusBadge.online(
+                    device.active,
+                    key: ValueKey<bool>(device.active),
+                    compact: true,
+                  ),
                 ),
               ),
-          ],
+              if (telemetryEntries.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    0,
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing12,
+                  ),
+                  child: Wrap(
+                    spacing: DesignTokens.spacing8,
+                    runSpacing: DesignTokens.spacing8,
+                    children: [
+                      for (final entry in telemetryEntries)
+                        TbMetricPill(
+                          icon: TbIcons.kindForTelemetryKey(entry.key),
+                          value: entry.value,
+                        ),
+                    ],
+                  ),
+                )
+              else if (device.createdTime > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    0,
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing12,
+                  ),
+                  child: Text(
+                    _relativeTime(device.createdTime),
+                    style: TbTextStyles.tabular(
+                      textTheme.labelSmall ?? TbTextStyles.labelSmall,
+                    ).copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

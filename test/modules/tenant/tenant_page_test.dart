@@ -11,6 +11,7 @@ import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/user_models.dart';
 import 'package:thingsboard_democloud_app/modules/tenant/tenant_page.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
@@ -173,6 +174,23 @@ void main() {
         expect(find.text('Enterprise IoT'), findsOneWidget);
       },
     );
+
+    testWidgets('TENANT_ADMIN overview shows tonal tile and animated usage', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildApp(authority: Authority.tenantAdmin));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('tenant_tonal_tile')), findsWidgets);
+      expect(find.byKey(const Key('tenant_usage_stat')), findsWidgets);
+      expect(find.byType(TbAnimatedNumber), findsWidgets);
+      expect(find.byType(LinearProgressIndicator), findsWidgets);
+
+      await tester.tap(find.text('Views'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tenant_tonal_tile')), findsWidgets);
+      expect(find.byKey(const Key('tenant_count_chip')), findsOneWidget);
+    });
 
     testWidgets('TENANT_ADMIN overview, views and edges use section cards', (
       tester,

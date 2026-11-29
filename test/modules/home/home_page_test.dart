@@ -22,7 +22,9 @@ import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/home/home_page.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
@@ -157,6 +159,13 @@ class _DemoServerConfigController extends ServerConfigController {
   );
 }
 
+/// Phone-sized test surface so the taller hero layout stays on screen.
+void usePhoneSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+}
+
 void main() {
   Widget buildApp({
     required DashboardRepository dashboardRepo,
@@ -272,6 +281,7 @@ void main() {
     testWidgets(
       'renders DEMO badge, KPI strip, Home spotlight, metrics, and navigates on taps',
       (tester) async {
+        usePhoneSurface(tester);
         final repo = _ControlledDashboardRepo();
         final visited = <String>[];
 
@@ -401,6 +411,88 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Smart Office Monitoring'), findsWidgets);
+    });
+
+    testWidgets('hero shows animated numbers, ratio bar and tonal KPI tiles', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          dashboardRepo: _ControlledDashboardRepo(),
+          disableAnimations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final hero = find.byKey(const Key('home-hero'));
+      expect(hero, findsOneWidget);
+      final numbers = find.descendant(
+        of: hero,
+        matching: find.byType(TbAnimatedNumber),
+      );
+      expect(numbers, findsNWidgets(2));
+      final alarms = tester.widget<TbAnimatedNumber>(numbers.at(0));
+      final devices = tester.widget<TbAnimatedNumber>(numbers.at(1));
+      expect(
+        find.descendant(of: hero, matching: find.text('${alarms.value}')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: hero,
+          matching: find.text('${devices.value}${devices.suffix}'),
+        ),
+        findsOneWidget,
+      );
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.byKey(const Key('home-hero-progress')),
+      );
+      expect(bar.value, inInclusiveRange(0.0, 1.0));
+
+      final status = tbLightTheme().extension<TbStatusColors>()!;
+      final alarmTile = tester.widget<Material>(
+        find
+            .ancestor(
+              of: find.byKey(const Key('home-kpi-alarms')),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(
+        alarmTile.color,
+        alarms.value > 0 ? status.criticalContainer : status.clearedContainer,
+      );
+    });
+
+    testWidgets('leading tiles are tonal and follow starred state', (
+      tester,
+    ) async {
+      usePhoneSurface(tester);
+      final scheme = tbLightTheme().colorScheme;
+      await tester.pumpWidget(
+        buildApp(
+          dashboardRepo: _ControlledDashboardRepo(),
+          disableAnimations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Color? tileColor(String key) {
+        final box = tester.widget<DecoratedBox>(
+          find.descendant(
+            of: find.byKey(Key(key)),
+            matching: find.byType(DecoratedBox),
+          ),
+        );
+        return (box.decoration as BoxDecoration).color;
+      }
+
+      expect(tileColor('home-spotlight-tile-dash-1'), scheme.primaryContainer);
+      expect(tileColor('home-tile-dash-2'), scheme.secondaryContainer);
+
+      await tester.tap(find.byKey(const Key('home-star-dash-2')));
+      await tester.pumpAndSettle();
+      expect(tileColor('home-tile-dash-2'), scheme.tertiaryContainer);
     });
 
     testWidgets(

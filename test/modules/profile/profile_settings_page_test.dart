@@ -448,6 +448,56 @@ void main() {
       expect(find.text('Profile & Settings'), findsOneWidget);
       expect(find.text('Sarah Connor'), findsOneWidget);
     });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('theme mode segments show short labels at ${scale}x', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          buildApp(
+            userRepo: _FakeUserProfileRepo(),
+            notifRepo: _FakeNotificationRepo(),
+            authCtrl: _StubAuthController(),
+            textScale: scale,
+            disableAnimations: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('theme_mode_segments')),
+          200,
+        );
+
+        expect(tester.takeException(), isNull);
+        for (final label in const ['System', 'Light', 'Dark']) {
+          expect(find.text(label), findsOneWidget, reason: label);
+        }
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('theme_mode_segments')),
+            matching: find.byIcon(Icons.check),
+          ),
+          findsNothing,
+        );
+      });
+    }
+
+    testWidgets('all section cards share the same width', (tester) async {
+      await tester.pumpWidget(
+        buildApp(
+          userRepo: _FakeUserProfileRepo(),
+          notifRepo: _FakeNotificationRepo(),
+          authCtrl: _StubAuthController(),
+          disableAnimations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final widths = {
+        for (final e in find.byType(TbSectionCard).evaluate())
+          tester.getSize(find.byWidget(e.widget)).width,
+      };
+      expect(widths.length, 1);
+    });
   });
 
   group('Change Password dialog', () {
@@ -626,6 +676,28 @@ void main() {
         );
       }
     });
+
+    testWidgets(
+      'account avatar is gradient and settings rows have tonal tiles',
+      (tester) async {
+        await tester.pumpWidget(app(_FakeUserProfileRepo()));
+        await tester.pumpAndSettle();
+
+        final avatar = tester.widget<Container>(
+          find.byKey(const Key('profile_avatar')),
+        );
+        expect(
+          (avatar.decoration! as BoxDecoration).gradient,
+          isA<LinearGradient>(),
+        );
+        await tester.scrollUntilVisible(find.text('Change Password'), 200);
+        expect(find.byKey(const Key('settings_tonal_tile')), findsWidgets);
+        final tile = tester.getSize(
+          find.byKey(const Key('settings_tonal_tile')).first,
+        );
+        expect(tile.width, 44);
+      },
+    );
 
     testWidgets('is centered horizontally on screen', (tester) async {
       await openDialog(tester, app(_FakeUserProfileRepo()));

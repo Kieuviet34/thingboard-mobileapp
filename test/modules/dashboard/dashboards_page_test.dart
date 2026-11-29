@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -499,9 +500,10 @@ void main() {
       final card = find.byKey(const Key('dashboard-card-dash-1'));
       final cardRect = tester.getRect(card);
       final titleRect = tester.getRect(find.text('Smart Office Monitoring'));
+      // Title + DEMO status chip + one meta line.
       expect(
         find.descendant(of: card, matching: find.byType(Text)),
-        findsNWidgets(2),
+        findsNWidgets(3),
       );
       expect(
         cardRect.height,
@@ -512,6 +514,53 @@ void main() {
         greaterThanOrEqualTo(DesignTokens.spacing12),
       );
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('summary header animates totals; rows get tonal tile + chip', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(repo: _PagedDashboardRepo(), disableAnimations: true),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('dashboards-summary')), findsOneWidget);
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('dashboards-summary-total')),
+            )
+            .value,
+        3,
+      );
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('dashboards-summary-starred')),
+            )
+            .value,
+        1,
+      );
+      final scheme = tbLightTheme().colorScheme;
+      for (final id in ['dash-1', 'dash-2', 'dash-3']) {
+        final tile = tester.widget<Container>(
+          find.byKey(Key('dashboard-tile-$id')),
+        );
+        final color = (tile.decoration! as BoxDecoration).color;
+        expect(color, isNotNull);
+        expect([
+          scheme.primaryContainer,
+          scheme.secondaryContainer,
+          scheme.tertiaryContainer,
+        ], contains(color));
+        expect(
+          find.descendant(
+            of: find.byKey(Key('dashboard-card-$id')),
+            matching: find.text('DEMO'),
+          ),
+          findsOneWidget,
+        );
+      }
     });
   });
 }

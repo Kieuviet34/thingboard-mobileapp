@@ -13,6 +13,7 @@ import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
@@ -145,93 +146,110 @@ class HomePage extends ConsumerWidget {
                 slivers: [
                   SliverPadding(
                     padding: scrollPadding,
-                    sliver: SliverList(
-                      delegate: SliverChildListDelegate([
-                        TbStaggeredEntry(
-                          index: 0,
-                          child: _HomeKpiStrip(
-                            activeAlarms: activeAlarms,
-                            onlineDevices: onlineDevices,
-                            offlineDevices: offlineDevices,
-                            isLoadingAlarms: alarmsAsync.isLoading,
-                            isLoadingDevices: profilesAsync.isLoading,
-                          ),
-                        ),
-                        const SizedBox(height: DesignTokens.spacing16),
-                        if (dashboards.isEmpty)
-                          TbEmptyState(
-                            icon: TbIconKind.dashboardTile,
-                            title: 'No dashboards',
-                            actionLabel: 'Refresh',
-                            onAction: () => _refreshAll(ref),
-                          )
-                        else ...[
-                          if (spotlight != null) ...[
-                            TbStaggeredEntry(
-                              index: 1,
-                              child: TbSectionCard(
-                                title: 'Home dashboard',
-                                trailing: TextButton(
-                                  style: TextButton.styleFrom(
-                                    minimumSize: const Size(
-                                      DesignTokens.minTouchTarget,
-                                      DesignTokens.minTouchTarget,
-                                    ),
-                                  ),
-                                  onPressed: () =>
-                                      context.push(AppRoutes.dashboards),
-                                  child: const Text('See all'),
-                                ),
-                                child: _HomeSpotlight(
-                                  dashboard: spotlight,
-                                  onOpen: () => context.push(
-                                    AppRoutes.dashboardDetailsPath(
-                                      spotlight.id,
-                                    ),
-                                  ),
-                                  onToggleStar: () => ref
-                                      .read(
-                                        dashboardsListProvider(null).notifier,
-                                      )
-                                      .toggleStar(spotlight.id),
-                                ),
-                              ),
+                    sliver: SliverToBoxAdapter(
+                      // Eager column: dashboard lists are small (one page).
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TbStaggeredEntry(
+                            index: 0,
+                            child: _HomeHero(
+                              activeAlarms: activeAlarms,
+                              onlineDevices: onlineDevices,
+                              offlineDevices: offlineDevices,
+                              isLoadingAlarms: alarmsAsync.isLoading,
+                              isLoadingDevices: profilesAsync.isLoading,
                             ),
-                            const SizedBox(height: DesignTokens.spacing16),
-                          ],
-                          if (otherDashboards.isNotEmpty)
-                            TbSectionCard(
-                              title: 'Starred & recent',
-                              child: Column(
-                                children: [
-                                  for (
-                                    var i = 0;
-                                    i < otherDashboards.length;
-                                    i++
-                                  )
-                                    TbStaggeredEntry(
-                                      index: 2 + i,
-                                      child: _DashboardRow(
-                                        dashboard: otherDashboards[i],
-                                        onOpen: () => context.push(
-                                          AppRoutes.dashboardDetailsPath(
-                                            otherDashboards[i].id,
-                                          ),
-                                        ),
-                                        onToggleStar: () => ref
-                                            .read(
-                                              dashboardsListProvider(
-                                                null,
-                                              ).notifier,
-                                            )
-                                            .toggleStar(otherDashboards[i].id),
+                          ),
+                          const SizedBox(height: DesignTokens.spacing12),
+                          TbStaggeredEntry(
+                            index: 1,
+                            child: _HomeKpiStrip(
+                              activeAlarms: activeAlarms,
+                              onlineDevices: onlineDevices,
+                              offlineDevices: offlineDevices,
+                              isLoadingAlarms: alarmsAsync.isLoading,
+                              isLoadingDevices: profilesAsync.isLoading,
+                            ),
+                          ),
+                          const SizedBox(height: DesignTokens.spacing16),
+                          if (dashboards.isEmpty)
+                            TbEmptyState(
+                              icon: TbIconKind.dashboardTile,
+                              title: 'No dashboards',
+                              actionLabel: 'Refresh',
+                              onAction: () => _refreshAll(ref),
+                            )
+                          else ...[
+                            if (spotlight != null) ...[
+                              TbStaggeredEntry(
+                                index: 2,
+                                child: TbSectionCard(
+                                  title: 'Home dashboard',
+                                  trailing: TextButton(
+                                    style: TextButton.styleFrom(
+                                      minimumSize: const Size(
+                                        DesignTokens.minTouchTarget,
+                                        DesignTokens.minTouchTarget,
                                       ),
                                     ),
-                                ],
+                                    onPressed: () =>
+                                        context.push(AppRoutes.dashboards),
+                                    child: const Text('See all'),
+                                  ),
+                                  child: _HomeSpotlight(
+                                    dashboard: spotlight,
+                                    onOpen: () => context.push(
+                                      AppRoutes.dashboardDetailsPath(
+                                        spotlight.id,
+                                      ),
+                                    ),
+                                    onToggleStar: () => ref
+                                        .read(
+                                          dashboardsListProvider(null).notifier,
+                                        )
+                                        .toggleStar(spotlight.id),
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(height: DesignTokens.spacing16),
+                            ],
+                            if (otherDashboards.isNotEmpty)
+                              TbSectionCard(
+                                title: 'Starred & recent',
+                                child: Column(
+                                  children: [
+                                    for (
+                                      var i = 0;
+                                      i < otherDashboards.length;
+                                      i++
+                                    )
+                                      TbStaggeredEntry(
+                                        index: 3 + i,
+                                        child: _DashboardRow(
+                                          dashboard: otherDashboards[i],
+                                          onOpen: () => context.push(
+                                            AppRoutes.dashboardDetailsPath(
+                                              otherDashboards[i].id,
+                                            ),
+                                          ),
+                                          onToggleStar: () => ref
+                                              .read(
+                                                dashboardsListProvider(
+                                                  null,
+                                                ).notifier,
+                                              )
+                                              .toggleStar(
+                                                otherDashboards[i].id,
+                                              ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ],
-                      ]),
+                      ),
                     ),
                   ),
                 ],
@@ -244,7 +262,7 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-/// Overview section: tappable alarm and device summary pills.
+/// Overview: hero summary card plus tonal navigation tiles.
 class _HomeKpiStrip extends StatelessWidget {
   const _HomeKpiStrip({
     required this.activeAlarms,
@@ -267,48 +285,296 @@ class _HomeKpiStrip extends StatelessWidget {
 
     return TbSectionCard(
       title: 'Overview',
-      child: Wrap(
-        spacing: DesignTokens.spacing12,
-        runSpacing: DesignTokens.spacing12,
-        children: [
-          _KpiPill(
-            tileKey: const Key('home-kpi-alarms'),
-            icon: TbIconKind.navAlarms,
-            accentColor: activeAlarms > 0
-                ? statusColors.critical
-                : statusColors.cleared,
-            label: 'Alarms',
-            value: '$activeAlarms',
-            unit: activeAlarms > 0 ? 'active' : 'clear',
-            semanticLabel: 'Alarms: $activeAlarms active',
-            isLoading: isLoadingAlarms,
-            onTap: () => context.go(AppRoutes.alarms),
-          ),
-          _KpiPill(
-            tileKey: const Key('home-kpi-devices'),
-            icon: TbIconKind.navDevices,
-            accentColor: onlineDevices > 0
-                ? statusColors.online
-                : statusColors.offline,
-            label: 'Devices',
-            value: '$onlineDevices/$totalDevices',
-            unit: 'online',
-            semanticLabel:
-                'Devices: $onlineDevices online, $offlineDevices offline',
-            isLoading: isLoadingDevices,
-            onTap: () => context.go(AppRoutes.devices),
-          ),
-        ],
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _KpiTile(
+                tileKey: const Key('home-kpi-alarms'),
+                icon: TbIconKind.navAlarms,
+                accent: activeAlarms > 0
+                    ? statusColors.critical
+                    : statusColors.cleared,
+                onAccent: activeAlarms > 0
+                    ? statusColors.onCritical
+                    : statusColors.onCleared,
+                container: activeAlarms > 0
+                    ? statusColors.criticalContainer
+                    : statusColors.clearedContainer,
+                onContainer: activeAlarms > 0
+                    ? statusColors.onCriticalContainer
+                    : statusColors.onClearedContainer,
+                label: 'Alarms',
+                value: '$activeAlarms',
+                unit: activeAlarms > 0 ? 'active' : 'clear',
+                semanticLabel: 'Alarms: $activeAlarms active',
+                isLoading: isLoadingAlarms,
+                onTap: () => context.go(AppRoutes.alarms),
+              ),
+            ),
+            const SizedBox(width: DesignTokens.spacing12),
+            Expanded(
+              child: _KpiTile(
+                tileKey: const Key('home-kpi-devices'),
+                icon: TbIconKind.navDevices,
+                accent: onlineDevices > 0
+                    ? statusColors.online
+                    : statusColors.offline,
+                onAccent: onlineDevices > 0
+                    ? statusColors.onOnline
+                    : statusColors.onOffline,
+                container: onlineDevices > 0
+                    ? statusColors.onlineContainer
+                    : statusColors.offlineContainer,
+                onContainer: onlineDevices > 0
+                    ? statusColors.onOnlineContainer
+                    : statusColors.onOfflineContainer,
+                label: 'Devices',
+                value: '$onlineDevices/$totalDevices',
+                unit: '',
+                semanticLabel:
+                    'Devices: $onlineDevices online, $offlineDevices offline',
+                isLoading: isLoadingDevices,
+                onTap: () => context.go(AppRoutes.devices),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _KpiPill extends StatelessWidget {
-  const _KpiPill({
+/// Hero summary: animated alarm count, online devices and an online ratio bar.
+class _HomeHero extends StatelessWidget {
+  const _HomeHero({
+    required this.activeAlarms,
+    required this.onlineDevices,
+    required this.offlineDevices,
+    required this.isLoadingAlarms,
+    required this.isLoadingDevices,
+  });
+
+  final int activeAlarms;
+  final int onlineDevices;
+  final int offlineDevices;
+  final bool isLoadingAlarms;
+  final bool isLoadingDevices;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final statusColors = TbStatusColors.of(context);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final total = onlineDevices + offlineDevices;
+    final ratio = total == 0 ? 0.0 : onlineDevices / total;
+
+    return DecoratedBox(
+      key: const Key('home-hero'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            scheme.primaryContainer,
+            Color.lerp(scheme.primaryContainer, scheme.surface, 0.5)!,
+          ],
+        ),
+        borderRadius: DesignTokens.borderRadiusLarge,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: DesignTokens.cardPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _HeroStat(
+                    icon: TbIconKind.navAlarms,
+                    label: 'Alarms',
+                    value: activeAlarms,
+                    isLoading: isLoadingAlarms,
+                    chip: activeAlarms > 0
+                        ? const TbStatusBadge(
+                            label: 'ACTIVE',
+                            icon: TbIconKind.navAlarms,
+                            tone: TbStatusTone.critical,
+                            compact: true,
+                          )
+                        : TbStatusBadge.cleared(compact: true),
+                  ),
+                ),
+                const SizedBox(width: DesignTokens.spacing12),
+                Expanded(
+                  child: _HeroStat(
+                    icon: TbIconKind.navDevices,
+                    label: 'Online',
+                    value: onlineDevices,
+                    suffix: '/$total',
+                    isLoading: isLoadingDevices,
+                    chip: TbStatusBadge.online(
+                      onlineDevices > 0,
+                      compact: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: DesignTokens.spacing12),
+            Semantics(
+              label: '$onlineDevices of $total devices online',
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: ratio),
+                duration: disableAnimations
+                    ? Duration.zero
+                    : DesignTokens.motionSlow,
+                curve: Curves.easeOutCubic,
+                builder: (context, value, _) => ClipRRect(
+                  borderRadius: DesignTokens.borderRadiusRound,
+                  child: LinearProgressIndicator(
+                    key: const Key('home-hero-progress'),
+                    value: value,
+                    minHeight: 8,
+                    color: statusColors.online,
+                    backgroundColor: scheme.onPrimaryContainer.withValues(
+                      alpha: 0.14,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeroStat extends StatelessWidget {
+  const _HeroStat({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.isLoading,
+    required this.chip,
+    this.suffix = '',
+  });
+
+  final TbIconKind icon;
+  final String label;
+  final int value;
+  final String suffix;
+  final bool isLoading;
+  final Widget chip;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final chipLabel = chip is TbStatusBadge
+        ? (chip as TbStatusBadge).label
+        : '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            TbIcon(
+              icon,
+              size: DesignTokens.iconSmall,
+              color: scheme.onPrimaryContainer,
+            ),
+            const SizedBox(width: DesignTokens.spacing8),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelLarge?.copyWith(
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: DesignTokens.spacing4),
+        if (isLoading)
+          const TbShimmer(width: 64, height: 36)
+        else
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: TbAnimatedNumber(
+              value: value,
+              suffix: suffix,
+              style: textTheme.headlineMedium?.copyWith(
+                color: scheme.onPrimaryContainer,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        const SizedBox(height: DesignTokens.spacing8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AnimatedSwitcher(
+            duration: disableAnimations
+                ? Duration.zero
+                : DesignTokens.motionMedium,
+            child: KeyedSubtree(key: ValueKey<String>(chipLabel), child: chip),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Square tonal icon tile (44dp) tied to a category or status.
+class _TonalIconTile extends StatelessWidget {
+  const _TonalIconTile({
+    super.key,
+    required this.icon,
+    required this.background,
+    required this.foreground,
+  });
+
+  final TbIconKind icon;
+  final Color background;
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(DesignTokens.radiusLarge),
+      ),
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Center(
+          child: TbIcon(icon, size: DesignTokens.iconMedium, color: foreground),
+        ),
+      ),
+    );
+  }
+}
+
+class _KpiTile extends StatelessWidget {
+  const _KpiTile({
     required this.tileKey,
     required this.icon,
-    required this.accentColor,
+    required this.accent,
+    required this.onAccent,
+    required this.container,
+    required this.onContainer,
     required this.label,
     required this.value,
     required this.unit,
@@ -319,7 +585,10 @@ class _KpiPill extends StatelessWidget {
 
   final Key tileKey;
   final TbIconKind icon;
-  final Color accentColor;
+  final Color accent;
+  final Color onAccent;
+  final Color container;
+  final Color onContainer;
   final String label;
   final String value;
   final String unit;
@@ -329,38 +598,64 @@ class _KpiPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Semantics(
       button: true,
       label: semanticLabel,
       excludeSemantics: true,
-      child: InkWell(
-        key: tileKey,
-        onTap: onTap,
+      child: Material(
+        color: container,
         borderRadius: DesignTokens.borderRadiusLarge,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: DesignTokens.minTouchTarget,
-          ),
-          child: isLoading
-              ? const Padding(
-                  padding: DesignTokens.paddingSmall,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+        clipBehavior: Clip.antiAlias,
+        child: TbPressScale(
+          key: tileKey,
+          onTap: onTap,
+          borderRadius: DesignTokens.borderRadiusLarge,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: DesignTokens.minTouchTarget,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(DesignTokens.spacing12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
                     children: [
-                      TbShimmer(width: 64, height: 14),
-                      SizedBox(height: DesignTokens.spacing8),
-                      TbShimmer(width: 48, height: 24),
+                      _TonalIconTile(
+                        icon: icon,
+                        background: accent,
+                        foreground: onAccent,
+                      ),
+                      const SizedBox(width: DesignTokens.spacing8),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleSmall?.copyWith(
+                            color: onContainer,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                )
-              : TbMetricPill(
-                  icon: icon,
-                  label: label,
-                  value: value,
-                  unit: unit,
-                  accentColor: accentColor,
-                ),
+                  const SizedBox(height: DesignTokens.spacing8),
+                  if (isLoading)
+                    const TbShimmer(width: 64, height: 36)
+                  else
+                    TbMetricPill(
+                      icon: icon,
+                      value: value,
+                      unit: unit,
+                      accentColor: accent,
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -400,10 +695,11 @@ class _HomeSpotlight extends StatelessWidget {
                 children: [
                   Hero(
                     tag: 'dashboard-${dashboard.id}',
-                    child: TbIcon(
-                      TbIconKind.dashboardTile,
-                      size: DesignTokens.iconMedium,
-                      color: scheme.primary,
+                    child: _TonalIconTile(
+                      key: Key('home-spotlight-tile-${dashboard.id}'),
+                      icon: TbIconKind.dashboardTile,
+                      background: scheme.primaryContainer,
+                      foreground: scheme.onPrimaryContainer,
                     ),
                   ),
                   const SizedBox(width: DesignTokens.spacing12),
@@ -461,14 +757,20 @@ class _DashboardRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final firstMetric = dashboard.metrics.entries.firstOrNull;
 
     return TbListRow(
       key: Key('home-card-${dashboard.id}'),
-      leading: TbIcon(
-        TbIconKind.dashboardTile,
-        size: DesignTokens.iconSmall,
-        color: Theme.of(context).colorScheme.primary,
+      leading: _TonalIconTile(
+        key: Key('home-tile-${dashboard.id}'),
+        icon: TbIconKind.dashboardTile,
+        background: dashboard.isStarred
+            ? scheme.tertiaryContainer
+            : scheme.secondaryContainer,
+        foreground: dashboard.isStarred
+            ? scheme.onTertiaryContainer
+            : scheme.onSecondaryContainer,
       ),
       title: dashboard.title,
       meta: firstMetric == null
@@ -506,9 +808,17 @@ class _StarButton extends StatelessWidget {
         minWidth: DesignTokens.minTouchTarget,
         minHeight: DesignTokens.minTouchTarget,
       ),
-      icon: Icon(
-        starred ? Icons.star_rounded : Icons.star_outline_rounded,
-        color: starred ? scheme.tertiary : scheme.onSurfaceVariant,
+      icon: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : DesignTokens.motionMedium,
+        transitionBuilder: (child, anim) =>
+            ScaleTransition(scale: anim, child: child),
+        child: Icon(
+          starred ? Icons.star_rounded : Icons.star_outline_rounded,
+          key: ValueKey<bool>(starred),
+          color: starred ? scheme.tertiary : scheme.onSurfaceVariant,
+        ),
       ),
       onPressed: onPressed,
     );

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/tenant_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
@@ -8,6 +9,7 @@ import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/tenant_models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -459,9 +461,10 @@ class _TenantOverviewSection extends ConsumerWidget {
                   child: Column(
                     children: [
                       TbListRow(
-                        leading: TbIcon(
-                          TbIconKind.customerOrg,
-                          color: scheme.primary,
+                        leading: _TonalTile(
+                          icon: TbIconKind.customerOrg,
+                          container: scheme.primaryContainer,
+                          on: scheme.onPrimaryContainer,
                         ),
                         title: tenant.title,
                         meta: _joinMeta([
@@ -494,25 +497,29 @@ class _TenantOverviewSection extends ConsumerWidget {
                         : null,
                     child: sub.usage.isEmpty
                         ? const SizedBox.shrink()
-                        : Wrap(
-                            spacing: DesignTokens.spacing12,
-                            runSpacing: DesignTokens.spacing12,
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               if (sub.usage['devices'] != null)
-                                TbMetricPill(
-                                  icon: TbIconKind.sensorNode,
-                                  label: 'Devices',
-                                  value: sub.usage['maxDevices'] != null
-                                      ? '${sub.usage['devices']}/${sub.usage['maxDevices']}'
-                                      : '${sub.usage['devices']}',
+                                Expanded(
+                                  child: _UsageStat(
+                                    icon: TbIconKind.sensorNode,
+                                    label: 'Devices',
+                                    used: _asInt(sub.usage['devices']),
+                                    max: _asInt(sub.usage['maxDevices']),
+                                  ),
                                 ),
+                              if (sub.usage['devices'] != null &&
+                                  sub.usage['assets'] != null)
+                                const SizedBox(width: DesignTokens.spacing12),
                               if (sub.usage['assets'] != null)
-                                TbMetricPill(
-                                  icon: TbIconKind.assetBuilding,
-                                  label: 'Assets',
-                                  value: sub.usage['maxAssets'] != null
-                                      ? '${sub.usage['assets']}/${sub.usage['maxAssets']}'
-                                      : '${sub.usage['assets']}',
+                                Expanded(
+                                  child: _UsageStat(
+                                    icon: TbIconKind.assetBuilding,
+                                    label: 'Assets',
+                                    used: _asInt(sub.usage['assets']),
+                                    max: _asInt(sub.usage['maxAssets']),
+                                  ),
                                 ),
                             ],
                           ),
@@ -526,9 +533,10 @@ class _TenantOverviewSection extends ConsumerWidget {
                   child: TbSectionCard(
                     title: 'Home dashboard',
                     child: TbListRow(
-                      leading: TbIcon(
-                        TbIconKind.dashboardTile,
-                        color: scheme.primary,
+                      leading: _TonalTile(
+                        icon: TbIconKind.dashboardTile,
+                        container: scheme.secondaryContainer,
+                        on: scheme.onSecondaryContainer,
                       ),
                       title: 'Home: ${homeDash!.dashboardId}',
                       meta: homeDash.hideDashboardToolbar ? 'Clean' : 'Toolbar',
@@ -584,6 +592,7 @@ class _SectionList extends StatelessWidget {
         children: [
           TbSectionCard(
             title: title,
+            trailing: _CountChip(count: children.length),
             child: Column(
               children: [
                 for (var i = 0; i < children.length; i++)
@@ -636,9 +645,10 @@ class _TenantEntityViewsList extends ConsumerWidget {
           children: [
             for (final view in paged.items)
               TbListRow(
-                leading: TbIcon(
-                  TbIconKind.relationsGraph,
-                  color: scheme.primary,
+                leading: _TonalTile(
+                  icon: TbIconKind.relationsGraph,
+                  container: scheme.tertiaryContainer,
+                  on: scheme.onTertiaryContainer,
                 ),
                 title: view.name,
                 meta: _joinMeta([view.type, view.ownerName]),
@@ -657,7 +667,7 @@ class _TenantEdgesList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
+    final status = TbStatusColors.of(context);
     final edgesAsync = ref.watch(tenantEdgesProvider(searchQuery));
 
     return edgesAsync.when(
@@ -688,7 +698,11 @@ class _TenantEdgesList extends ConsumerWidget {
           children: [
             for (final edge in paged.items)
               TbListRow(
-                leading: TbIcon(TbIconKind.gateway, color: scheme.primary),
+                leading: _TonalTile(
+                  icon: TbIconKind.gateway,
+                  container: status.onlineContainer,
+                  on: status.onOnlineContainer,
+                ),
                 title: edge.name,
                 meta: _joinMeta([edge.type, edge.label]),
               ),
@@ -739,7 +753,11 @@ class _SysAdminTenantsList extends ConsumerWidget {
           children: [
             for (final tenant in paged.items)
               TbListRow(
-                leading: TbIcon(TbIconKind.customerOrg, color: scheme.primary),
+                leading: _TonalTile(
+                  icon: TbIconKind.customerOrg,
+                  container: scheme.primaryContainer,
+                  on: scheme.onPrimaryContainer,
+                ),
                 title: tenant.title,
                 meta: _joinMeta([tenant.tenantProfileName, tenant.email]),
                 trailing: IconButton(
@@ -805,9 +823,10 @@ class _SysAdminProfilesList extends ConsumerWidget {
           children: [
             for (final profile in paged.items)
               TbListRow(
-                leading: TbIcon(
-                  TbIconKind.attributesTag,
-                  color: scheme.primary,
+                leading: _TonalTile(
+                  icon: TbIconKind.attributesTag,
+                  container: scheme.secondaryContainer,
+                  on: scheme.onSecondaryContainer,
                 ),
                 title: profile.name,
                 meta: profile.description,
@@ -844,14 +863,187 @@ class _MetaChip extends StatelessWidget {
         vertical: DesignTokens.spacing2,
       ),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
+        color: scheme.secondaryContainer,
         borderRadius: DesignTokens.borderRadiusRound,
       ),
       child: Text(
         label,
         style: textTheme.labelSmall?.copyWith(
-          color: scheme.onSurfaceVariant,
+          color: scheme.onSecondaryContainer,
           fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+int? _asInt(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+
+/// 44dp rounded tonal icon tile used as a row's leading widget.
+class _TonalTile extends StatelessWidget {
+  const _TonalTile({
+    required this.icon,
+    required this.container,
+    required this.on,
+  });
+
+  final TbIconKind icon;
+  final Color container;
+  final Color on;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('tenant_tonal_tile'),
+      width: 44,
+      height: 44,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: container,
+        borderRadius: BorderRadius.circular(DesignTokens.radiusLarge),
+      ),
+      child: TbIcon(icon, color: on),
+    );
+  }
+}
+
+/// Small tonal chip showing an animated item count.
+class _CountChip extends StatelessWidget {
+  const _CountChip({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const Key('tenant_count_chip'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spacing8,
+        vertical: DesignTokens.spacing2,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: DesignTokens.borderRadiusRound,
+      ),
+      child: TbAnimatedNumber(
+        value: count,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: scheme.onPrimaryContainer,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+/// Subscription usage stat: animated used count, optional limit and a progress bar.
+class _UsageStat extends StatelessWidget {
+  const _UsageStat({
+    required this.icon,
+    required this.label,
+    required this.used,
+    required this.max,
+  });
+
+  final TbIconKind icon;
+  final String label;
+  final int? used;
+  final int? max;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final usedValue = used ?? 0;
+    final limit = (max != null && max! > 0) ? max : null;
+    final ratio = limit == null ? 0.0 : (usedValue / limit).clamp(0.0, 1.0);
+    final pct = (ratio * 100).round();
+
+    return Semantics(
+      container: true,
+      label: limit == null
+          ? '$label $usedValue'
+          : '$label $usedValue of $limit',
+      child: Container(
+        key: const Key('tenant_usage_stat'),
+        padding: const EdgeInsets.all(DesignTokens.spacing12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(DesignTokens.radiusLarge),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                TbIcon(
+                  icon,
+                  size: DesignTokens.iconSmall,
+                  color: scheme.onPrimaryContainer,
+                ),
+                const SizedBox(width: DesignTokens.spacing8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelMedium?.copyWith(
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: DesignTokens.spacing8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                TbAnimatedNumber(
+                  value: usedValue,
+                  style: textTheme.headlineSmall?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (limit != null)
+                  Flexible(
+                    child: Text(
+                      ' / $limit',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelLarge?.copyWith(
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (limit != null) ...[
+              const SizedBox(height: DesignTokens.spacing8),
+              ClipRRect(
+                borderRadius: DesignTokens.borderRadiusRound,
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 6,
+                  color: scheme.primary,
+                  backgroundColor: scheme.surface,
+                ),
+              ),
+              const SizedBox(height: DesignTokens.spacing8),
+              TbMetricPill(
+                icon: icon,
+                label: 'Used',
+                value: '$pct%',
+                accentColor: scheme.primary,
+              ),
+            ],
+          ],
         ),
       ),
     );

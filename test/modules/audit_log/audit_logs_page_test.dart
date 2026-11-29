@@ -1,4 +1,6 @@
 import 'package:dio/dio.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -227,5 +229,46 @@ void main() {
       expect(find.text('Audit Logs'), findsOneWidget);
       expect(find.text('Solar Inverter 01'), findsOneWidget);
     });
+
+    testWidgets(
+      'summary counts results; SUCCESS green, FAILED critical tiles',
+      (tester) async {
+        final repo = _FakeAuditLogRepo(logs: _sampleLogs);
+        await tester.pumpWidget(buildApp(repo: repo, disableAnimations: true));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .widget<TbAnimatedNumber>(
+                find.byKey(const Key('audit-summary-success')),
+              )
+              .value,
+          1,
+        );
+        expect(
+          tester
+              .widget<TbAnimatedNumber>(
+                find.byKey(const Key('audit-summary-failed')),
+              )
+              .value,
+          1,
+        );
+        final status = TbStatusColors.light();
+        final ok = tester.widget<Container>(
+          find.byKey(const ValueKey('audit-tile-log-1')),
+        );
+        final bad = tester.widget<Container>(
+          find.byKey(const ValueKey('audit-tile-log-2')),
+        );
+        expect(
+          (ok.decoration! as BoxDecoration).color,
+          status.clearedContainer,
+        );
+        expect(
+          (bad.decoration! as BoxDecoration).color,
+          status.criticalContainer,
+        );
+      },
+    );
   });
 }

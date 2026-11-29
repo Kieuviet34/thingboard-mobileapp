@@ -5,16 +5,21 @@ import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
+import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/dashboard/dashboard_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 /// Material 3 dashboards gallery with search, All/Starred filters, pagination,
 /// and adaptive 2-pane master-detail on `width >= 840dp`.
@@ -61,7 +66,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
     });
   }
 
-  void _maybeEnsureStarredCoverage(
+  void _maybeEnsureCoverage(
     PagedListState<TbDashboardInfo> paged,
     int visibleStarredCount,
   ) {
@@ -97,6 +102,13 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
     final width = MediaQuery.sizeOf(context).width;
     final isTwoPane = width >= DesignTokens.mediumMaxWidth;
     final scheme = Theme.of(context).colorScheme;
+    final isDemo = ref.watch(
+      serverConfigProvider.select((s) => s.mode == SessionMode.demo),
+    );
+    final isLive =
+        isDemo ||
+        (ref.watch(wsConnectionStateProvider).valueOrNull ==
+            WsConnectionState.authenticated);
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
@@ -187,7 +199,21 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
                 ? paged.items.where((d) => d.isStarred).toList(growable: false)
                 : paged.items;
 
-            _maybeEnsureStarredCoverage(paged, items.length);
+            _maybeEnsureCoverage(paged, items.length);
+
+            final summaryAndFilters = Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _DashboardsSummary(
+                  total: paged.items.length,
+                  starred: paged.items.where((d) => d.isStarred).length,
+                  isLive: isLive,
+                  isDemo: isDemo,
+                ),
+                filterBar,
+              ],
+            );
 
             Widget buildEmptyState() {
               if (_starredOnly &&
@@ -220,7 +246,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  filterBar,
+                  summaryAndFilters,
                   Expanded(
                     child: items.isEmpty
                         ? buildEmptyState()
@@ -230,6 +256,8 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
                             items: items,
                             isTwoPane: false,
                             selectedId: null,
+                            isLive: isLive,
+                            isDemo: isDemo,
                           ),
                   ),
                 ],
@@ -249,7 +277,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      filterBar,
+                      summaryAndFilters,
                       Expanded(
                         child: items.isEmpty
                             ? buildEmptyState()
@@ -259,6 +287,8 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
                                 items: items,
                                 isTwoPane: true,
                                 selectedId: activeId,
+                                isLive: isLive,
+                                isDemo: isDemo,
                               ),
                       ),
                     ],
@@ -290,6 +320,8 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
     required List<TbDashboardInfo> items,
     required bool isTwoPane,
     required String? selectedId,
+    required bool isLive,
+    required bool isDemo,
   }) {
     final rowCount = items.length;
     final hasFooter = paged.isLoadingMore || paged.loadMoreError != null;
@@ -326,6 +358,8 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
               child: _DashboardGalleryCard(
                 dashboard: item,
                 selected: item.id == selectedId,
+                isLive: isLive,
+                isDemo: isDemo,
                 enableHero: !isTwoPane,
                 onTap: () => _onOpenDashboard(item, isTwoPane: isTwoPane),
                 onToggleStar: () => ref
@@ -335,6 +369,157 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+const double _kTileSize = 44;
+
+/// DEMO / LIVE / OFFLINE chip; cross-fades when the stream state changes.
+class _StreamChip extends StatelessWidget {
+  const _StreamChip({super.key, required this.isLive, required this.isDemo});
+
+  final bool isLive;
+  final bool isDemo;
+
+  @override
+  Widget build(BuildContext context) {
+    final badge = isDemo
+        ? TbStatusBadge.demo(compact: true)
+        : TbStatusBadge(
+            label: isLive ? 'LIVE' : 'OFFLINE',
+            icon: isLive ? TbIconKind.livePulse : TbIconKind.offlineNode,
+            tone: isLive ? TbStatusTone.online : TbStatusTone.offline,
+            compact: true,
+          );
+    return AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : DesignTokens.motionMedium,
+      child: KeyedSubtree(
+        key: ValueKey<(bool, bool)>((isLive, isDemo)),
+        child: badge,
+      ),
+    );
+  }
+}
+
+/// Highlighted gallery header: total dashboards (animated), starred and live
+/// counts. Gradient is built from scheme colors only.
+class _DashboardsSummary extends StatelessWidget {
+  const _DashboardsSummary({
+    required this.total,
+    required this.starred,
+    required this.isLive,
+    required this.isDemo,
+  });
+
+  final int total;
+  final int starred;
+  final bool isLive;
+  final bool isDemo;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final numberStyle = (textTheme.headlineSmall ?? TbTextStyles.titleMedium)
+        .copyWith(
+          color: scheme.onPrimaryContainer,
+          fontWeight: FontWeight.w700,
+        );
+    final chipLabel = (textTheme.labelMedium ?? TbTextStyles.bodySmall)
+        .copyWith(fontWeight: FontWeight.w600);
+
+    return Container(
+      key: const Key('dashboards-summary'),
+      margin: const EdgeInsets.fromLTRB(
+        DesignTokens.spacing16,
+        DesignTokens.spacing8,
+        DesignTokens.spacing16,
+        0,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spacing16,
+        vertical: DesignTokens.spacing12,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+        ),
+        borderRadius: DesignTokens.borderRadiusLarge,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: _kTileSize,
+            height: _kTileSize,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: scheme.primary,
+              borderRadius: DesignTokens.borderRadiusLarge,
+            ),
+            child: TbIcon(
+              TbIconKind.dashboardTile,
+              size: DesignTokens.iconMedium,
+              color: scheme.onPrimary,
+            ),
+          ),
+          const SizedBox(width: DesignTokens.spacing12),
+          Expanded(
+            child: Wrap(
+              spacing: DesignTokens.spacing8,
+              runSpacing: DesignTokens.spacing4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TbAnimatedNumber(
+                  key: const Key('dashboards-summary-total'),
+                  value: total,
+                  style: numberStyle,
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.tertiaryContainer,
+                    borderRadius: DesignTokens.borderRadiusLarge,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: DesignTokens.spacing8,
+                      vertical: DesignTokens.spacing2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.star_rounded,
+                          size: DesignTokens.iconXs,
+                          color: scheme.onTertiaryContainer,
+                        ),
+                        const SizedBox(width: DesignTokens.spacing4),
+                        TbAnimatedNumber(
+                          key: const Key('dashboards-summary-starred'),
+                          value: starred,
+                          style: chipLabel.copyWith(
+                            color: scheme.onTertiaryContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                _StreamChip(
+                  key: const Key('dashboards-summary-live'),
+                  isLive: isLive,
+                  isDemo: isDemo,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -379,6 +564,8 @@ class _DashboardGalleryCard extends StatelessWidget {
   const _DashboardGalleryCard({
     required this.dashboard,
     required this.selected,
+    required this.isLive,
+    required this.isDemo,
     required this.enableHero,
     required this.onTap,
     required this.onToggleStar,
@@ -386,6 +573,8 @@ class _DashboardGalleryCard extends StatelessWidget {
 
   final TbDashboardInfo dashboard;
   final bool selected;
+  final bool isLive;
+  final bool isDemo;
   final bool enableHero;
   final VoidCallback onTap;
   final VoidCallback onToggleStar;
@@ -405,19 +594,34 @@ class _DashboardGalleryCard extends StatelessWidget {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final meta = _meta;
 
+    final (tileBg, tileFg) = selected
+        ? (scheme.primary, scheme.onPrimary)
+        : dashboard.isStarred
+        ? (scheme.tertiaryContainer, scheme.onTertiaryContainer)
+        : dashboard.metrics.isNotEmpty
+        ? (scheme.primaryContainer, scheme.onPrimaryContainer)
+        : (scheme.secondaryContainer, scheme.onSecondaryContainer);
+
     final badge = Container(
-      width: DesignTokens.iconXl,
-      height: DesignTokens.iconXl,
+      key: Key('dashboard-tile-${dashboard.id}'),
+      width: _kTileSize,
+      height: _kTileSize,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: selected ? scheme.primary : scheme.primaryContainer,
-        borderRadius: DesignTokens.borderRadiusMedium,
+        color: tileBg,
+        borderRadius: DesignTokens.borderRadiusLarge,
       ),
       child: TbIcon(
         TbIconKind.dashboardTile,
-        size: DesignTokens.iconSmall,
-        color: selected ? scheme.onPrimary : scheme.onPrimaryContainer,
+        size: DesignTokens.iconMedium,
+        color: tileFg,
       ),
+    );
+
+    final liveChip = _StreamChip(
+      key: Key('dashboard-live-${dashboard.id}'),
+      isLive: isLive,
+      isDemo: isDemo,
     );
 
     final starIcon = Icon(
@@ -481,15 +685,29 @@ class _DashboardGalleryCard extends StatelessWidget {
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          if (meta != null)
-                            Text(
-                              meta,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TbTextStyles.tabular(
-                                textTheme.bodySmall ?? TbTextStyles.bodySmall,
-                              ).copyWith(color: scheme.onSurfaceVariant),
-                            ),
+                          Wrap(
+                            spacing: DesignTokens.spacing8,
+                            runSpacing: DesignTokens.spacing2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              liveChip,
+                              if (meta != null)
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 220,
+                                  ),
+                                  child: Text(
+                                    meta,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TbTextStyles.tabular(
+                                      textTheme.bodySmall ??
+                                          TbTextStyles.bodySmall,
+                                    ).copyWith(color: scheme.onSurfaceVariant),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
                       ),
                     ),

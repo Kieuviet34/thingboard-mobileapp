@@ -195,57 +195,86 @@ class NavigationPage extends ConsumerWidget {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(DesignTokens.spacing32),
                     child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                      filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: scheme.surface.withValues(alpha: 0.38),
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              Colors.white.withValues(alpha: 0.30),
+                              scheme.surface.withValues(alpha: 0.08),
+                            ],
+                          ),
                           borderRadius: BorderRadius.circular(
                             DesignTokens.spacing32,
                           ),
                           border: Border.all(
-                            color: scheme.outlineVariant.withValues(
-                              alpha: 0.45,
-                            ),
+                            color: Colors.white.withValues(alpha: 0.45),
                             width: 1.0,
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: scheme.shadow.withValues(alpha: 0.12),
-                              blurRadius: 20,
-                              offset: const Offset(0, 6),
+                              color: scheme.shadow.withValues(alpha: 0.10),
+                              blurRadius: 24,
+                              offset: const Offset(0, 8),
                             ),
                           ],
                         ),
-                        child: NavigationBar(
-                          backgroundColor: Colors.transparent,
-                          elevation: 0,
-                          height: DesignTokens.spacing64,
-                          labelBehavior:
-                              NavigationDestinationLabelBehavior.alwaysHide,
-                          selectedIndex: currentIndex,
-                          onDestinationSelected: (idx) =>
-                              _selectIndex(context, idx, currentIndex),
-                          destinations: [
-                            for (var i = 0; i < destinations.length; i++)
-                              NavigationDestination(
-                                tooltip: destinations[i].title,
-                                icon: _badgedIcon(
-                                  context,
-                                  kind: destinations[i].tbIconKind!,
-                                  filled: false,
-                                  badgeCount: badgeCounts[i],
-                                  semanticLabel: destinations[i].title,
-                                ),
-                                selectedIcon: _badgedIcon(
-                                  context,
-                                  kind: destinations[i].tbIconKind!,
-                                  filled: true,
-                                  badgeCount: badgeCounts[i],
-                                  semanticLabel: destinations[i].title,
-                                ),
-                                label: destinations[i].title,
+                        child: NavigationBarTheme(
+                          data: NavigationBarThemeData(
+                            backgroundColor: Colors.transparent,
+                            indicatorColor: scheme.primary.withValues(
+                              alpha: 0.16,
+                            ),
+                            iconTheme: WidgetStateProperty.resolveWith(
+                              (states) => IconThemeData(
+                                color: states.contains(WidgetState.selected)
+                                    ? scheme.primary
+                                    : scheme.onSurface,
                               ),
-                          ],
+                            ),
+                            labelTextStyle: WidgetStateProperty.resolveWith(
+                              (states) => TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: states.contains(WidgetState.selected)
+                                    ? scheme.primary
+                                    : scheme.onSurface,
+                              ),
+                            ),
+                          ),
+                          child: NavigationBar(
+                            backgroundColor: Colors.transparent,
+                            elevation: 0,
+                            height: DesignTokens.spacing64,
+                            labelBehavior:
+                                NavigationDestinationLabelBehavior.alwaysHide,
+                            selectedIndex: currentIndex,
+                            onDestinationSelected: (idx) =>
+                                _selectIndex(context, idx, currentIndex),
+                            destinations: [
+                              for (var i = 0; i < destinations.length; i++)
+                                NavigationDestination(
+                                  tooltip: destinations[i].title,
+                                  icon: _badgedIcon(
+                                    context,
+                                    kind: destinations[i].tbIconKind!,
+                                    filled: false,
+                                    badgeCount: badgeCounts[i],
+                                    semanticLabel: destinations[i].title,
+                                  ),
+                                  selectedIcon: _badgedIcon(
+                                    context,
+                                    kind: destinations[i].tbIconKind!,
+                                    filled: true,
+                                    badgeCount: badgeCounts[i],
+                                    semanticLabel: destinations[i].title,
+                                  ),
+                                  label: destinations[i].title,
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

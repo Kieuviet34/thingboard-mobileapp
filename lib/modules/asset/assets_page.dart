@@ -349,6 +349,12 @@ class _AssetListCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // Tonal tile per asset type: stable pick from the scheme's three accents.
+    final (tileBg, tileFg) = switch (asset.type.hashCode.abs() % 3) {
+      0 => (scheme.primaryContainer, scheme.onPrimaryContainer),
+      1 => (scheme.secondaryContainer, scheme.onSecondaryContainer),
+      _ => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
+    };
 
     return Semantics(
       button: true,
@@ -365,22 +371,35 @@ class _AssetListCard extends StatelessWidget {
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: TbListRow(
-          title: asset.name,
-          meta: [
-            asset.type,
-            asset.ownerName,
-          ].where((s) => s.trim().isNotEmpty).join(' · '),
-          leading: TbIcon(
-            TbIconKind.assetBuilding,
-            size: DesignTokens.iconMedium,
-            color: scheme.primary,
-          ),
-          trailing: Icon(
-            Icons.chevron_right,
-            color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
-          ),
+        child: TbPressScale(
           onTap: onTap,
+          borderRadius: DesignTokens.borderRadiusLarge,
+          child: TbListRow(
+            title: asset.name,
+            meta: [
+              asset.type,
+              asset.ownerName,
+            ].where((s) => s.trim().isNotEmpty).join(' · '),
+            leading: Container(
+              key: Key('asset-tile-${asset.id}'),
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tileBg,
+                borderRadius: DesignTokens.borderRadiusLarge,
+              ),
+              child: TbIcon(
+                TbIconKind.assetBuilding,
+                size: DesignTokens.iconMedium,
+                color: tileFg,
+              ),
+            ),
+            trailing: Icon(
+              Icons.chevron_right,
+              color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ),
     );

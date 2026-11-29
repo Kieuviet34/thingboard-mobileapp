@@ -1,4 +1,6 @@
 import 'package:dio/dio.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -277,6 +279,54 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('Notifications'), findsOneWidget);
+    });
+
+    testWidgets('summary counts unread; unread tile uses severity container', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(
+        initial: List.of(_sampleNotifications),
+      );
+      await tester.pumpWidget(buildApp(repo: repo, disableAnimations: true));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('notifications-summary-unread')),
+            )
+            .value,
+        1,
+      );
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('notifications-summary-total')),
+            )
+            .value,
+        2,
+      );
+      final tile = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('notification-tile-n-1')),
+      );
+      expect(
+        (tile.decoration as BoxDecoration).color,
+        TbStatusColors.light().criticalContainer,
+      );
+      final readTile = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('notification-tile-n-2')),
+      );
+      expect(
+        (readTile.decoration as BoxDecoration).color,
+        tbLightTheme().colorScheme.surfaceContainerHighest,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(TbListRow),
+          matching: find.byIcon(Icons.done_all_rounded),
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

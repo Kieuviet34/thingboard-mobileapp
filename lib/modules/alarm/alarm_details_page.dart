@@ -9,6 +9,7 @@ import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
+import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_tone.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/user_info_avatar_widget.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
@@ -160,26 +161,6 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
-  Color _severityAccent(TbStatusColors colors, AlarmSeverity severity) {
-    return switch (severity) {
-      AlarmSeverity.critical => colors.critical,
-      AlarmSeverity.major => colors.major,
-      AlarmSeverity.minor => colors.minor,
-      AlarmSeverity.warning => colors.warning,
-      AlarmSeverity.indeterminate => colors.indeterminate,
-    };
-  }
-
-  Color _severityContainer(TbStatusColors colors, AlarmSeverity severity) {
-    return switch (severity) {
-      AlarmSeverity.critical => colors.criticalContainer,
-      AlarmSeverity.major => colors.majorContainer,
-      AlarmSeverity.minor => colors.minorContainer,
-      AlarmSeverity.warning => colors.warningContainer,
-      AlarmSeverity.indeterminate => colors.indeterminateContainer,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final alarmAsync = ref.watch(alarmDetailsProvider(widget.id));
@@ -230,23 +211,25 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
             onAction: _refreshAll,
           ),
           data: (alarm) {
-            final accent = _severityAccent(statusColors, alarm.severity);
-            final containerBg = _severityContainer(
+            final tone = AlarmTone.of(
               statusColors,
               alarm.severity,
+              cleared: alarm.cleared,
             );
             final severityIconBox = Container(
-              width: 44,
-              height: 44,
+              key: const Key('alarm-details-tile'),
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
-                color: containerBg,
-                borderRadius: DesignTokens.borderRadiusMedium,
+                color: tone.container,
+                borderRadius: DesignTokens.borderRadiusLarge,
+                border: Border.all(color: tone.accent.withValues(alpha: 0.5)),
               ),
               alignment: Alignment.center,
               child: TbIcon(
                 TbIcons.kindForSeverity(alarm.severity),
                 size: DesignTokens.iconMedium,
-                color: accent,
+                color: tone.onContainer,
                 semanticLabel: '${alarm.severity.label} severity',
               ),
             );
@@ -276,13 +259,23 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                               children: [
                                 // Concise header pill card
                                 Container(
+                                  key: const Key('alarm-details-header'),
                                   padding: DesignTokens.cardPadding,
                                   decoration: BoxDecoration(
-                                    color: scheme.surfaceContainerLow,
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        tone.container,
+                                        scheme.surfaceContainerLow,
+                                      ],
+                                    ),
                                     borderRadius:
                                         DesignTokens.borderRadiusLarge,
                                     border: Border.all(
-                                      color: scheme.outlineVariant,
+                                      color: tone.accent.withValues(
+                                        alpha: 0.35,
+                                      ),
                                     ),
                                   ),
                                   child: Column(
@@ -306,10 +299,14 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                               children: [
                                                 Text(
                                                   alarm.type,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: textTheme.titleMedium
                                                       ?.copyWith(
                                                         fontWeight:
-                                                            FontWeight.w600,
+                                                            FontWeight.w700,
+                                                        color: tone.onContainer,
                                                       ),
                                                 ),
                                                 Text(
@@ -319,8 +316,7 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                                       TextOverflow.ellipsis,
                                                   style: textTheme.bodyMedium
                                                       ?.copyWith(
-                                                        color: scheme
-                                                            .onSurfaceVariant,
+                                                        color: tone.onContainer,
                                                       ),
                                                 ),
                                               ],

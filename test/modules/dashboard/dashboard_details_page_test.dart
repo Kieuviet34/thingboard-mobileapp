@@ -891,5 +891,30 @@ void main() {
       expect(find.byKey(const Key('dashboard-summary')), findsOneWidget);
       expect(find.byKey(const Key('dashboard-summary-updated')), findsNothing);
     });
+
+    testWidgets('summary header shows tonal tile and gradient container', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          dashboardRepo: _DetailDashboardRepo(),
+          telemetryRepo: _SpyTelemetryRepo(),
+          disableAnimations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final header = find.byKey(const Key('dashboard-summary'));
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byKey(const Key('dashboard-summary-tile')),
+        ),
+        findsOneWidget,
+      );
+      final box = tester.widget<DecoratedBox>(header);
+      expect((box.decoration as BoxDecoration).gradient, isNotNull);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

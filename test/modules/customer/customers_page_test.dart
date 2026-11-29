@@ -229,5 +229,27 @@ void main() {
       expect(find.text('Customers'), findsOneWidget);
       expect(find.text('Acme Renewables'), findsOneWidget);
     });
+
+    testWidgets('rows show a tonal tile per customer', (tester) async {
+      final repo = _FakeCustomerRepo(customers: _sampleCustomers);
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      final tiles = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('customer-tile-'),
+      );
+      expect(tiles, findsNWidgets(repo.customers.length));
+      final scheme = tbLightTheme().colorScheme;
+      for (final element in tiles.evaluate()) {
+        final color =
+            ((element.widget as Container).decoration! as BoxDecoration).color;
+        expect([
+          scheme.primaryContainer,
+          scheme.secondaryContainer,
+        ], contains(color));
+      }
+    });
   });
 }

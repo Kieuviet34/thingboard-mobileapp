@@ -9,6 +9,8 @@ import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/alarm_details_page.dart';
+import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_summary_strip.dart';
+import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_tone.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/user_info_avatar_widget.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
@@ -243,10 +245,11 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
             ),
           );
 
-    Widget wrapWithFilters(Widget child) => Column(
+    Widget wrapWithFilters(Widget child, {Widget? summary}) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         filterStrip,
+        ?summary,
         Expanded(child: child),
       ],
     );
@@ -359,11 +362,15 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
           ),
         );
 
-        if (!useTwoPane) return wrapWithFilters(listView);
+        final listPane = wrapWithFilters(
+          listView,
+          summary: AlarmSummaryStrip(alarms: paged.items),
+        );
+        if (!useTwoPane) return listPane;
 
         return Row(
           children: [
-            Expanded(flex: 4, child: wrapWithFilters(listView)),
+            Expanded(flex: 4, child: listPane),
             VerticalDivider(
               width: 1,
               thickness: 1,
@@ -411,16 +418,6 @@ class _AlarmRowCard extends StatelessWidget {
   final VoidCallback? onAck;
   final VoidCallback? onClear;
 
-  Color _accentFor(TbStatusColors colors, AlarmSeverity severity) {
-    return switch (severity) {
-      AlarmSeverity.critical => colors.critical,
-      AlarmSeverity.major => colors.major,
-      AlarmSeverity.minor => colors.minor,
-      AlarmSeverity.warning => colors.warning,
-      AlarmSeverity.indeterminate => colors.indeterminate,
-    };
-  }
-
   String _relativeTime(int epochMs) {
     if (epochMs <= 0) return 'now';
     final diff = DateTime.now().difference(
@@ -442,103 +439,138 @@ class _AlarmRowCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final statusColors = TbStatusColors.of(context);
-    final accent = alarm.cleared
-        ? statusColors.cleared
-        : _accentFor(statusColors, alarm.severity);
+    final tone = AlarmTone.of(
+      TbStatusColors.of(context),
+      alarm.severity,
+      cleared: alarm.cleared,
+    );
 
-    final iconWidget = TbIcon(
-      TbIcons.kindForSeverity(alarm.severity),
-      size: DesignTokens.iconMedium,
-      color: accent,
-      semanticLabel: '${alarm.severity.label} alarm',
+    final iconTile = Container(
+      key: Key('alarm-tile-${alarm.id}'),
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: tone.container,
+        borderRadius: DesignTokens.borderRadiusLarge,
+      ),
+      alignment: Alignment.center,
+      child: TbIcon(
+        TbIcons.kindForSeverity(alarm.severity),
+        size: DesignTokens.iconMedium,
+        color: tone.onContainer,
+        semanticLabel: '${alarm.severity.label} alarm',
+      ),
     );
     final leading = enableHero
-        ? Hero(tag: 'alarm-${alarm.id}', child: iconWidget)
-        : iconWidget;
+        ? Hero(tag: 'alarm-${alarm.id}', child: iconTile)
+        : iconTile;
 
     final hasAssignee =
         alarm.assigneeName != null && alarm.assigneeName!.isNotEmpty;
 
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: selected
-            ? scheme.primaryContainer.withValues(alpha: 0.45)
-            : scheme.surfaceContainerLow,
-        borderRadius: DesignTokens.borderRadiusLarge,
-        border: Border.all(
-          color: selected ? scheme.primary : scheme.outlineVariant,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TbListRow(
-            leading: leading,
-            title: alarm.type,
-            meta:
-                '${alarm.displayOriginator} · ${_relativeTime(alarm.createdTime)}',
-            onTap: onTap,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                alarm.cleared
-                    ? TbStatusBadge.cleared(compact: true)
-                    : TbStatusBadge.severity(alarm.severity, compact: true),
-                if (hasAssignee) ...[
-                  const SizedBox(width: DesignTokens.spacing4),
-                  UserInfoAvatarWidget(
-                    shortName: _initials(alarm.assigneeName!),
-                    size: 24,
-                    semanticLabel: 'Assigned to ${alarm.assigneeName}',
-                  ),
-                ],
-              ],
-            ),
+    return TbPressScale(
+      onTap: onTap,
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: selected
+              ? scheme.primaryContainer.withValues(alpha: 0.45)
+              : null,
+          gradient: selected
+              ? null
+              : LinearGradient(
+                  colors: [
+                    tone.container.withValues(alpha: 0.5),
+                    scheme.surfaceContainerLow,
+                  ],
+                  stops: const [0, 0.55],
+                ),
+          borderRadius: DesignTokens.borderRadiusLarge,
+          border: Border.all(
+            color: selected ? scheme.primary : scheme.outlineVariant,
           ),
-          // Quick actions on their own wrapping line so narrow rows never overflow.
-          if (onAck != null || onClear != null)
-            Padding(
-              padding: const EdgeInsets.only(
-                right: DesignTokens.spacing8,
-                bottom: DesignTokens.spacing4,
-              ),
-              child: Wrap(
-                alignment: WrapAlignment.end,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TbListRow(
+              leading: leading,
+              title: alarm.type,
+              meta:
+                  '${alarm.displayOriginator} · ${_relativeTime(alarm.createdTime)}',
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (onAck != null)
-                    IconButton(
-                      key: Key('quick-ack-${alarm.id}'),
-                      tooltip: 'Ack',
-                      constraints: const BoxConstraints(
-                        minWidth: DesignTokens.minTouchTarget,
-                        minHeight: DesignTokens.minTouchTarget,
+                  AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : DesignTokens.motionMedium,
+                    child: KeyedSubtree(
+                      key: ValueKey<String>(
+                        '${alarm.severity.wireValue}-${alarm.cleared}',
                       ),
-                      onPressed: onAck,
-                      icon: const Icon(
-                        Icons.check,
-                        size: DesignTokens.iconSmall,
-                      ),
+                      child: alarm.cleared
+                          ? TbStatusBadge.cleared(compact: true)
+                          : TbStatusBadge.severity(
+                              alarm.severity,
+                              compact: true,
+                            ),
                     ),
-                  if (onClear != null)
-                    IconButton(
-                      key: Key('quick-clear-${alarm.id}'),
-                      tooltip: 'Clear',
-                      constraints: const BoxConstraints(
-                        minWidth: DesignTokens.minTouchTarget,
-                        minHeight: DesignTokens.minTouchTarget,
-                      ),
-                      onPressed: onClear,
-                      icon: const Icon(
-                        Icons.done_all,
-                        size: DesignTokens.iconSmall,
-                      ),
+                  ),
+                  if (hasAssignee) ...[
+                    const SizedBox(width: DesignTokens.spacing4),
+                    UserInfoAvatarWidget(
+                      shortName: _initials(alarm.assigneeName!),
+                      size: 24,
+                      semanticLabel: 'Assigned to ${alarm.assigneeName}',
                     ),
+                  ],
                 ],
               ),
             ),
-        ],
+            // Quick actions on their own wrapping line so narrow rows never overflow.
+            if (onAck != null || onClear != null)
+              Padding(
+                padding: const EdgeInsets.only(
+                  right: DesignTokens.spacing8,
+                  bottom: DesignTokens.spacing4,
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    if (onAck != null)
+                      IconButton(
+                        key: Key('quick-ack-${alarm.id}'),
+                        tooltip: 'Ack',
+                        constraints: const BoxConstraints(
+                          minWidth: DesignTokens.minTouchTarget,
+                          minHeight: DesignTokens.minTouchTarget,
+                        ),
+                        onPressed: onAck,
+                        icon: const Icon(
+                          Icons.check,
+                          size: DesignTokens.iconSmall,
+                        ),
+                      ),
+                    if (onClear != null)
+                      IconButton(
+                        key: Key('quick-clear-${alarm.id}'),
+                        tooltip: 'Clear',
+                        constraints: const BoxConstraints(
+                          minWidth: DesignTokens.minTouchTarget,
+                          minHeight: DesignTokens.minTouchTarget,
+                        ),
+                        onPressed: onClear,
+                        icon: const Icon(
+                          Icons.done_all,
+                          size: DesignTokens.iconSmall,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

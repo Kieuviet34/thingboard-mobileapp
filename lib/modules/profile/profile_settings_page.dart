@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
@@ -84,7 +85,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                             _openEditProfileSheet(context, ref, user),
                       ),
                     ),
-                    const SizedBox(height: DesignTokens.spacing20),
+                    const SizedBox(height: DesignTokens.spacing16),
 
                     // Security & Account
                     TbStaggeredEntry(
@@ -104,6 +105,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                           ),
                           _SettingsTile(
                             icon: Icons.badge_outlined,
+                            tone: _TileTone.tertiary,
                             title: 'User Authority',
                             subtitle: user.authority.displayLabel,
                             trailing: Container(
@@ -112,7 +114,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                                 vertical: DesignTokens.spacing2,
                               ),
                               decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHigh,
+                                color: scheme.tertiaryContainer,
                                 borderRadius: DesignTokens.borderRadiusRound,
                               ),
                               child: Text(
@@ -120,7 +122,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
+                                  color: scheme.onTertiaryContainer,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -129,7 +131,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(height: DesignTokens.spacing20),
+                    const SizedBox(height: DesignTokens.spacing16),
 
                     // Appearance
                     TbStaggeredEntry(
@@ -137,22 +139,48 @@ class ProfileSettingsPage extends ConsumerWidget {
                       child: TbSectionCard(
                         title: 'Theme Mode',
                         child: SegmentedButton<ThemeMode>(
-                          segments: const [
-                            ButtonSegment(
-                              value: ThemeMode.system,
-                              label: Text('System'),
-                              icon: Icon(Icons.brightness_auto_rounded),
+                          key: const Key('theme_mode_segments'),
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(
+                            visualDensity: VisualDensity.standard,
+                            padding: WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(
+                                horizontal: DesignTokens.spacing4,
+                              ),
                             ),
-                            ButtonSegment(
-                              value: ThemeMode.light,
-                              label: Text('Light'),
-                              icon: Icon(Icons.light_mode_outlined),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.dark,
-                              label: Text('Dark'),
-                              icon: Icon(Icons.dark_mode_outlined),
-                            ),
+                          ),
+                          segments: [
+                            for (final (mode, label, icon) in [
+                              (
+                                ThemeMode.system,
+                                'System',
+                                Icons.brightness_auto_rounded,
+                              ),
+                              (
+                                ThemeMode.light,
+                                'Light',
+                                Icons.light_mode_outlined,
+                              ),
+                              (
+                                ThemeMode.dark,
+                                'Dark',
+                                Icons.dark_mode_outlined,
+                              ),
+                            ])
+                              ButtonSegment(
+                                value: mode,
+                                // Icons drop out at large text scales so the
+                                // short labels never truncate.
+                                icon:
+                                    MediaQuery.textScalerOf(context).scale(14) >
+                                        18
+                                    ? null
+                                    : Icon(icon, size: DesignTokens.iconSmall),
+                                label: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(label, maxLines: 1),
+                                ),
+                              ),
                           ],
                           selected: {themeMode},
                           onSelectionChanged: (selected) async {
@@ -167,7 +195,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: DesignTokens.spacing20),
+                    const SizedBox(height: DesignTokens.spacing16),
 
                     // Server & Session Mode
                     TbStaggeredEntry(
@@ -177,6 +205,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                         children: [
                           _SettingsTile(
                             icon: Icons.dns_outlined,
+                            tone: _TileTone.secondary,
                             title: 'ThingsBoard Server',
                             subtitle: serverConfig.baseUrl,
                             onTap: () => _openServerDialog(
@@ -186,6 +215,9 @@ class ProfileSettingsPage extends ConsumerWidget {
                             ),
                           ),
                           _SettingsTile(
+                            tone: serverConfig.mode == SessionMode.demo
+                                ? _TileTone.demo
+                                : _TileTone.online,
                             icon: serverConfig.mode == SessionMode.demo
                                 ? Icons.science_outlined
                                 : Icons.cloud_done_outlined,
@@ -204,6 +236,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                           ),
                           _SettingsTile(
                             icon: Icons.data_usage_rounded,
+                            tone: _TileTone.tertiary,
                             title: 'Network & Data Inspector',
                             subtitle:
                                 'Inspect outgoing & incoming REST / WS payloads',
@@ -213,7 +246,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(height: DesignTokens.spacing20),
+                    const SizedBox(height: DesignTokens.spacing16),
 
                     // Notification Delivery Settings
                     TbStaggeredEntry(
@@ -229,7 +262,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                         error: (_, _) => const SizedBox.shrink(),
                       ),
                     ),
-                    const SizedBox(height: DesignTokens.spacing24),
+                    const SizedBox(height: DesignTokens.spacing16),
 
                     // Logout Button
                     TbStaggeredEntry(
@@ -441,15 +474,24 @@ class _ProfileHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          CircleAvatar(
-            radius: 28,
-            backgroundColor: scheme.primaryContainer,
-            foregroundColor: scheme.onPrimaryContainer,
+          Container(
+            key: const Key('profile_avatar'),
+            width: 56,
+            height: 56,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [scheme.primary, scheme.tertiary],
+              ),
+            ),
             child: Text(
               user.initials,
               style: textTheme.titleMedium?.copyWith(
-                color: scheme.onPrimaryContainer,
-                fontWeight: FontWeight.w600,
+                color: scheme.onPrimary,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
@@ -530,7 +572,7 @@ class _SettingsGroup extends StatelessWidget {
                 Divider(
                   height: 1,
                   thickness: 1,
-                  indent: DesignTokens.iconMedium + DesignTokens.spacing16,
+                  indent: 44 + DesignTokens.spacing12,
                   color: scheme.outlineVariant,
                 ),
             ],
@@ -541,6 +583,8 @@ class _SettingsGroup extends StatelessWidget {
   }
 }
 
+enum _TileTone { primary, secondary, tertiary, online, demo }
+
 class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
     required this.icon,
@@ -548,8 +592,10 @@ class _SettingsTile extends StatelessWidget {
     required this.subtitle,
     this.trailing,
     this.onTap,
+    this.tone = _TileTone.primary,
   });
 
+  final _TileTone tone;
   final IconData icon;
   final String title;
   final String subtitle;
@@ -560,6 +606,20 @@ class _SettingsTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final status = TbStatusColors.of(context);
+    final (tileBg, tileFg) = switch (tone) {
+      _TileTone.primary => (scheme.primaryContainer, scheme.onPrimaryContainer),
+      _TileTone.secondary => (
+        scheme.secondaryContainer,
+        scheme.onSecondaryContainer,
+      ),
+      _TileTone.tertiary => (
+        scheme.tertiaryContainer,
+        scheme.onTertiaryContainer,
+      ),
+      _TileTone.online => (status.onlineContainer, status.onOnlineContainer),
+      _TileTone.demo => (status.demoContainer, status.onDemoContainer),
+    };
 
     return Semantics(
       button: onTap != null,
@@ -573,16 +633,28 @@ class _SettingsTile extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(
-              vertical: DesignTokens.spacing12,
+              vertical: DesignTokens.spacing4,
             ),
             child: Row(
               children: [
-                Icon(
-                  icon,
-                  size: DesignTokens.iconMedium,
-                  color: scheme.primary,
+                Container(
+                  key: const Key('settings_tonal_tile'),
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tileBg,
+                    borderRadius: BorderRadius.circular(
+                      DesignTokens.radiusLarge,
+                    ),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: DesignTokens.iconMedium,
+                    color: tileFg,
+                  ),
                 ),
-                const SizedBox(width: DesignTokens.spacing16),
+                const SizedBox(width: DesignTokens.spacing12),
                 Expanded(
                   flex: 2,
                   child: Column(

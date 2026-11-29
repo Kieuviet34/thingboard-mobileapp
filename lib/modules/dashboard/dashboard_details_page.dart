@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
@@ -499,71 +500,143 @@ class _DashboardSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TbSectionCard(
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final countStyle = TbTextStyles.tabular(
+      textTheme.headlineSmall ?? TbTextStyles.titleMedium,
+    ).copyWith(color: scheme.onPrimaryContainer, fontWeight: FontWeight.w700);
+
+    return DecoratedBox(
       key: const Key('dashboard-summary'),
-      title: title,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          LivePulseDot(
-            active: isLiveActive,
-            semanticLabel: isLiveActive ? 'Stream active' : 'Stream offline',
-          ),
-          const SizedBox(width: DesignTokens.spacing8),
-          if (isDemo)
-            TbStatusBadge.demo(compact: true)
-          else
-            TbStatusBadge(
-              label: isLiveActive ? 'LIVE' : 'OFFLINE',
-              icon: isLiveActive
-                  ? TbIconKind.livePulse
-                  : TbIconKind.offlineNode,
-              tone: isLiveActive ? TbStatusTone.online : TbStatusTone.offline,
-              compact: true,
-            ),
-          ...actions,
-        ],
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+        ),
+        borderRadius: DesignTokens.borderRadiusLarge,
+        border: Border.all(color: scheme.outlineVariant),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (targetName != null && targetName!.isNotEmpty)
-            TbKvRow(
-              label: 'Target',
-              value: targetName!,
-              valueKey: const Key('dashboard-summary-target'),
-            ),
-          TbKvRow(
-            label: 'Metrics',
-            value: '$metricCount',
-            valueKey: const Key('dashboard-summary-metrics'),
-          ),
-          if (lastUpdateTs != null)
-            TbKvRow(
-              label: 'Updated',
-              value: _timeFormat.format(
-                DateTime.fromMillisecondsSinceEpoch(lastUpdateTs!),
-              ),
-              valueKey: const Key('dashboard-summary-updated'),
-            ),
-          const SizedBox(height: DesignTokens.spacing8),
-          SegmentedButton<DashboardTimeWindow>(
-            showSelectedIcon: false,
-            selected: {timeWindow},
-            onSelectionChanged: (selection) {
-              if (selection.isNotEmpty) {
-                onSelectWindow(selection.first);
-              }
-            },
-            segments: [
-              for (final preset in DashboardTimeWindow.values)
-                ButtonSegment<DashboardTimeWindow>(
-                  value: preset,
-                  label: Text(preset.label),
+      child: Padding(
+        padding: DesignTokens.cardPadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  key: const Key('dashboard-summary-tile'),
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    borderRadius: DesignTokens.borderRadiusLarge,
+                  ),
+                  child: TbIcon(
+                    TbIconKind.dashboardTile,
+                    size: DesignTokens.iconMedium,
+                    color: scheme.onPrimary,
+                  ),
                 ),
-            ],
-          ),
-        ],
+                const SizedBox(width: DesignTokens.spacing12),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.titleMedium?.copyWith(
+                      color: scheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                ...actions,
+              ],
+            ),
+            const SizedBox(height: DesignTokens.spacing12),
+            Wrap(
+              spacing: DesignTokens.spacing8,
+              runSpacing: DesignTokens.spacing8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                LivePulseDot(
+                  active: isLiveActive,
+                  semanticLabel: isLiveActive
+                      ? 'Stream active'
+                      : 'Stream offline',
+                ),
+                if (isDemo)
+                  TbStatusBadge.demo(compact: true)
+                else
+                  TbStatusBadge(
+                    label: isLiveActive ? 'LIVE' : 'OFFLINE',
+                    icon: isLiveActive
+                        ? TbIconKind.livePulse
+                        : TbIconKind.offlineNode,
+                    tone: isLiveActive
+                        ? TbStatusTone.online
+                        : TbStatusTone.offline,
+                    compact: true,
+                  ),
+                AnimatedSwitcher(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : DesignTokens.motionMedium,
+                  transitionBuilder: (child, anim) =>
+                      FadeTransition(opacity: anim, child: child),
+                  child: KeyedSubtree(
+                    key: ValueKey<int>(metricCount),
+                    child: Text(
+                      '$metricCount',
+                      key: const Key('dashboard-summary-metrics'),
+                      style: countStyle,
+                    ),
+                  ),
+                ),
+                Text(
+                  'metrics',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: DesignTokens.spacing8),
+            if (targetName != null && targetName!.isNotEmpty)
+              TbKvRow(
+                label: 'Target',
+                value: targetName!,
+                valueKey: const Key('dashboard-summary-target'),
+              ),
+            if (lastUpdateTs != null)
+              TbKvRow(
+                label: 'Updated',
+                value: _timeFormat.format(
+                  DateTime.fromMillisecondsSinceEpoch(lastUpdateTs!),
+                ),
+                valueKey: const Key('dashboard-summary-updated'),
+              ),
+            const SizedBox(height: DesignTokens.spacing8),
+            SegmentedButton<DashboardTimeWindow>(
+              showSelectedIcon: false,
+              selected: {timeWindow},
+              onSelectionChanged: (selection) {
+                if (selection.isNotEmpty) {
+                  onSelectWindow(selection.first);
+                }
+              },
+              segments: [
+                for (final preset in DashboardTimeWindow.values)
+                  ButtonSegment<DashboardTimeWindow>(
+                    value: preset,
+                    label: Text(preset.label),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -606,13 +679,17 @@ class _TelemetryMetricCard extends StatelessWidget {
           if (isLoadingHistory) ...[
             const SizedBox(height: DesignTokens.spacing12),
             const TbShimmer(height: 52),
-          ] else if (entry.series.isNotEmpty) ...[
+          ] else ...[
             const SizedBox(height: DesignTokens.spacing12),
-            TbSparklineChart(
-              values: entry.series,
-              height: 52,
-              semanticLabel: '${entry.label} trend',
-            ),
+            // Always reserve the chart slot so grid cards share one height.
+            if (entry.series.isNotEmpty)
+              TbSparklineChart(
+                values: entry.series,
+                height: 52,
+                semanticLabel: '${entry.label} trend',
+              )
+            else
+              const SizedBox(height: 52),
           ],
         ],
       ),

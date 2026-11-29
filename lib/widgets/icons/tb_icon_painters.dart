@@ -248,20 +248,12 @@ class TbIconPainter extends CustomPainter {
   }
 
   void _paintNavMore(Canvas canvas, Paint stroke, Paint fill, Paint softFill) {
-    final rects = const [
-      Rect.fromLTWH(4, 4, 6.5, 6.5),
-      Rect.fromLTWH(13.5, 4, 6.5, 6.5),
-      Rect.fromLTWH(4, 13.5, 6.5, 6.5),
-    ];
-    for (final r in rects) {
-      final rr = RRect.fromRectAndRadius(r, const Radius.circular(1.8));
-      if (filled) canvas.drawRRect(rr, softFill);
-      canvas.drawRRect(rr, stroke);
+    // Three dots: the conventional "more" affordance (not a dashboards grid).
+    for (final x in const [5.5, 12.0, 18.5]) {
+      final c = Offset(x, 12);
+      if (filled) canvas.drawCircle(c, 2.4, softFill);
+      canvas.drawCircle(c, 2.4, stroke);
     }
-    if (filled) {
-      canvas.drawCircle(const Offset(16.75, 16.75), 3.25, softFill);
-    }
-    canvas.drawCircle(const Offset(16.75, 16.75), 3.25, stroke);
   }
 
   void _paintSensorNode(Canvas canvas, Paint stroke, Paint fill) {

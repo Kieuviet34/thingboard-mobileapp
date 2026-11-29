@@ -197,6 +197,61 @@ void main() {
       }
     });
 
+    testWidgets('header has gradient avatar and entity rows have tonal tiles', (
+      tester,
+    ) async {
+      final auth = _StubAuthController(
+        _buildAuth(authority: Authority.tenantAdmin, mode: SessionMode.demo),
+      );
+      await tester.pumpWidget(
+        buildApp(authController: auth, disableAnimations: true),
+      );
+      await tester.pumpAndSettle();
+
+      final avatar = tester.widget<Container>(
+        find.byKey(const Key('more_avatar')),
+      );
+      expect(
+        (avatar.decoration! as BoxDecoration).gradient,
+        isA<LinearGradient>(),
+      );
+      expect(find.byKey(const Key('more_header_gradient')), findsOneWidget);
+      // Tenant, Customers, Assets, Audit, Notifications, Profile.
+      expect(find.byKey(const Key('more_row_tile')), findsNWidgets(6));
+      final tile = tester.getSize(find.byKey(const Key('more_row_tile')).first);
+      expect(tile, const Size(44, 44));
+    });
+
+    testWidgets('cards share one width and rows share one height', (
+      tester,
+    ) async {
+      final auth = _StubAuthController(
+        _buildAuth(authority: Authority.tenantAdmin, mode: SessionMode.demo),
+      );
+      await tester.pumpWidget(
+        buildApp(authController: auth, disableAnimations: true),
+      );
+      await tester.pumpAndSettle();
+
+      final cardWidths = {
+        for (final e in find.byType(TbSectionCard).evaluate())
+          tester.getSize(find.byWidget(e.widget)).width,
+        tester.getSize(find.byKey(const Key('more_header_gradient'))).width,
+      };
+      // Header border is drawn outside the gradient box by 1dp per side.
+      expect(cardWidths.length, lessThanOrEqualTo(2));
+      expect(
+        (cardWidths.reduce((a, b) => a > b ? a : b) -
+            cardWidths.reduce((a, b) => a < b ? a : b)),
+        lessThanOrEqualTo(2.0),
+      );
+      final heights = {
+        for (final e in find.byType(TbListRow).evaluate())
+          tester.getSize(find.byWidget(e.widget)).height,
+      };
+      expect(heights.length, 1);
+    });
+
     testWidgets('SYS_ADMIN sees Tenants & profiles entry', (tester) async {
       final auth = _StubAuthController(
         _buildAuth(authority: Authority.sysAdmin, mode: SessionMode.live),

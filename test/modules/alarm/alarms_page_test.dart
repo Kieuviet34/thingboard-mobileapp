@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
@@ -14,6 +15,7 @@ import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/alarms_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
@@ -482,5 +484,51 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('summary strip shows animated counts per severity', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      int numberIn(Finder scope) => tester
+          .widget<TbAnimatedNumber>(
+            find.descendant(of: scope, matching: find.byType(TbAnimatedNumber)),
+          )
+          .value;
+
+      expect(find.byKey(const Key('alarm-summary-strip')), findsOneWidget);
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('alarm-summary-total')),
+            )
+            .value,
+        2,
+      ); // critical + warning are active, minor is cleared
+      expect(numberIn(find.byKey(const Key('alarm-summary-CRITICAL'))), 1);
+      expect(numberIn(find.byKey(const Key('alarm-summary-WARNING'))), 1);
+      expect(numberIn(find.byKey(const Key('alarm-summary-CLEARED'))), 1);
+      expect(find.byKey(const Key('alarm-summary-MAJOR')), findsNothing);
+    });
+
+    testWidgets('leading tile uses tonal severity container per row', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final colors = TbStatusColors.light();
+      Color tileColor(String id) {
+        final box = tester.widget<Container>(find.byKey(Key('alarm-tile-$id')));
+        final deco = box.decoration! as BoxDecoration;
+        expect(tester.getSize(find.byKey(Key('alarm-tile-$id'))).width, 44);
+        return deco.color!;
+      }
+
+      expect(tileColor('alarm-1'), colors.criticalContainer);
+      expect(tileColor('alarm-2'), colors.warningContainer);
+      expect(tileColor('alarm-3'), colors.clearedContainer); // cleared wins
+    });
   });
 }

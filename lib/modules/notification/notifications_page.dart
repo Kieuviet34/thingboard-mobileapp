@@ -8,6 +8,7 @@ import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/notification_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
@@ -224,91 +225,115 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                         );
                       }
 
-                      return RefreshIndicator(
-                        onRefresh: () => ref
-                            .read(
-                              notificationsListProvider(_unreadOnly).notifier,
-                            )
-                            .refresh(),
-                        child: ListView.separated(
-                          controller: _scrollController,
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: EdgeInsets.only(
-                            bottom: DesignTokens.bottomScrollPadding(context),
+                      final unreadCount = pagedState.items
+                          .where((n) => !n.isRead)
+                          .length;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _NotificationsSummary(
+                            unread: unreadCount,
+                            total: pagedState.items.length,
                           ),
-                          itemCount:
-                              pagedState.items.length +
-                              (pagedState.isLoadingMore ? 1 : 0),
-                          separatorBuilder: (_, _) => const Divider(
-                            height: 1,
-                            indent: DesignTokens.spacing16,
-                          ),
-                          itemBuilder: (context, index) {
-                            if (index >= pagedState.items.length) {
-                              return const Center(
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    vertical: DesignTokens.spacing16,
-                                  ),
-                                  child: CircularProgressIndicator(),
+                          Expanded(
+                            child: RefreshIndicator(
+                              onRefresh: () => ref
+                                  .read(
+                                    notificationsListProvider(
+                                      _unreadOnly,
+                                    ).notifier,
+                                  )
+                                  .refresh(),
+                              child: ListView.separated(
+                                controller: _scrollController,
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: EdgeInsets.fromLTRB(
+                                  DesignTokens.spacing16,
+                                  DesignTokens.spacing4,
+                                  DesignTokens.spacing16,
+                                  DesignTokens.bottomScrollPadding(context),
                                 ),
-                              );
-                            }
-
-                            final notification = pagedState.items[index];
-                            final isSelected = _selectedIds.contains(
-                              notification.id,
-                            );
-
-                            return TbStaggeredEntry(
-                              index: index,
-                              child: Dismissible(
-                                key: ValueKey(notification.id),
-                                direction: DismissDirection.endToStart,
-                                background: Container(
-                                  alignment: Alignment.centerRight,
-                                  padding: const EdgeInsets.only(
-                                    right: DesignTokens.spacing20,
-                                  ),
-                                  color: scheme.error,
-                                  child: Icon(
-                                    Icons.delete_outline,
-                                    color: scheme.onError,
-                                  ),
+                                itemCount:
+                                    pagedState.items.length +
+                                    (pagedState.isLoadingMore ? 1 : 0),
+                                separatorBuilder: (_, _) => const SizedBox(
+                                  height: DesignTokens.spacing8,
                                 ),
-                                onDismissed: (_) {
-                                  ref
-                                      .read(
-                                        notificationsListProvider(
-                                          _unreadOnly,
-                                        ).notifier,
-                                      )
-                                      .deleteNotification(notification.id);
+                                itemBuilder: (context, index) {
+                                  if (index >= pagedState.items.length) {
+                                    return const Center(
+                                      child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: DesignTokens.spacing16,
+                                        ),
+                                        child: CircularProgressIndicator(),
+                                      ),
+                                    );
+                                  }
+
+                                  final notification = pagedState.items[index];
+                                  final isSelected = _selectedIds.contains(
+                                    notification.id,
+                                  );
+
+                                  return TbStaggeredEntry(
+                                    index: index,
+                                    child: Dismissible(
+                                      key: ValueKey(notification.id),
+                                      direction: DismissDirection.endToStart,
+                                      background: Container(
+                                        alignment: Alignment.centerRight,
+                                        padding: const EdgeInsets.only(
+                                          right: DesignTokens.spacing20,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: scheme.error,
+                                          borderRadius:
+                                              DesignTokens.borderRadiusLarge,
+                                        ),
+                                        child: Icon(
+                                          Icons.delete_outline,
+                                          color: scheme.onError,
+                                        ),
+                                      ),
+                                      onDismissed: (_) {
+                                        ref
+                                            .read(
+                                              notificationsListProvider(
+                                                _unreadOnly,
+                                              ).notifier,
+                                            )
+                                            .deleteNotification(
+                                              notification.id,
+                                            );
+                                      },
+                                      child: _NotificationCard(
+                                        notification: notification,
+                                        isSelected: isSelected,
+                                        isSelectionMode: _isSelectionMode,
+                                        onTap: () {
+                                          if (_isSelectionMode) {
+                                            _toggleSelection(notification.id);
+                                          } else if (!notification.isRead) {
+                                            ref
+                                                .read(
+                                                  notificationsListProvider(
+                                                    _unreadOnly,
+                                                  ).notifier,
+                                                )
+                                                .markAsRead(notification.id);
+                                          }
+                                        },
+                                        onLongPress: () =>
+                                            _toggleSelection(notification.id),
+                                      ),
+                                    ),
+                                  );
                                 },
-                                child: _NotificationCard(
-                                  notification: notification,
-                                  isSelected: isSelected,
-                                  isSelectionMode: _isSelectionMode,
-                                  onTap: () {
-                                    if (_isSelectionMode) {
-                                      _toggleSelection(notification.id);
-                                    } else if (!notification.isRead) {
-                                      ref
-                                          .read(
-                                            notificationsListProvider(
-                                              _unreadOnly,
-                                            ).notifier,
-                                          )
-                                          .markAsRead(notification.id);
-                                    }
-                                  },
-                                  onLongPress: () =>
-                                      _toggleSelection(notification.id),
-                                ),
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                          ),
+                        ],
                       );
                     },
                   ),
@@ -321,6 +346,111 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
     );
   }
 }
+
+/// Highlighted inbox header: animated unread count and total chip.
+class _NotificationsSummary extends StatelessWidget {
+  const _NotificationsSummary({required this.unread, required this.total});
+
+  final int unread;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final numberStyle = (textTheme.headlineSmall ?? const TextStyle()).copyWith(
+      color: scheme.onPrimaryContainer,
+      fontWeight: FontWeight.w700,
+    );
+
+    return Container(
+      key: const Key('notifications-summary'),
+      margin: const EdgeInsets.fromLTRB(
+        DesignTokens.spacing16,
+        DesignTokens.spacing4,
+        DesignTokens.spacing16,
+        DesignTokens.spacing8,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spacing16,
+        vertical: DesignTokens.spacing12,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+        ),
+        borderRadius: DesignTokens.borderRadiusLarge,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: _kTileSize,
+            height: _kTileSize,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: scheme.primary,
+              borderRadius: DesignTokens.borderRadiusLarge,
+            ),
+            child: TbIcon(
+              TbIconKind.notificationInbox,
+              size: DesignTokens.iconMedium,
+              color: scheme.onPrimary,
+            ),
+          ),
+          const SizedBox(width: DesignTokens.spacing12),
+          Expanded(
+            child: Wrap(
+              spacing: DesignTokens.spacing8,
+              runSpacing: DesignTokens.spacing4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TbAnimatedNumber(
+                  key: const Key('notifications-summary-unread'),
+                  value: unread,
+                  style: numberStyle,
+                ),
+                Text(
+                  'unread',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelLarge?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: DesignTokens.borderRadiusLarge,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: DesignTokens.spacing8,
+                      vertical: DesignTokens.spacing2,
+                    ),
+                    child: TbAnimatedNumber(
+                      key: const Key('notifications-summary-total'),
+                      value: total,
+                      suffix: ' total',
+                      style: textTheme.labelMedium?.copyWith(
+                        color: scheme.onSecondaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const double _kTileSize = 44;
 
 class _NotificationCard extends StatelessWidget {
   const _NotificationCard({
@@ -352,70 +482,109 @@ class _NotificationCard extends StatelessWidget {
       notification.deliveryMethod,
     ].where((e) => e.isNotEmpty).join(' · ');
 
-    final (accentColor, iconKind) = notification.severity != null
+    final isUnread = !notification.isRead;
+    // Tile: severity container when present, else primaryContainer while
+    // unread; read rows fall back to a muted neutral tile.
+    final (tileBg, tileFg, iconKind) = notification.severity != null
         ? switch (notification.severity!) {
             AlarmSeverity.critical => (
-              statusColors.critical,
+              statusColors.criticalContainer,
+              statusColors.onCriticalContainer,
               TbIconKind.severityCritical,
             ),
             AlarmSeverity.major => (
-              statusColors.major,
+              statusColors.majorContainer,
+              statusColors.onMajorContainer,
               TbIconKind.severityMajor,
             ),
             AlarmSeverity.minor => (
-              statusColors.minor,
+              statusColors.minorContainer,
+              statusColors.onMinorContainer,
               TbIconKind.severityMinor,
             ),
             AlarmSeverity.warning => (
-              statusColors.warning,
+              statusColors.warningContainer,
+              statusColors.onWarningContainer,
               TbIconKind.severityWarning,
             ),
             AlarmSeverity.indeterminate => (
-              statusColors.indeterminate,
+              statusColors.indeterminateContainer,
+              statusColors.onIndeterminateContainer,
               TbIconKind.severityIndeterminate,
             ),
           }
-        : (scheme.primary, TbIconKind.notificationInbox);
+        : isUnread
+        ? (
+            scheme.primaryContainer,
+            scheme.onPrimaryContainer,
+            TbIconKind.notificationInbox,
+          )
+        : (
+            scheme.surfaceContainerHighest,
+            scheme.onSurfaceVariant,
+            TbIconKind.notificationInbox,
+          );
+
+    final cardColor = isSelected
+        ? scheme.primaryContainer.withValues(alpha: 0.5)
+        : isUnread
+        ? scheme.primaryContainer.withValues(alpha: 0.25)
+        : scheme.surfaceContainerLow;
 
     return Semantics(
       button: true,
       label:
-          'Notification ${notification.subject}${notification.isRead ? "" : ", unread"}',
+          'Notification ${notification.subject}${notification.isRead ? ", read" : ", unread"}',
       child: Material(
-        color: isSelected
-            ? scheme.primaryContainer.withValues(alpha: 0.3)
-            : scheme.surface,
+        color: cardColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: DesignTokens.borderRadiusLarge,
+          side: BorderSide(
+            color: isSelected || isUnread
+                ? scheme.primary
+                : scheme.outlineVariant,
+            width: isSelected ? 1.5 : 1.0,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
           child: TbListRow(
             title: notification.subject,
             meta: meta,
-            leading: isSelectionMode
-                ? Checkbox(value: isSelected, onChanged: (_) => onTap())
-                : Container(
-                    width: DesignTokens.minTouchTarget - 10,
-                    height: DesignTokens.minTouchTarget - 10,
-                    decoration: BoxDecoration(
-                      color: accentColor.withValues(alpha: 0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(
-                      child: TbIcon(
-                        iconKind,
-                        size: DesignTokens.iconSmall,
-                        color: accentColor,
+            leading: SizedBox(
+              width: _kTileSize,
+              height: _kTileSize,
+              child: isSelectionMode
+                  ? Checkbox(value: isSelected, onChanged: (_) => onTap())
+                  : DecoratedBox(
+                      key: ValueKey('notification-tile-${notification.id}'),
+                      decoration: BoxDecoration(
+                        color: tileBg,
+                        borderRadius: DesignTokens.borderRadiusLarge,
+                      ),
+                      child: Center(
+                        child: TbIcon(
+                          iconKind,
+                          size: DesignTokens.iconMedium,
+                          color: tileFg,
+                        ),
                       ),
                     ),
-                  ),
-            trailing: notification.isRead
-                ? null
-                : TbStatusBadge(
+            ),
+            trailing: isUnread
+                ? TbStatusBadge(
                     key: ValueKey('notification-unread-${notification.id}'),
                     label: 'NEW',
                     icon: TbIconKind.notificationInbox,
                     tone: TbStatusTone.indeterminate,
                     compact: true,
+                  )
+                : Icon(
+                    Icons.done_all_rounded,
+                    size: DesignTokens.iconSmall,
+                    color: scheme.onSurfaceVariant,
                   ),
           ),
         ),

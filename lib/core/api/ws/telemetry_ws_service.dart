@@ -181,7 +181,8 @@ class TbWebSocketService {
           .toList(growable: false);
       _activeSubscriptions.clear();
       for (final c in controllers) {
-        if (!c.isClosed) await c.close();
+        // Not awaited: a subscription nobody listens to never finishes closing.
+        if (!c.isClosed) unawaited(c.close());
       }
     }
     await _closeSocketOnly();
@@ -263,7 +264,7 @@ class TbWebSocketService {
         try {
           await channel.ready;
         } catch (_) {
-          await channel.sink.close();
+          _closeChannelQuietly(channel);
           if (_disposed ||
               _manuallyPausedOrClosed ||
               gen != _socketGeneration) {
@@ -282,7 +283,7 @@ class TbWebSocketService {
       }
 
       if (_disposed || _manuallyPausedOrClosed || gen != _socketGeneration) {
-        await channel.sink.close();
+        _closeChannelQuietly(channel);
         return;
       }
 
@@ -533,6 +534,14 @@ class TbWebSocketService {
     sink.add(jsonEncode(payload));
   }
 
+  /// Closes a channel without waiting for it. A channel whose handshake failed
+  /// never completes `sink.close()`, which would block the legacy fallback.
+  void _closeChannelQuietly(WebSocketChannel ch) {
+    unawaited(
+      ch.sink.close().timeout(const Duration(seconds: 2)).catchError((_) {}),
+    );
+  }
+
   Future<void> _closeSocketOnly() async {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
@@ -541,7 +550,7 @@ class TbWebSocketService {
     final ch = _channel;
     _channel = null;
     if (ch != null) {
-      await ch.sink.close();
+      _closeChannelQuietly(ch);
     }
   }
 

@@ -46,3 +46,16 @@ Feature-first + clean separation between UI, Riverpod state controllers, and API
   - REST uses `X-Authorization: Bearer <jwt>`, NOT `Authorization`.
   - `https://thingsboard.democloud.xyz/` returns `404` on `/api/noauth/mobile`, `/api/noauth/whiteLabel/loginWhiteLabelParams`, and `/v3/api-docs` — optional startup calls must degrade gracefully.
   - ThingsBoard 4.4+ separates latest telemetry (`GET .../values/timeseries`) from historical range queries (`GET .../values/timeseries/history`).
+
+
+## Sync update (2026-11-29): verified against thingsboard.democloud.xyz
+- **Shared UI primitives** (`lib/widgets/`): `TbSectionCard` + `TbKvRow` (section and key/value), `TbListRow` (one-line meta, 48dp min), `TbAnimatedNumber` (eased counts, reduced-motion aware), `TbStatusBadge`, `TbMetricPill`, `TbMotion` (`TbStaggeredEntry`, `TbPressScale`, `LivePulseDot`, `TbSparklineChart`). New list or detail pages use these, not ad-hoc cards.
+- **Navigation shell** (`lib/modules/main/navigation_page.dart`): floating glass `NavigationBar` over the body (`extendBody`). Destination labels are hidden (tooltips remain). The 4th tab is **More** (three-dot glyph), not dashboards. Dashboards open from the grid icon on Home. Bottom sheets use `useRootNavigator: true` so the floating bar cannot cover them.
+- **WebSocket transport** (`lib/core/api/ws/telemetry_ws_service.dart`):
+  - Primary: `wss://<host>/api/ws` with `authCmd` as the first frame.
+  - On this server `/api/ws` returns **401 on upgrade** for any header. The service falls back to `/api/ws/plugins/telemetry?token=<jwt>`, which accepts the upgrade and then the legacy commands: `tsSubCmds`, `attrSubCmds`, `historyCmds`, `entityDataCmds` and `entityDataUnsubscribeCmds` (verified live).
+  - A refused channel must **not** be awaited for `sink.close()`, and subscription controllers are closed without awaiting (see `docs/ai/decisions/0001-live-websocket-legacy-fallback.md`).
+  - Opt-in live check: `TB_TOKEN=<jwt> flutter test test/live/ws_live_test.dart --no-pub`.
+- **Device counts** (`lib/core/api/repositories/device_repository.dart`): profile totals and online/offline come from one paged `POST /api/entitiesQuery/find` (DEVICE, fields name+type, latest `active`), grouped by type. `entitiesQuery/count` with a `deviceType` filter returns 0 silently on this server.
+- **Dashboards** (`lib/core/api/repositories/dashboard_repository.dart`): `/api/user/dashboards` and `/api/user/lastVisitedDashboards` answer 400 "Invalid UUID string: <segment>" on this server (Spring path collision). The repository falls back to `/api/tenant/dashboards`. All six dashboards appear.
+- **Account in use for live checks** (credentials are NOT stored in the repo): tenant admin on the default server. Password change was verified as a round trip (change, login with the temporary password, restore, login with the original).

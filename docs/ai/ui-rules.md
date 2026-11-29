@@ -74,3 +74,14 @@ Motion must clarify spatial hierarchy, live updates, and user feedback at 60/120
   - Support dynamic text scaling up to `2.0x` (`MediaQuery.textScaler`) — never put text inside fixed-height boxes that clip at `1.5x`–`2.0x` scale; use `Flexible`/`Expanded` and `maxLines` + `TextOverflow.ellipsis` thoughtfully.
   - Non-decorative images/icons have `Semantics`; decorative assets use `ExcludeSemantics`.
 - **Widget Craft:** Small `const` widgets, `ListView.builder` / `SliverList` for collections, no business logic in `build()`, `ref.watch()` in `build()` and `ref.read()` only in callbacks.
+
+
+## Sync update (2026-11-29): visual language used on every page
+- **Glass nav**: `surface` tint at low alpha with a white-to-clear gradient, blur ~22, white hairline border, `Container` (not `DecoratedBox`, which drops the border inset and shifts the bar by 1px). Icon and label colours come from `NavigationBarTheme` (primary when selected, onSurface otherwise).
+- **Tonal icon tiles**: 44dp, radius `radiusLarge`, background from a container role (`primaryContainer`, `tertiaryContainer`, `secondaryContainer`, or the status container `onlineContainer` / `criticalContainer` ...), icon from the matching on-colour. Category maps to a role, status maps to `TbStatusColors`.
+- **Summary headers**: gradient card (`primaryContainer` toward `surface`), numbers with `TbAnimatedNumber`, a status chip, optional ratio bar.
+- **Equal heights**: grid cards share one height (fixed grid extent or fixed row minimum). Never let a card sit taller than its neighbour.
+- **Counts**: online/offline chips use the same style on every page (`labelLarge`, w700, status colours).
+- **Motion**: `TbStaggeredEntry` for first-load entries, `TbPressScale` on tappable cards (not on `TbListRow`, which already has an `InkWell`), `AnimatedSwitcher` for live value changes. All of it is skipped when `MediaQuery.disableAnimationsOf` is true.
+- **Theme Mode**: segmented control with short labels (System, Light, Dark). No check icon, no truncation at 1.0x or 2.0x.
+- **Text**: never show an email twice in one header; a display name equal to the email hides the second line.

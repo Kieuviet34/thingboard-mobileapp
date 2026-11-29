@@ -195,10 +195,10 @@ class NavigationPage extends ConsumerWidget {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(DesignTokens.spacing32),
                     child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: scheme.surface.withValues(alpha: 0.82),
+                          color: scheme.surface.withValues(alpha: 0.38),
                           borderRadius: BorderRadius.circular(
                             DesignTokens.spacing32,
                           ),
@@ -220,8 +220,8 @@ class NavigationPage extends ConsumerWidget {
                           backgroundColor: Colors.transparent,
                           elevation: 0,
                           height: DesignTokens.spacing64,
-                          labelBehavior: NavigationDestinationLabelBehavior
-                              .onlyShowSelected,
+                          labelBehavior:
+                              NavigationDestinationLabelBehavior.alwaysHide,
                           selectedIndex: currentIndex,
                           onDestinationSelected: (idx) =>
                               _selectIndex(context, idx, currentIndex),

@@ -121,6 +121,16 @@ void main() {
         expect(find.byType(NavigationBar), findsOneWidget);
         expect(find.byType(Badge), findsWidgets);
 
+        // Labels are hidden under the glass bar; destinations stay reachable by tooltip.
+        final initialBar = tester.widget<NavigationBar>(
+          find.byType(NavigationBar),
+        );
+        expect(
+          initialBar.labelBehavior,
+          NavigationDestinationLabelBehavior.alwaysHide,
+        );
+        expect(find.byTooltip('Home'), findsOneWidget);
+
         await tester.tap(find.byTooltip('Alarms'));
         await tester.pumpAndSettle();
         expect(find.text('Alarms'), findsWidgets);

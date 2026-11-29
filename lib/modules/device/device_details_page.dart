@@ -466,7 +466,9 @@ class _TelemetrySection extends ConsumerWidget {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 120),
                     child: Text(
-                      mode == SessionMode.demo ? 'Demo stream' : 'Live stream',
+                      mode == SessionMode.demo
+                          ? 'Demo stream'
+                          : (device.active ? 'Live' : 'Offline'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.labelMedium?.copyWith(

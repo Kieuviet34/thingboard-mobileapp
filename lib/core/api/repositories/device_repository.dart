@@ -72,21 +72,14 @@ final class RestDeviceRepository implements DeviceRepository {
       TbDeviceProfileSummary.fromJson,
     );
 
-    final enriched = await Future.wait(
-      rawPage.data.map((profile) async {
-        final active = await _countDevicesForProfile(
-          profile: profile,
-          active: true,
-          cancelToken: cancelToken,
-        );
-        final inactive = await _countDevicesForProfile(
-          profile: profile,
-          active: false,
-          cancelToken: cancelToken,
-        );
-        return profile.copyWith(activeCount: active, inactiveCount: inactive);
-      }),
-    );
+    final counts = await _countDevicesByProfileName(cancelToken);
+    final enriched = rawPage.data.map((profile) {
+      final c = counts[profile.name];
+      return profile.copyWith(
+        activeCount: c?.active ?? 0,
+        inactiveCount: c?.inactive ?? 0,
+      );
+    }).toList();
 
     return PageData<TbDeviceProfileSummary>(
       data: enriched,
@@ -96,48 +89,66 @@ final class RestDeviceRepository implements DeviceRepository {
     );
   }
 
-  Future<int> _countDevicesForProfile({
-    required TbDeviceProfileSummary profile,
-    required bool active,
+  /// One paged `entitiesQuery/find` over all devices, grouped by profile name.
+  /// (`entitiesQuery/count` with a `deviceType` filter silently returns 0 on
+  /// some servers.) A 404 yields no counts (all zeros).
+  Future<Map<String, ({int active, int inactive})>> _countDevicesByProfileName(
     CancelToken? cancelToken,
-  }) async {
-    Future<Response<num>> postCount({required bool legacy}) {
-      return _client.post<num>(
-        '/api/entitiesQuery/count',
-        data: <String, dynamic>{
-          'entityFilter': _deviceTypeEntityFilter(
-            profile.name,
-            '',
-            legacy: legacy,
-          ),
-          'keyFilters': <Map<String, dynamic>>[_activeKeyFilter(active)],
-        },
-        cancelToken: cancelToken,
-      );
-    }
-
+  ) async {
+    final counts = <String, ({int active, int inactive})>{};
     try {
-      final resp = await postCount(legacy: _legacyDeviceTypeFilter);
-      return resp.data?.toInt() ?? 0;
-    } on TbFailure catch (e) {
-      if (!_legacyDeviceTypeFilter && _isBadRequestFilterError(e)) {
-        _legacyDeviceTypeFilter = true;
-        final retryResp = await postCount(legacy: true);
-        return retryResp.data?.toInt() ?? 0;
+      // ponytail: capped at 50 x 1000 devices; raise if tenants get bigger.
+      for (var page = 0; page < 50; page++) {
+        final response = await _client.post<Map<String, dynamic>>(
+          '/api/entitiesQuery/find',
+          data: <String, dynamic>{
+            'entityFilter': const <String, dynamic>{
+              'type': 'entityType',
+              'entityType': 'DEVICE',
+            },
+            'entityFields': const <Map<String, dynamic>>[
+              {'type': 'ENTITY_FIELD', 'key': 'name'},
+              {'type': 'ENTITY_FIELD', 'key': 'type'},
+            ],
+            'latestValues': const <Map<String, dynamic>>[
+              {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
+            ],
+            'pageLink': <String, dynamic>{
+              'pageSize': 1000,
+              'page': page,
+              'sortOrder': const <String, dynamic>{
+                'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
+                'direction': 'ASC',
+              },
+            },
+          },
+          cancelToken: cancelToken,
+        );
+        final raw = response.data ?? const <String, dynamic>{};
+        final rows = raw['data'] as List<dynamic>? ?? const <dynamic>[];
+        for (final row in rows.whereType<Map<String, dynamic>>()) {
+          final latest = row['latest'] as Map<String, dynamic>? ?? const {};
+          final fields =
+              latest['ENTITY_FIELD'] as Map<String, dynamic>? ?? const {};
+          final attrs =
+              latest['SERVER_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
+          final type =
+              (fields['type'] as Map<String, dynamic>?)?['value']?.toString() ??
+              '';
+          final active = _parseBoolWire(
+            (attrs['active'] as Map<String, dynamic>?)?['value'],
+          );
+          final c = counts[type] ?? (active: 0, inactive: 0);
+          counts[type] = active
+              ? (active: c.active + 1, inactive: c.inactive)
+              : (active: c.active, inactive: c.inactive + 1);
+        }
+        if (raw['hasNext'] != true) break;
       }
+    } on TbFailure catch (e) {
       if (e.type != TbFailureType.notFound) rethrow;
-      final fallback = await _client.get<Map<String, dynamic>>(
-        '/api/deviceInfos/all',
-        queryParameters: <String, dynamic>{
-          'pageSize': 1,
-          'page': 0,
-          'deviceProfileId': profile.id,
-          'active': active,
-        },
-        cancelToken: cancelToken,
-      );
-      return (fallback.data?['totalElements'] as num?)?.toInt() ?? 0;
     }
+    return counts;
   }
 
   static Map<String, dynamic> _activeKeyFilter(

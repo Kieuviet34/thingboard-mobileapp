@@ -295,6 +295,119 @@ void main() {
     );
 
     test(
+      'getDeviceProfiles counts devices per profile via entitiesQuery/find',
+      () async {
+        adapter.on(
+          'GET',
+          '/api/deviceProfileInfos',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'id': {'entityType': 'DEVICE_PROFILE', 'id': 'pa'},
+                'name': 'A',
+              },
+              {
+                'id': {'entityType': 'DEVICE_PROFILE', 'id': 'pb'},
+                'name': 'B',
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 2,
+            'hasNext': false,
+          }),
+        );
+        Map<String, dynamic> row(String type, String active) => {
+          'entityId': {'entityType': 'DEVICE', 'id': 'd-$type-$active'},
+          'latest': {
+            'ENTITY_FIELD': {
+              'type': {'value': type},
+            },
+            'SERVER_ATTRIBUTE': {
+              'active': {'value': active},
+            },
+          },
+        };
+        adapter.on(
+          'POST',
+          '/api/entitiesQuery/find',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': [
+              row('A', 'true'),
+              row('A', 'true'),
+              row('A', 'false'),
+              row('B', 'false'),
+            ],
+            'hasNext': false,
+          }),
+        );
+
+        final page = await RestDeviceRepository(
+          client: client,
+        ).getDeviceProfiles(const PageQuery());
+        expect(page.data[0].activeCount, 2);
+        expect(page.data[0].inactiveCount, 1);
+        expect(page.data[1].activeCount, 0);
+        expect(page.data[1].inactiveCount, 1);
+        expect(
+          adapter.capturedRequests.any(
+            (r) => r.path == '/api/entitiesQuery/count',
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('getDeviceProfiles sums device counts across find pages', () async {
+      adapter.on(
+        'GET',
+        '/api/deviceProfileInfos',
+        (_) => MockDioAdapter.jsonResponse({
+          'data': [
+            {
+              'id': {'entityType': 'DEVICE_PROFILE', 'id': 'pa'},
+              'name': 'A',
+            },
+          ],
+          'totalPages': 1,
+          'totalElements': 1,
+          'hasNext': false,
+        }),
+      );
+      Map<String, dynamic> row(String active) => {
+        'entityId': {'entityType': 'DEVICE', 'id': 'd-$active'},
+        'latest': {
+          'ENTITY_FIELD': {
+            'type': {'value': 'A'},
+          },
+          'SERVER_ATTRIBUTE': {
+            'active': {'value': active},
+          },
+        },
+      };
+      final pages = <int>[];
+      adapter.on('POST', '/api/entitiesQuery/find', (opts) {
+        final body = opts.data is String
+            ? jsonDecode(opts.data as String) as Map<String, dynamic>
+            : opts.data as Map<String, dynamic>;
+        final p = (body['pageLink'] as Map)['page'] as int;
+        pages.add(p);
+        return MockDioAdapter.jsonResponse({
+          'data': p == 0
+              ? [row('true'), row('false')]
+              : [row('true'), row('false'), row('false')],
+          'hasNext': p == 0,
+        });
+      });
+
+      final page = await RestDeviceRepository(
+        client: client,
+      ).getDeviceProfiles(const PageQuery());
+      expect(pages, [0, 1]);
+      expect(page.data.single.activeCount, 2);
+      expect(page.data.single.inactiveCount, 3);
+    });
+
+    test(
       'DeviceRepository maps /api/tenant/deviceInfos params & full DeviceInfo schema accurately without conflicting type+deviceProfileId',
       () async {
         final repo = RestDeviceRepository(client: client);
@@ -315,29 +428,30 @@ void main() {
             'hasNext': false,
           }),
         );
-        // Simulate strict TB 3.3 Jackson rejecting unknown 'deviceTypes' with 400, accepting singular 'deviceType'.
-        adapter.on('POST', '/api/entitiesQuery/count', (opts) {
-          final body = opts.data is String
-              ? jsonDecode(opts.data as String) as Map<String, dynamic>
-              : opts.data as Map<String, dynamic>;
-          final ef = body['entityFilter'] as Map<String, dynamic>;
-          if (ef.containsKey('deviceTypes')) {
-            return MockDioAdapter.jsonResponse({
-              'status': 400,
-              'message': 'Unrecognized field "deviceTypes"',
-            }, statusCode: 400);
-          }
-          expect(ef, <String, dynamic>{
-            'type': 'deviceType',
-            'deviceType': 'Thermostat',
-            'deviceNameFilter': '',
+        adapter.enqueue('POST', '/api/entitiesQuery/find', (_) {
+          Map<String, dynamic> row(String type, Object active) => {
+            'entityId': {'entityType': 'DEVICE', 'id': 'x-$type-$active'},
+            'latest': {
+              'ENTITY_FIELD': {
+                'type': {'value': type},
+              },
+              'SERVER_ATTRIBUTE': {
+                'active': {'value': active},
+              },
+            },
+          };
+          return MockDioAdapter.jsonResponse({
+            'data': [
+              row('Thermostat', 'true'),
+              row('Thermostat', true),
+              row('Thermostat', 'true'),
+              row('Thermostat', true),
+              row('Thermostat', 'false'),
+            ],
+            'totalPages': 1,
+            'totalElements': 5,
+            'hasNext': false,
           });
-          final keyFilter =
-              (body['keyFilters'] as List).first as Map<String, dynamic>;
-          final active =
-              ((keyFilter['predicate'] as Map)['value'] as Map)['defaultValue']
-                  as bool;
-          return MockDioAdapter.jsonResponse(active ? 4 : 1);
         });
 
         final page = await repo.getDeviceProfiles(const PageQuery());

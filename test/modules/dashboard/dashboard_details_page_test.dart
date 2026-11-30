@@ -185,6 +185,11 @@ class _StubDeviceRepo implements DeviceRepository {
   int infoCalls = 0;
 
   @override
+  Future<Map<String, ({int active, int inactive})>> countDevicesByProfileName({
+    CancelToken? cancelToken,
+  }) async => {};
+
+  @override
   Future<PageData<TbDeviceInfo>> getDevices(
     PageQuery query,
     TbDeviceQuery filter, {
@@ -209,6 +214,7 @@ class _StubDeviceRepo implements DeviceRepository {
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
     PageQuery query, {
     CancelToken? cancelToken,
+    bool withCounts = true,
   }) async => const PageData<TbDeviceProfileSummary>(
     data: [],
     totalPages: 0,

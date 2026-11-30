@@ -56,6 +56,7 @@ class _ControlledDeviceRepo implements DeviceRepository {
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
     PageQuery query, {
     CancelToken? cancelToken,
+    bool withCounts = true,
   }) async {
     if (completer != null) return completer!.future;
     if (shouldThrow) {
@@ -71,6 +72,14 @@ class _ControlledDeviceRepo implements DeviceRepository {
       hasNext: false,
     );
   }
+
+  @override
+  Future<Map<String, ({int active, int inactive})>> countDevicesByProfileName({
+    CancelToken? cancelToken,
+  }) async => {
+    for (final p in profiles)
+      p.name: (active: p.activeCount, inactive: p.inactiveCount),
+  };
 
   @override
   Future<PageData<TbDeviceInfo>> getDevices(

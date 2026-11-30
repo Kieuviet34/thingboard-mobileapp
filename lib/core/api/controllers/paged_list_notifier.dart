@@ -27,7 +27,13 @@ abstract class PagedListNotifier<T, A>
 
   Future<void> refresh() async {
     state = AsyncLoading<PagedListState<T>>();
-    state = await AsyncValue.guard(() => _fetch(page: 0, existing: <T>[]));
+    // _fetch takes the next sequence number synchronously, before its first await.
+    final seq = _requestSeq + 1;
+    final next = await AsyncValue.guard(() => _fetch(page: 0, existing: <T>[]));
+    // A newer request superseded this one and owns the state. Otherwise even a
+    // cancel (session reset) must surface instead of spinning forever.
+    if (_requestSeq != seq) return;
+    state = next;
   }
 
   Future<void> loadNextPage() async {
@@ -37,6 +43,7 @@ abstract class PagedListNotifier<T, A>
     state = AsyncData(
       current.copyWith(isLoadingMore: true, clearLoadMoreError: true),
     );
+    final seq = _requestSeq + 1;
     try {
       final nextState = await _fetch(
         page: current.page + 1,
@@ -44,9 +51,13 @@ abstract class PagedListNotifier<T, A>
       );
       state = AsyncData(nextState);
     } on TbFailure catch (e) {
-      if (e.isCancelled) return;
+      // A newer request owns the state. Otherwise a cancel (session reset) must
+      // still stop the load-more spinner.
+      if (_requestSeq != seq) return;
       state = AsyncData(
-        current.copyWith(isLoadingMore: false, loadMoreError: e),
+        e.isCancelled
+            ? current.copyWith(isLoadingMore: false)
+            : current.copyWith(isLoadingMore: false, loadMoreError: e),
       );
     }
   }

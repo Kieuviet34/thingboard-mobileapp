@@ -37,30 +37,20 @@ final class RestNotificationRepository implements NotificationRepository {
     bool unreadOnly = false,
     CancelToken? cancelToken,
   }) async {
-    try {
-      final response = await _client.get<Map<String, dynamic>>(
-        '/api/notifications',
-        queryParameters: <String, dynamic>{
-          ...query.toQueryParameters(),
-          'unreadOnly': unreadOnly,
-        },
-        cancelToken: cancelToken,
-      );
-      return PageData<TbNotification>.fromJson(
-        response.data ?? const <String, dynamic>{},
-        TbNotification.fromJson,
-      );
-    } on TbFailure catch (e) {
-      if (e.type == TbFailureType.notFound) {
-        return const PageData<TbNotification>(
-          data: [],
-          totalPages: 0,
-          totalElements: 0,
-          hasNext: false,
-        );
-      }
-      rethrow;
-    }
+    // A 404 means this server has no notification list for the app. It is
+    // rethrown so the caller shows that instead of an empty inbox.
+    final response = await _client.get<Map<String, dynamic>>(
+      '/api/notifications',
+      queryParameters: <String, dynamic>{
+        ...query.toQueryParameters(),
+        'unreadOnly': unreadOnly,
+      },
+      cancelToken: cancelToken,
+    );
+    return PageData<TbNotification>.fromJson(
+      response.data ?? const <String, dynamic>{},
+      TbNotification.fromJson,
+    );
   }
 
   @override

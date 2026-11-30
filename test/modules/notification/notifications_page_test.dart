@@ -263,6 +263,27 @@ void main() {
       expect(find.text('Inbox is empty'), findsOneWidget);
     });
 
+    testWidgets('a server without a notification list says so, with no retry', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: [])
+        ..throwFailure = const TbFailure(
+          type: TbFailureType.notFound,
+          message: 'Not Found',
+        );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Notifications unavailable'), findsOneWidget);
+      expect(
+        find.text(
+          'This server does not provide a notification list to the app.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsNothing);
+    });
+
     testWidgets('empty inbox explains unread items the list cannot show', (
       tester,
     ) async {

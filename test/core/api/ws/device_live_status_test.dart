@@ -162,4 +162,87 @@ void main() {
       isEmpty,
     );
   });
+
+  test(
+    'filteredListRefetchKey asks for a refetch only when the page disagrees',
+    () {
+      final live = applyDeviceLiveFrame(const DeviceLiveSnapshot(), {
+        'data': {
+          'hasNext': false,
+          'data': [
+            row('a', type: 'Flood', active: true),
+            row('b', type: 'Flood', active: true),
+            row('c', type: 'Flood', active: false),
+          ],
+        },
+      });
+      // Loaded rows agree with live state, and 2 online devices match the total.
+      expect(
+        filteredListRefetchKey(
+          live,
+          rows: [device('a', active: true), device('c')],
+          totalElements: 2,
+          activeFilter: true,
+        ),
+        isNull,
+      );
+      // A device came online outside the loaded page: the server total is stale.
+      expect(
+        filteredListRefetchKey(
+          live,
+          rows: [device('a', active: true)],
+          totalElements: 1,
+          activeFilter: true,
+        ),
+        'true|count:2',
+      );
+      // A loaded row disagrees with live state.
+      expect(
+        filteredListRefetchKey(
+          live,
+          rows: [device('a')],
+          totalElements: 2,
+          activeFilter: true,
+        ),
+        'true|rows:a',
+      );
+      // A list narrowed by type or search has no comparable total: only the
+      // loaded rows count, and they agree with live state here.
+      expect(
+        filteredListRefetchKey(
+          live,
+          rows: [device('a', active: true)],
+          totalElements: null,
+          activeFilter: true,
+        ),
+        isNull,
+      );
+      // No filter means no refetch.
+      expect(
+        filteredListRefetchKey(
+          live,
+          rows: [device('a')],
+          totalElements: 0,
+          activeFilter: null,
+        ),
+        isNull,
+      );
+      // An incomplete snapshot cannot be compared with the server total.
+      final partial = applyDeviceLiveFrame(const DeviceLiveSnapshot(), {
+        'data': {
+          'hasNext': true,
+          'data': [row('a', type: 'Flood', active: true)],
+        },
+      });
+      expect(
+        filteredListRefetchKey(
+          partial,
+          rows: [device('a', active: true)],
+          totalElements: 9,
+          activeFilter: true,
+        ),
+        isNull,
+      );
+    },
+  );
 }

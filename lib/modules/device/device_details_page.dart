@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/modules/device/telemetry_format.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
@@ -33,6 +34,7 @@ enum _DeviceSection {
   attributes('Attributes', TbIconKind.attributesTag),
   rpc('RPC', TbIconKind.rpcCommand),
   alarms('Alarms', TbIconKind.navAlarms),
+  history('History', TbIconKind.dashboardTile),
   info('Info', TbIconKind.relationsGraph);
 
   const _DeviceSection(this.label, this.icon);
@@ -129,6 +131,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
   _TelemetryWindow _window = _TelemetryWindow.hour24;
   TbAttributeScope _attrScope = TbAttributeScope.serverScope;
   bool _showCredentials = false;
+  bool _showTechnical = false;
   List<String> _liveKeys = const <String>[];
 
   EntityId get _entityId =>
@@ -146,7 +149,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
     switch (_section) {
       case _DeviceSection.telemetry:
         ref.invalidate(entityLatestTelemetryProvider(_entityId));
-        ref.invalidate(entityTelemetryHistoryProvider(_entityId));
+        await _selectWindow(_window);
       case _DeviceSection.attributes:
         ref.invalidate(
           entityAttributesProvider((id: _entityId, scope: _attrScope)),
@@ -155,6 +158,8 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
         ref.invalidate(persistentRpcsProvider(widget.deviceId));
       case _DeviceSection.alarms:
         await ref.read(alarmsListProvider(_entityId).notifier).refresh();
+      case _DeviceSection.history:
+        await _selectWindow(_window);
       case _DeviceSection.info:
         if (_showCredentials) {
           ref.invalidate(deviceCredentialsProvider(widget.deviceId));
@@ -291,12 +296,20 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                   _DeviceSection.alarms => _DeviceAlarmsSection(
                     entityId: _entityId,
                   ),
+                  _DeviceSection.history => _HistorySection(
+                    entityId: _entityId,
+                    window: _window,
+                    onWindowSelected: _selectWindow,
+                  ),
                   _DeviceSection.info => _DeviceInfoSection(
                     device: device,
                     entityId: _entityId,
                     showCredentials: _showCredentials,
                     onToggleCredentials: () =>
                         setState(() => _showCredentials = !_showCredentials),
+                    showTechnical: _showTechnical,
+                    onToggleTechnical: () =>
+                        setState(() => _showTechnical = !_showTechnical),
                   ),
                 },
               ),
@@ -562,27 +575,9 @@ class _TelemetrySection extends ConsumerWidget {
         itemCount: 3,
         itemBuilder: (context, index) {
           if (index == 0) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: DesignTokens.spacing4),
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: DesignTokens.spacing4,
-                    children: [
-                      for (final w in _TelemetryWindow.values)
-                        ChoiceChip(
-                          key: Key('telemetry-window-${w.label}'),
-                          label: Text(w.label),
-                          selected: window == w,
-                          onSelected: (_) => onWindowSelected(w),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
+            return _TelemetryWindowChips(
+              window: window,
+              onSelected: onWindowSelected,
             );
           }
           if (index == 1) {
@@ -669,6 +664,231 @@ class _TelemetrySection extends ConsumerWidget {
             },
           );
         },
+      ),
+    );
+  }
+}
+
+/// Window chips shared by the Telemetry and History sections.
+class _TelemetryWindowChips extends StatelessWidget {
+  const _TelemetryWindowChips({required this.window, required this.onSelected});
+
+  final _TelemetryWindow window;
+  final Future<void> Function(_TelemetryWindow next) onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: DesignTokens.spacing4),
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: DesignTokens.spacing4,
+            children: [
+              for (final w in _TelemetryWindow.values)
+                ChoiceChip(
+                  key: Key('telemetry-window-${w.label}'),
+                  label: Text(w.label),
+                  selected: window == w,
+                  onSelected: (_) => onSelected(w),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// History tab: one card per telemetry key with its trend and min/avg/max for
+/// the selected window. "View table" lists the raw points.
+class _HistorySection extends ConsumerWidget {
+  const _HistorySection({
+    required this.entityId,
+    required this.window,
+    required this.onWindowSelected,
+  });
+
+  final EntityId entityId;
+  final _TelemetryWindow window;
+  final Future<void> Function(_TelemetryWindow next) onWindowSelected;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
+    return RefreshIndicator(
+      // Keep the chosen window: a plain invalidate would reload the 24h default.
+      onRefresh: () => onWindowSelected(window),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          0,
+          DesignTokens.spacing16,
+          DesignTokens.bottomScrollPadding(context),
+        ),
+        children: [
+          _TelemetryWindowChips(window: window, onSelected: onWindowSelected),
+          historyAsync.when(
+            loading: () => const TbShimmerList(itemCount: 2),
+            error: (err, _) => TbEmptyState(
+              icon: TbIconKind.severityCritical,
+              title: 'History unavailable',
+              subtitle: err is TbFailure ? err.message : err.toString(),
+              isError: true,
+              actionLabel: 'Retry',
+              onAction: () => onWindowSelected(window),
+            ),
+            data: (series) {
+              final keys = [
+                for (final e in series.entries)
+                  if (e.value.isNotEmpty) e,
+              ]..sort((a, b) => a.key.compareTo(b.key));
+              if (keys.isEmpty) {
+                return const TbEmptyState(
+                  icon: TbIconKind.dashboardTile,
+                  title: 'No history in this window',
+                );
+              }
+              return Column(
+                spacing: DesignTokens.spacing12,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final e in keys)
+                    _HistoryKeyCard(seriesKey: e.key, points: e.value),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryKeyCard extends StatelessWidget {
+  const _HistoryKeyCard({required this.seriesKey, required this.points});
+
+  final String seriesKey;
+  final List<TbTsPoint> points;
+
+  void _openTable(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _HistoryTableSheet(seriesKey: seriesKey, points: points),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stats = TelemetryStats.of(points);
+    final numeric = stats.avg != null;
+    final textTheme = Theme.of(context).textTheme;
+    final latest = stats.latest == null
+        ? '—'
+        : formatTelemetryValue(stats.latest!).text;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (numeric)
+          _SparklineCard(
+            seriesKey: seriesKey,
+            values: [
+              for (final p in [...points]..sort((a, b) => a.ts.compareTo(b.ts)))
+                if (p.numericValue != null) p.numericValue!,
+            ],
+          )
+        else
+          TbSectionCard(
+            title: seriesKey,
+            trailing: Text(latest, style: textTheme.titleSmall),
+            child: Text('${stats.count} points', style: textTheme.bodySmall),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spacing8,
+            vertical: DesignTokens.spacing4,
+          ),
+          child: Row(
+            children: [
+              if (numeric)
+                Expanded(
+                  child: Text(
+                    'Min ${formatTelemetryNumber(stats.min!)}'
+                    '  ·  Avg ${formatTelemetryNumber(stats.avg!)}'
+                    '  ·  Max ${formatTelemetryNumber(stats.max!)}'
+                    '  ·  ${stats.count} points',
+                    style: textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                )
+              else
+                const Spacer(),
+              TextButton(
+                key: Key('history-table-$seriesKey'),
+                onPressed: () => _openTable(context),
+                child: const Text('View table'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HistoryTableSheet extends StatelessWidget {
+  const _HistoryTableSheet({required this.seriesKey, required this.points});
+
+  final String seriesKey;
+  final List<TbTsPoint> points;
+
+  static final DateFormat _timeFormat = DateFormat('MM-dd HH:mm:ss');
+  static const int _maxRows = 200;
+
+  @override
+  Widget build(BuildContext context) {
+    final newest = [...points]..sort((a, b) => b.ts.compareTo(a.ts));
+    final rows = newest.take(_maxRows).toList(growable: false);
+    final textTheme = Theme.of(context).textTheme;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(DesignTokens.spacing16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(seriesKey, style: textTheme.titleMedium),
+            const SizedBox(height: DesignTokens.spacing8),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: rows.length,
+                itemBuilder: (context, i) {
+                  final p = rows[i];
+                  final shown = formatTelemetryValue(p.displayValue).text;
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(shown),
+                    trailing: Text(
+                      _timeFormat.format(
+                        DateTime.fromMillisecondsSinceEpoch(p.ts),
+                      ),
+                      style: textTheme.bodySmall,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -844,6 +1064,7 @@ class TbTelemetryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final tone = toneFor(context, metricKey);
+    final display = formatTelemetryValue(value);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final valueStyle = TbTextStyles.tabular(
       textTheme.titleLarge ?? TbTextStyles.titleMedium,
@@ -892,8 +1113,8 @@ class TbTelemetryTile extends StatelessWidget {
                     transitionBuilder: (child, anim) =>
                         FadeTransition(opacity: anim, child: child),
                     child: Text(
-                      value,
-                      key: ValueKey<String>(value),
+                      display.text,
+                      key: ValueKey<String>(display.text),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: valueStyle,
@@ -1654,12 +1875,16 @@ class _DeviceInfoSection extends ConsumerWidget {
     required this.entityId,
     required this.showCredentials,
     required this.onToggleCredentials,
+    required this.showTechnical,
+    required this.onToggleTechnical,
   });
 
   final TbDeviceInfo device;
   final EntityId entityId;
   final bool showCredentials;
   final VoidCallback onToggleCredentials;
+  final bool showTechnical;
+  final VoidCallback onToggleTechnical;
 
   static final DateFormat _dateFormat = DateFormat('yyyy-MM-dd HH:mm');
 
@@ -1761,6 +1986,48 @@ class _DeviceInfoSection extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: DesignTokens.spacing12),
+        TbSectionCard(
+          title: 'Technical',
+          trailing: TextButton(
+            key: const Key('info-technical-toggle'),
+            onPressed: onToggleTechnical,
+            child: Text(showTechnical ? 'Hide' : 'Show'),
+          ),
+          child: showTechnical
+              ? Column(
+                  children: [
+                    TbKvRow(
+                      label: 'Device ID',
+                      value: device.id,
+                      valueKey: const Key('info-id-value'),
+                    ),
+                    TbKvRow(
+                      label: 'Customer ID',
+                      value: device.customerId ?? '—',
+                      valueKey: const Key('info-customer-id-value'),
+                    ),
+                    TbKvRow(
+                      label: 'Tenant ID',
+                      value: device.tenantId ?? '—',
+                      valueKey: const Key('info-tenant-id-value'),
+                    ),
+                    TbKvRow(
+                      label: 'Firmware',
+                      value: device.firmwareId ?? '—',
+                      valueKey: const Key('info-firmware-value'),
+                    ),
+                    TbKvRow(
+                      label: 'Software',
+                      value: device.softwareId ?? '—',
+                      valueKey: const Key('info-software-value'),
+                    ),
+                  ],
+                )
+              : Text(
+                  'Device ID, customer, firmware and software',
+                  style: textTheme.bodySmall,
+                ),
+        ),
         TbSectionCard(
           title: 'Credentials',
           trailing: TextButton(

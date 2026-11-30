@@ -14,14 +14,21 @@ class KeyLabelsNotifier extends AsyncNotifier<Map<String, String>> {
     final trimmed = label.trim();
     // Wait for the stored map first: saving over a still-loading state would
     // write back only the new name and drop the rest.
-    final next = Map<String, String>.of(await future);
+    final previous = await future;
+    final next = Map<String, String>.of(previous);
     if (trimmed.isEmpty) {
       next.remove(key);
     } else {
       next[key] = trimmed;
     }
     state = AsyncData(next);
-    await ref.read(tbAppPreferencesProvider).setKeyLabels(next);
+    try {
+      await ref.read(tbAppPreferencesProvider).setKeyLabels(next);
+    } catch (_) {
+      // Keep the screen in step with what is actually stored.
+      state = AsyncData(previous);
+      rethrow;
+    }
   }
 }
 

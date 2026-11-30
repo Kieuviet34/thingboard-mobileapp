@@ -31,7 +31,7 @@ abstract final class TbPrefKeys {
   static const sessionMode = 'tb_session_mode';
   static const themeMode = 'tb_theme_mode';
   static const keyLabels = 'tb_key_labels';
-  static const deviceInfosAllMissing = 'tb_device_infos_all_missing';
+  static const deviceInfosAllMissingAt = 'tb_device_infos_all_missing_at';
 }
 
 /// Production [TbAppPreferences] backed by `shared_preferences`.
@@ -77,13 +77,18 @@ final class SharedPreferencesImpl implements TbAppPreferences {
       _prefs.setString(TbPrefKeys.themeMode, mode.name);
 
   @override
-  Future<bool> getDeviceInfosAllMissing(String host) async =>
-      await _prefs.getBool('${TbPrefKeys.deviceInfosAllMissing}:$host') ??
-      false;
+  Future<bool> getDeviceInfosAllMissing(String host) async {
+    final markedAt = await _prefs.getInt(
+      '${TbPrefKeys.deviceInfosAllMissingAt}:$host',
+    );
+    return isFreshMissingMark(markedAt, DateTime.now().millisecondsSinceEpoch);
+  }
 
   @override
-  Future<void> setDeviceInfosAllMissing(String host) =>
-      _prefs.setBool('${TbPrefKeys.deviceInfosAllMissing}:$host', true);
+  Future<void> setDeviceInfosAllMissing(String host) => _prefs.setInt(
+    '${TbPrefKeys.deviceInfosAllMissingAt}:$host',
+    DateTime.now().millisecondsSinceEpoch,
+  );
 
   @override
   Future<Map<String, String>> getKeyLabels() async =>
@@ -110,3 +115,14 @@ Map<String, String> parseKeyLabels(String? raw) {
       if (e.value is String) e.key.toString(): e.value as String,
   };
 }
+
+/// Whether a 404 mark written at [markedAtMs] still counts at [nowMs]. Marks
+/// expire after [ttl] so a server that later adds the endpoint is asked again.
+bool isFreshMissingMark(
+  int? markedAtMs,
+  int nowMs, {
+  Duration ttl = const Duration(days: 7),
+}) =>
+    markedAtMs != null &&
+    markedAtMs <= nowMs &&
+    nowMs - markedAtMs < ttl.inMilliseconds;

@@ -93,6 +93,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final unreadTotal =
+        ref.watch(unreadNotificationsCountProvider).valueOrNull ?? 0;
     final notificationsAsync = ref.watch(
       notificationsListProvider(_unreadOnly),
     );
@@ -271,7 +273,9 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                             NotificationFilter.read =>
                               'Notifications you open or mark as read appear here.',
                             NotificationFilter.all =>
-                              'System alerts and messages will arrive here.',
+                              unreadTotal > 0
+                                  ? 'You have $unreadTotal unread. This server does not return the list to the app.'
+                                  : 'System alerts and messages will arrive here.',
                           },
                           // Every empty state offers exactly one action.
                           actionLabel: _filter == NotificationFilter.all

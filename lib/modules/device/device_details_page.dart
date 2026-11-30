@@ -796,6 +796,24 @@ class _HistoryKeyCard extends StatelessWidget {
   final String label;
   final List<TbTsPoint> points;
 
+  Widget _tableRow(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            '${points.length} points',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        TextButton(
+          key: Key('history-table-$seriesKey'),
+          onPressed: () => _openTable(context),
+          child: const Text('View table'),
+        ),
+      ],
+    );
+  }
+
   void _openTable(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
@@ -806,6 +824,28 @@ class _HistoryKeyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final share = booleanShare(points);
+    if (share != null) {
+      final textTheme = Theme.of(context).textTheme;
+      return TbSectionCard(
+        title: label,
+        trailing: Text(
+          '${(share * 100).round()}% ON',
+          style: textTheme.titleSmall,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ClipRRect(
+              borderRadius: DesignTokens.borderRadiusSmall,
+              child: LinearProgressIndicator(value: share, minHeight: 8),
+            ),
+            const SizedBox(height: DesignTokens.spacing8),
+            _tableRow(context),
+          ],
+        ),
+      );
+    }
     final stats = TelemetryStats.of(points);
     final numeric = stats.avg != null;
     final textTheme = Theme.of(context).textTheme;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/device_live_status.dart';
 import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
@@ -44,6 +45,8 @@ class DevicesListPage extends ConsumerStatefulWidget {
 }
 
 class _DevicesListPageState extends ConsumerState<DevicesListPage> {
+  String _lastMismatchSignature = '';
+
   final ScrollController _scrollController = ScrollController();
   late bool _isSearching;
   late String? _profileId;
@@ -107,6 +110,19 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
     final query = _query;
     final devicesAsync = ref.watch(devicesListProvider(query));
     final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
+    // A list filtered by Online or Offline was fetched before live changes:
+    // refetch when the set of loaded rows that disagree with live state changes,
+    // and never while a load is already running.
+    ref.listen(deviceLiveStatusProvider, (_, next) {
+      final snapshot = next.valueOrNull;
+      final loaded = devicesAsync.valueOrNull;
+      if (snapshot == null || _activeFilter == null || loaded == null) return;
+      if (devicesAsync.isLoading) return;
+      final signature = mismatchedDeviceIds(snapshot, loaded.items).join(',');
+      if (signature.isEmpty || signature == _lastMismatchSignature) return;
+      _lastMismatchSignature = signature;
+      ref.read(devicesListProvider(query).notifier).refresh();
+    });
     final width = MediaQuery.sizeOf(context).width;
     final useTwoPane = width >= DesignTokens.mediumMaxWidth;
     final scheme = Theme.of(context).colorScheme;

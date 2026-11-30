@@ -606,6 +606,23 @@ void main() {
       });
     });
 
+    group('Attribute display names', () {
+      testWidgets('attribute rows show the display name for their key', (
+        tester,
+      ) async {
+        prefs.keyLabels = {'firmwareVersion': 'Firmware version'};
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+        final attrTab = find.text('Attributes');
+        await tester.ensureVisible(attrTab);
+        await tester.tap(attrTab);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Firmware version'), findsOneWidget);
+        expect(find.text('firmwareVersion'), findsNothing);
+      });
+    });
+
     group('Info tab', () {
       final createdText = DateFormat(
         'yyyy-MM-dd HH:mm',

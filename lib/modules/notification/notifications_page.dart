@@ -13,6 +13,7 @@ import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_reveal_on_mount.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
@@ -297,130 +298,133 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                       final unreadCount = pagedState.items
                           .where((n) => !n.isRead)
                           .length;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _NotificationsSummary(
-                            unread: unreadCount,
-                            total: pagedState.items.length,
-                          ),
-                          Expanded(
-                            child: RefreshIndicator(
-                              onRefresh: () => ref
-                                  .read(
-                                    notificationsListProvider(
-                                      _unreadOnly,
-                                    ).notifier,
-                                  )
-                                  .refresh(),
-                              child: ListView.separated(
-                                controller: _scrollController,
-                                physics: const AlwaysScrollableScrollPhysics(),
-                                padding: EdgeInsets.fromLTRB(
-                                  DesignTokens.spacing16,
-                                  DesignTokens.spacing4,
-                                  DesignTokens.spacing16,
-                                  DesignTokens.bottomScrollPadding(context),
-                                ),
-                                itemCount:
-                                    rows.length +
-                                    (pagedState.isLoadingMore ? 1 : 0),
-                                separatorBuilder: (_, _) => const SizedBox(
-                                  height: DesignTokens.spacing8,
-                                ),
-                                itemBuilder: (context, index) {
-                                  if (index >= rows.length) {
-                                    return const Center(
-                                      child: Padding(
-                                        padding: EdgeInsets.symmetric(
-                                          vertical: DesignTokens.spacing16,
+                      return TbRevealOnMount(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _NotificationsSummary(
+                              unread: unreadCount,
+                              total: pagedState.items.length,
+                            ),
+                            Expanded(
+                              child: RefreshIndicator(
+                                onRefresh: () => ref
+                                    .read(
+                                      notificationsListProvider(
+                                        _unreadOnly,
+                                      ).notifier,
+                                    )
+                                    .refresh(),
+                                child: ListView.separated(
+                                  controller: _scrollController,
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  padding: EdgeInsets.fromLTRB(
+                                    DesignTokens.spacing16,
+                                    DesignTokens.spacing4,
+                                    DesignTokens.spacing16,
+                                    DesignTokens.bottomScrollPadding(context),
+                                  ),
+                                  itemCount:
+                                      rows.length +
+                                      (pagedState.isLoadingMore ? 1 : 0),
+                                  separatorBuilder: (_, _) => const SizedBox(
+                                    height: DesignTokens.spacing8,
+                                  ),
+                                  itemBuilder: (context, index) {
+                                    if (index >= rows.length) {
+                                      return const Center(
+                                        child: Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            vertical: DesignTokens.spacing16,
+                                          ),
+                                          child: CircularProgressIndicator(),
                                         ),
-                                        child: CircularProgressIndicator(),
-                                      ),
-                                    );
-                                  }
+                                      );
+                                    }
 
-                                  final row = rows[index];
-                                  if (row is String) {
-                                    return Semantics(
-                                      header: true,
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                          top: DesignTokens.spacing8,
-                                          bottom: DesignTokens.spacing4,
+                                    final row = rows[index];
+                                    if (row is String) {
+                                      return Semantics(
+                                        header: true,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: DesignTokens.spacing8,
+                                            bottom: DesignTokens.spacing4,
+                                          ),
+                                          child: Text(
+                                            row,
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.labelLarge,
+                                          ),
                                         ),
-                                        child: Text(
-                                          row,
-                                          style: Theme.of(
-                                            context,
-                                          ).textTheme.labelLarge,
-                                        ),
-                                      ),
+                                      );
+                                    }
+                                    final notification = row as TbNotification;
+                                    final isSelected = _selectedIds.contains(
+                                      notification.id,
                                     );
-                                  }
-                                  final notification = row as TbNotification;
-                                  final isSelected = _selectedIds.contains(
-                                    notification.id,
-                                  );
 
-                                  return TbStaggeredEntry(
-                                    index: index,
-                                    child: Dismissible(
-                                      key: ValueKey(notification.id),
-                                      direction: DismissDirection.endToStart,
-                                      background: Container(
-                                        alignment: Alignment.centerRight,
-                                        padding: const EdgeInsets.only(
-                                          right: DesignTokens.spacing20,
+                                    return TbStaggeredEntry(
+                                      index: index,
+                                      child: Dismissible(
+                                        key: ValueKey(notification.id),
+                                        direction: DismissDirection.endToStart,
+                                        background: Container(
+                                          alignment: Alignment.centerRight,
+                                          padding: const EdgeInsets.only(
+                                            right: DesignTokens.spacing20,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: scheme.error,
+                                            borderRadius:
+                                                DesignTokens.borderRadiusLarge,
+                                          ),
+                                          child: Icon(
+                                            Icons.delete_outline,
+                                            color: scheme.onError,
+                                          ),
                                         ),
-                                        decoration: BoxDecoration(
-                                          color: scheme.error,
-                                          borderRadius:
-                                              DesignTokens.borderRadiusLarge,
-                                        ),
-                                        child: Icon(
-                                          Icons.delete_outline,
-                                          color: scheme.onError,
-                                        ),
-                                      ),
-                                      onDismissed: (_) {
-                                        ref
-                                            .read(
-                                              notificationsListProvider(
-                                                _unreadOnly,
-                                              ).notifier,
-                                            )
-                                            .deleteNotification(
-                                              notification.id,
-                                            );
-                                      },
-                                      child: _NotificationCard(
-                                        notification: notification,
-                                        isSelected: isSelected,
-                                        isSelectionMode: _isSelectionMode,
-                                        onTap: () {
-                                          if (_isSelectionMode) {
-                                            _toggleSelection(notification.id);
-                                          } else if (!notification.isRead) {
-                                            ref
-                                                .read(
-                                                  notificationsListProvider(
-                                                    _unreadOnly,
-                                                  ).notifier,
-                                                )
-                                                .markAsRead(notification.id);
-                                          }
+                                        onDismissed: (_) {
+                                          ref
+                                              .read(
+                                                notificationsListProvider(
+                                                  _unreadOnly,
+                                                ).notifier,
+                                              )
+                                              .deleteNotification(
+                                                notification.id,
+                                              );
                                         },
-                                        onLongPress: () =>
-                                            _toggleSelection(notification.id),
+                                        child: _NotificationCard(
+                                          notification: notification,
+                                          isSelected: isSelected,
+                                          isSelectionMode: _isSelectionMode,
+                                          onTap: () {
+                                            if (_isSelectionMode) {
+                                              _toggleSelection(notification.id);
+                                            } else if (!notification.isRead) {
+                                              ref
+                                                  .read(
+                                                    notificationsListProvider(
+                                                      _unreadOnly,
+                                                    ).notifier,
+                                                  )
+                                                  .markAsRead(notification.id);
+                                            }
+                                          },
+                                          onLongPress: () =>
+                                              _toggleSelection(notification.id),
+                                        ),
                                       ),
-                                    ),
-                                  );
-                                },
+                                    );
+                                  },
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       );
                     },
                   ),

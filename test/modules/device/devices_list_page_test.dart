@@ -17,6 +17,8 @@ import 'package:thingsboard_democloud_app/core/api/repositories/asset_repository
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/rpc_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/device_live_status.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
@@ -185,6 +187,26 @@ class _ControlledDevicesListRepo implements DeviceRepository {
   }
 }
 
+/// A complete live snapshot where every listed device has the given active flag.
+DeviceLiveSnapshot _fleetLive(Map<String, bool> active) {
+  return applyDeviceLiveFrame(const DeviceLiveSnapshot(), {
+    'data': {
+      'hasNext': false,
+      'data': [
+        for (final e in active.entries)
+          {
+            'entityId': {'id': e.key, 'entityType': 'DEVICE'},
+            'latest': {
+              'SERVER_ATTRIBUTE': {
+                'active': {'ts': 1, 'value': e.value},
+              },
+            },
+          },
+      ],
+    },
+  });
+}
+
 void main() {
   late FakeAppPreferences prefs;
   late FakeSecureStorage storage;
@@ -209,11 +231,12 @@ void main() {
     demoAsset = DemoAssetRepository(mockAssets);
   });
 
-  List<Override> buildOverrides() => [
+  List<Override> buildOverrides({Stream<DeviceLiveSnapshot>? live}) => [
     tbAppPreferencesProvider.overrideWithValue(prefs),
     tbStorageProvider.overrideWithValue(storage),
     wsChannelFactoryProvider.overrideWithValue((_) => FakeWebSocketChannel()),
     deviceRepositoryProvider.overrideWithValue(repo),
+    if (live != null) deviceLiveStatusProvider.overrideWith((ref) => live),
     telemetryRepositoryProvider.overrideWithValue(demoTelemetry),
     liveEntityTelemetryProvider.overrideWith(
       (ref, arg) => Stream.value(const <String, TbTsPoint>{}),
@@ -233,6 +256,7 @@ void main() {
     ThemeData? theme,
     double textScale = 1.0,
     bool disableAnimations = true,
+    Stream<DeviceLiveSnapshot>? live,
   }) {
     final size = tester.view.physicalSize.width > 0
         ? Size(
@@ -242,7 +266,7 @@ void main() {
         : const Size(800, 1200);
 
     return ProviderScope(
-      overrides: buildOverrides(),
+      overrides: buildOverrides(live: live),
       child: MediaQuery(
         data: MediaQueryData(
           size: size,
@@ -453,6 +477,50 @@ void main() {
       expect(find.text('Energy Meter 02'), findsOneWidget);
       expect(find.text('Temperature Sensor 01'), findsNothing);
     });
+
+    testWidgets(
+      'a profile-narrowed Online list does not refetch on a fleet-wide live count',
+      (WidgetTester tester) async {
+        final live = StreamController<DeviceLiveSnapshot>();
+        addTearDown(live.close);
+        await tester.pumpWidget(
+          buildTestWidget(
+            tester,
+            deviceType: 'Thermometer',
+            active: true,
+            live: live.stream,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final fetches = repo.capturedFilters.length;
+
+        // All three devices are online fleet-wide; this narrowed list cannot compare that total.
+        live.add(
+          _fleetLive(const {'dev-1': true, 'dev-2': true, 'dev-3': true}),
+        );
+        await tester.pumpAndSettle();
+        expect(repo.capturedFilters.length, fetches);
+      },
+    );
+
+    testWidgets(
+      'an unnarrowed Online list refetches when the fleet live count differs',
+      (WidgetTester tester) async {
+        final live = StreamController<DeviceLiveSnapshot>();
+        addTearDown(live.close);
+        await tester.pumpWidget(
+          buildTestWidget(tester, active: true, live: live.stream),
+        );
+        await tester.pumpAndSettle();
+        final fetches = repo.capturedFilters.length;
+
+        live.add(
+          _fleetLive(const {'dev-1': true, 'dev-2': true, 'dev-3': true}),
+        );
+        await tester.pumpAndSettle();
+        expect(repo.capturedFilters.length, greaterThan(fetches));
+      },
+    );
 
     testWidgets('clears profile filter chip and resets list', (
       WidgetTester tester,

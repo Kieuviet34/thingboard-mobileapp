@@ -160,9 +160,8 @@ class HomePage extends ConsumerWidget {
                               onlineDevices: onlineDevices,
                               offlineDevices: offlineDevices,
                               isLoadingAlarms: alarmsAsync.isLoading,
-                              isLoadingDevices:
-                                  profilesAsync.isLoading ||
-                                  profilesAsync.hasError,
+                              isLoadingDevices: profilesAsync.isLoading,
+                              devicesUnavailable: profilesAsync.hasError,
                             ),
                           ),
                           const SizedBox(height: DesignTokens.spacing12),
@@ -173,9 +172,8 @@ class HomePage extends ConsumerWidget {
                               onlineDevices: onlineDevices,
                               offlineDevices: offlineDevices,
                               isLoadingAlarms: alarmsAsync.isLoading,
-                              isLoadingDevices:
-                                  profilesAsync.isLoading ||
-                                  profilesAsync.hasError,
+                              isLoadingDevices: profilesAsync.isLoading,
+                              devicesUnavailable: profilesAsync.hasError,
                             ),
                           ),
                           const SizedBox(height: DesignTokens.spacing16),
@@ -276,6 +274,7 @@ class _HomeKpiStrip extends StatelessWidget {
     required this.offlineDevices,
     required this.isLoadingAlarms,
     required this.isLoadingDevices,
+    required this.devicesUnavailable,
   });
 
   final int activeAlarms;
@@ -283,6 +282,7 @@ class _HomeKpiStrip extends StatelessWidget {
   final int offlineDevices;
   final bool isLoadingAlarms;
   final bool isLoadingDevices;
+  final bool devicesUnavailable;
 
   @override
   Widget build(BuildContext context) {
@@ -337,10 +337,13 @@ class _HomeKpiStrip extends StatelessWidget {
                     ? statusColors.onOnlineContainer
                     : statusColors.onOfflineContainer,
                 label: 'Devices',
-                value: '$onlineDevices/$totalDevices',
+                value: devicesUnavailable
+                    ? '—'
+                    : '$onlineDevices/$totalDevices',
                 unit: '',
-                semanticLabel:
-                    'Devices: $onlineDevices online, $offlineDevices offline',
+                semanticLabel: devicesUnavailable
+                    ? 'Devices unavailable'
+                    : 'Devices: $onlineDevices online, $offlineDevices offline',
                 isLoading: isLoadingDevices,
                 onTap: () => context.go(AppRoutes.devices),
               ),
@@ -360,6 +363,7 @@ class _HomeHero extends StatelessWidget {
     required this.offlineDevices,
     required this.isLoadingAlarms,
     required this.isLoadingDevices,
+    required this.devicesUnavailable,
   });
 
   final int activeAlarms;
@@ -367,6 +371,7 @@ class _HomeHero extends StatelessWidget {
   final int offlineDevices;
   final bool isLoadingAlarms;
   final bool isLoadingDevices;
+  final bool devicesUnavailable;
 
   @override
   Widget build(BuildContext context) {
@@ -422,11 +427,14 @@ class _HomeHero extends StatelessWidget {
                     label: 'Online',
                     value: onlineDevices,
                     suffix: '/$total',
+                    unavailable: devicesUnavailable,
                     isLoading: isLoadingDevices,
-                    chip: TbStatusBadge.online(
-                      onlineDevices > 0,
-                      compact: true,
-                    ),
+                    chip: devicesUnavailable
+                        ? const SizedBox.shrink()
+                        : TbStatusBadge.online(
+                            onlineDevices > 0,
+                            compact: true,
+                          ),
                   ),
                 ),
               ],
@@ -469,12 +477,14 @@ class _HeroStat extends StatelessWidget {
     required this.isLoading,
     required this.chip,
     this.suffix = '',
+    this.unavailable = false,
   });
 
   final TbIconKind icon;
   final String label;
   final int value;
   final String suffix;
+  final bool unavailable;
   final bool isLoading;
   final Widget chip;
 
@@ -514,6 +524,14 @@ class _HeroStat extends StatelessWidget {
         const SizedBox(height: DesignTokens.spacing4),
         if (isLoading)
           const TbShimmer(width: 64, height: 36)
+        else if (unavailable)
+          Text(
+            '—',
+            style: textTheme.headlineMedium?.copyWith(
+              color: scheme.onPrimaryContainer,
+              fontWeight: FontWeight.w700,
+            ),
+          )
         else
           FittedBox(
             fit: BoxFit.scaleDown,

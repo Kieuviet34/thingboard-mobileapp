@@ -174,6 +174,7 @@ void main() {
     bool disableAnimations = false,
     Size size = const Size(390, 844),
     List<String>? navigatedLocations,
+    bool deviceCountsFail = false,
   }) {
     final router = GoRouter(
       initialLocation: AppRoutes.home,
@@ -232,6 +233,10 @@ void main() {
         ),
         serverConfigProvider.overrideWith(_DemoServerConfigController.new),
         dashboardRepositoryProvider.overrideWithValue(dashboardRepo),
+        if (deviceCountsFail)
+          deviceProfileCountsProvider.overrideWith(
+            (ref) => Future.error(StateError('scan failed')),
+          ),
         alarmRepositoryProvider.overrideWithValue(
           DemoAlarmRepository(mockAlarms),
         ),
@@ -412,6 +417,23 @@ void main() {
 
       expect(find.text('Smart Office Monitoring'), findsWidgets);
     });
+
+    testWidgets(
+      'devices KPI shows a dash, not 0/0, when the profile counts fail',
+      (tester) async {
+        await tester.pumpWidget(
+          buildApp(
+            dashboardRepo: _ControlledDashboardRepo(),
+            disableAnimations: true,
+            deviceCountsFail: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('0/0'), findsNothing);
+        expect(find.text('—'), findsWidgets);
+      },
+    );
 
     testWidgets('hero shows animated numbers, ratio bar and tonal KPI tiles', (
       tester,

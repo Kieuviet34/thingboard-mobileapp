@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -186,6 +187,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
   @override
   Widget build(BuildContext context) {
     final deviceAsync = ref.watch(deviceDetailsProvider(widget.deviceId));
+    final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
     final scheme = Theme.of(context).colorScheme;
     final titleText = deviceAsync.valueOrNull?.name ?? 'Device';
 
@@ -221,7 +223,8 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
             ),
           );
         },
-        data: (device) {
+        data: (rawDevice) {
+          final device = live?.withStatus(rawDevice) ?? rawDevice;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

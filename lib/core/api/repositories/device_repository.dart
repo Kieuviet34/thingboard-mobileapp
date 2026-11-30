@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_app_preferences.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
@@ -28,15 +29,36 @@ final class RestDeviceRepository implements DeviceRepository {
   RestDeviceRepository({
     required TbApiClient client,
     ({Authority? authority, String? customerId}) Function()? userScopeProvider,
+    TbAppPreferences? preferences,
   }) : _client = client,
-       _userScopeProvider = userScopeProvider;
+       _userScopeProvider = userScopeProvider,
+       _preferences = preferences;
 
   final TbApiClient _client;
   final ({Authority? authority, String? customerId}) Function()?
   _userScopeProvider;
+  final TbAppPreferences? _preferences;
 
   bool _peDeviceInfosAllUnsupported = false;
   bool _legacyDeviceTypeFilter = false;
+
+  /// The stored 404 for this host, read once per repository instance. Shared
+  /// as a future so concurrent callers wait for the same read.
+  late final Future<bool> _storedDeviceInfosAllMissing =
+      _preferences?.getDeviceInfosAllMissing(_client.baseUrl) ??
+      Future.value(false);
+
+  Future<bool> _deviceInfosAllMissing() async {
+    if (_peDeviceInfosAllUnsupported) return true;
+    final stored = await _storedDeviceInfosAllMissing;
+    _peDeviceInfosAllUnsupported = stored;
+    return stored;
+  }
+
+  Future<void> _rememberDeviceInfosAllMissing() async {
+    _peDeviceInfosAllUnsupported = true;
+    await _preferences?.setDeviceInfosAllMissing(_client.baseUrl);
+  }
 
   static Map<String, dynamic> _deviceTypeEntityFilter(
     String typeName,
@@ -175,7 +197,7 @@ final class RestDeviceRepository implements DeviceRepository {
     TbDeviceQuery filter, {
     CancelToken? cancelToken,
   }) async {
-    if (!_peDeviceInfosAllUnsupported) {
+    if (!await _deviceInfosAllMissing()) {
       final peParams = <String, dynamic>{
         ...query.toQueryParameters(),
         'includeCustomers': true,
@@ -213,7 +235,7 @@ final class RestDeviceRepository implements DeviceRepository {
         return page;
       } on TbFailure catch (e) {
         if (e.type != TbFailureType.notFound) rethrow;
-        _peDeviceInfosAllUnsupported = true;
+        await _rememberDeviceInfosAllMissing();
       }
     }
 

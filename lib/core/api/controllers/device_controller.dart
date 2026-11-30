@@ -18,6 +18,7 @@ final deviceRepositoryProvider = Provider<DeviceRepository>((ref) {
   }
   return RestDeviceRepository(
     client: ref.watch(tbApiClientProvider),
+    preferences: ref.watch(tbAppPreferencesProvider),
     userScopeProvider: () {
       final authState = ref.read(authProvider).valueOrNull;
       final session = authState is AuthAuthenticated ? authState.session : null;

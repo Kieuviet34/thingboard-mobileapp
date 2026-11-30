@@ -14,6 +14,7 @@ class FakeAppPreferences implements TbAppPreferences {
   String serverBaseUrl;
   SessionMode sessionMode;
   ThemeMode themeMode;
+  final Set<String> deviceInfosAllMissingHosts = {};
 
   @override
   Future<String> getServerBaseUrl() async => serverBaseUrl;
@@ -37,5 +38,14 @@ class FakeAppPreferences implements TbAppPreferences {
   @override
   Future<void> setThemeMode(ThemeMode mode) async {
     themeMode = mode;
+  }
+
+  @override
+  Future<bool> getDeviceInfosAllMissing(String host) async =>
+      deviceInfosAllMissingHosts.contains(host);
+
+  @override
+  Future<void> setDeviceInfosAllMissing(String host) async {
+    deviceInfosAllMissingHosts.add(host);
   }
 }

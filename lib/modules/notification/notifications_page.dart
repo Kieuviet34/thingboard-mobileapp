@@ -27,7 +27,8 @@ class NotificationsPage extends ConsumerStatefulWidget {
 
 class _NotificationsPageState extends ConsumerState<NotificationsPage> {
   final ScrollController _scrollController = ScrollController();
-  bool _unreadOnly = false;
+  NotificationFilter _filter = NotificationFilter.all;
+  bool get _unreadOnly => _filter == NotificationFilter.unread;
   final Set<String> _selectedIds = <String>{};
 
   bool get _isSelectionMode => _selectedIds.isNotEmpty;
@@ -163,24 +164,29 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                     horizontal: DesignTokens.spacing16,
                     vertical: DesignTokens.spacing8,
                   ),
-                  child: SegmentedButton<bool>(
+                  child: SegmentedButton<NotificationFilter>(
                     showSelectedIcon: false,
                     segments: const [
-                      ButtonSegment<bool>(
-                        value: false,
+                      ButtonSegment<NotificationFilter>(
+                        value: NotificationFilter.all,
                         label: Text('All'),
                         icon: Icon(Icons.inbox_outlined),
                       ),
-                      ButtonSegment<bool>(
-                        value: true,
+                      ButtonSegment<NotificationFilter>(
+                        value: NotificationFilter.unread,
                         label: Text('Unread'),
                         icon: Icon(Icons.mark_email_unread_outlined),
                       ),
+                      ButtonSegment<NotificationFilter>(
+                        value: NotificationFilter.read,
+                        label: Text('Read'),
+                        icon: Icon(Icons.drafts_outlined),
+                      ),
                     ],
-                    selected: {_unreadOnly},
+                    selected: {_filter},
                     onSelectionChanged: (selected) {
                       setState(() {
-                        _unreadOnly = selected.first;
+                        _filter = selected.first;
                         _clearSelection();
                       });
                     },
@@ -223,28 +229,70 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                       child: const TbShimmerList(itemCount: 6),
                     ),
                     data: (pagedState) {
-                      if (pagedState.items.isEmpty) {
+                      final visible = notificationsForFilter(
+                        pagedState.items,
+                        _filter,
+                      );
+                      if (visible.isEmpty &&
+                          _filter == NotificationFilter.read) {
+                        // Read items may sit on a later page: keep loading
+                        // instead of claiming there are none.
+                        if (pagedState.hasNext) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              ref
+                                  .read(
+                                    notificationsListProvider(false).notifier,
+                                  )
+                                  .loadNextPage();
+                            }
+                          });
+                          return const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(DesignTokens.spacing16),
+                              child: CircularProgressIndicator(),
+                            ),
+                          );
+                        }
+                      }
+                      if (visible.isEmpty) {
                         return TbEmptyState(
                           icon: TbIconKind.notificationInbox,
-                          title: _unreadOnly
-                              ? 'No unread notifications'
-                              : 'Inbox is empty',
-                          subtitle: _unreadOnly
-                              ? 'All caught up! Check back later.'
-                              : 'System alerts and messages will arrive here.',
+                          title: switch (_filter) {
+                            NotificationFilter.unread =>
+                              'No unread notifications',
+                            NotificationFilter.read => 'No read notifications',
+                            NotificationFilter.all => 'Inbox is empty',
+                          },
+                          subtitle: switch (_filter) {
+                            NotificationFilter.unread =>
+                              'All caught up! Check back later.',
+                            NotificationFilter.read =>
+                              'Notifications you open or mark as read appear here.',
+                            NotificationFilter.all =>
+                              'System alerts and messages will arrive here.',
+                          },
                           // Every empty state offers exactly one action.
-                          actionLabel: _unreadOnly ? 'Show all' : 'Refresh',
-                          onAction: _unreadOnly
-                              ? () => setState(() => _unreadOnly = false)
-                              : () => ref
+                          actionLabel: _filter == NotificationFilter.all
+                              ? 'Refresh'
+                              : 'Show all',
+                          onAction: _filter == NotificationFilter.all
+                              ? () => ref
                                     .read(
                                       notificationsListProvider(
                                         _unreadOnly,
                                       ).notifier,
                                     )
-                                    .refresh(),
+                                    .refresh()
+                              : () => setState(
+                                  () => _filter = NotificationFilter.all,
+                                ),
                         );
                       }
+                      final rows = groupNotificationsByDay(
+                        visible,
+                        DateTime.now(),
+                      );
 
                       final unreadCount = pagedState.items
                           .where((n) => !n.isRead)
@@ -275,13 +323,13 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                                   DesignTokens.bottomScrollPadding(context),
                                 ),
                                 itemCount:
-                                    pagedState.items.length +
+                                    rows.length +
                                     (pagedState.isLoadingMore ? 1 : 0),
                                 separatorBuilder: (_, _) => const SizedBox(
                                   height: DesignTokens.spacing8,
                                 ),
                                 itemBuilder: (context, index) {
-                                  if (index >= pagedState.items.length) {
+                                  if (index >= rows.length) {
                                     return const Center(
                                       child: Padding(
                                         padding: EdgeInsets.symmetric(
@@ -292,7 +340,25 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                                     );
                                   }
 
-                                  final notification = pagedState.items[index];
+                                  final row = rows[index];
+                                  if (row is String) {
+                                    return Semantics(
+                                      header: true,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: DesignTokens.spacing8,
+                                          bottom: DesignTokens.spacing4,
+                                        ),
+                                        child: Text(
+                                          row,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.labelLarge,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  final notification = row as TbNotification;
                                   final isSelected = _selectedIds.contains(
                                     notification.id,
                                   );
@@ -612,4 +678,44 @@ class _NotificationCard extends StatelessWidget {
       ),
     );
   }
+}
+
+enum NotificationFilter { all, unread, read }
+
+/// The loaded notifications the [filter] shows. Read is filtered from what is
+/// already loaded, so callers must page on when this is empty.
+List<TbNotification> notificationsForFilter(
+  List<TbNotification> items,
+  NotificationFilter filter,
+) => switch (filter) {
+  NotificationFilter.all => items,
+  NotificationFilter.unread => items.where((n) => !n.isRead).toList(),
+  NotificationFilter.read => items.where((n) => n.isRead).toList(),
+};
+
+/// Groups [items] under "Today", "Yesterday" or a date header, newest first.
+/// Returns header strings and notifications in one list.
+List<Object> groupNotificationsByDay(List<TbNotification> items, DateTime now) {
+  final dateFormat = DateFormat.yMMMd();
+  final today = DateTime(now.year, now.month, now.day);
+  final yesterday = today.subtract(const Duration(days: 1));
+  final sorted = [...items]
+    ..sort((a, b) => b.createdTime.compareTo(a.createdTime));
+  final rows = <Object>[];
+  String? lastHeader;
+  for (final n in sorted) {
+    final when = DateTime.fromMillisecondsSinceEpoch(n.createdTime);
+    final day = DateTime(when.year, when.month, when.day);
+    final header = day == today
+        ? 'Today'
+        : day == yesterday
+        ? 'Yesterday'
+        : dateFormat.format(day);
+    if (header != lastHeader) {
+      rows.add(header);
+      lastHeader = header;
+    }
+    rows.add(n);
+  }
+  return rows;
 }

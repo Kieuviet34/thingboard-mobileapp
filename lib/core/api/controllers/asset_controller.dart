@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/paged_list_notifier.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/asset_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
@@ -8,7 +9,6 @@ import 'package:thingsboard_democloud_app/core/models/asset_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
-import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 
 final assetRepositoryProvider = Provider<AssetRepository>((ref) {
   final sessionScope = ref.watch(
@@ -28,85 +28,22 @@ final assetRepositoryProvider = Provider<AssetRepository>((ref) {
 });
 
 /// Paginated assets list controller with `_requestSeq` + `CancelToken` race guard.
-class AssetsNotifier
-    extends
-        AutoDisposeFamilyAsyncNotifier<
-          PagedListState<TbAssetInfo>,
-          TbAssetQuery
-        > {
-  int _requestSeq = 0;
-  CancelToken? _activeCancelToken;
+class AssetsNotifier extends PagedListNotifier<TbAssetInfo, TbAssetQuery> {
+  @override
+  String get queryName => 'asset';
 
   @override
-  Future<PagedListState<TbAssetInfo>> build(TbAssetQuery arg) async {
-    ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
-    return _fetchPage(page: 0, filter: arg, existing: const []);
-  }
-
-  Future<void> refresh() async {
-    state = const AsyncLoading<PagedListState<TbAssetInfo>>();
-    state = await AsyncValue.guard(
-      () => _fetchPage(page: 0, filter: arg, existing: const []),
-    );
-  }
-
-  Future<void> loadNextPage() async {
-    final current = state.valueOrNull;
-    if (current == null || !current.hasNext || current.isLoadingMore) return;
-
-    state = AsyncData(
-      current.copyWith(isLoadingMore: true, clearLoadMoreError: true),
-    );
-    try {
-      final nextState = await _fetchPage(
-        page: current.page + 1,
-        filter: arg,
-        existing: current.items,
+  Future<PageData<TbAssetInfo>> fetchPage(
+    int page,
+    TbAssetQuery arg,
+    CancelToken cancelToken,
+  ) => ref
+      .read(assetRepositoryProvider)
+      .getAssets(
+        PageQuery(page: page, pageSize: 20, textSearch: arg.textSearch),
+        arg,
+        cancelToken: cancelToken,
       );
-      state = AsyncData(nextState);
-    } on TbFailure catch (e) {
-      if (e.isCancelled) return;
-      state = AsyncData(
-        current.copyWith(isLoadingMore: false, loadMoreError: e),
-      );
-    }
-  }
-
-  Future<PagedListState<TbAssetInfo>> _fetchPage({
-    required int page,
-    required TbAssetQuery filter,
-    required List<TbAssetInfo> existing,
-  }) async {
-    final seq = ++_requestSeq;
-    _activeCancelToken?.cancel('Superseded by newer asset query');
-    final cancelToken = CancelToken();
-    _activeCancelToken = cancelToken;
-
-    final client = ref.read(tbApiClientProvider);
-    final gen = client.sessionGeneration;
-
-    final result = await ref
-        .read(assetRepositoryProvider)
-        .getAssets(
-          PageQuery(page: page, pageSize: 20, textSearch: filter.textSearch),
-          filter,
-          cancelToken: cancelToken,
-        );
-
-    if (seq != _requestSeq || gen != client.sessionGeneration) {
-      throw const TbFailure(
-        type: TbFailureType.cancelled,
-        message: 'Stale asset response discarded',
-      );
-    }
-
-    return PagedListState<TbAssetInfo>(
-      items: page == 0 ? result.data : [...existing, ...result.data],
-      page: page,
-      hasNext: result.hasNext,
-      totalElements: result.totalElements,
-    );
-  }
 }
 
 final assetsListProvider = AsyncNotifierProvider.autoDispose

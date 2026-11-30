@@ -31,6 +31,7 @@ import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_trend_chart.dart';
 
 enum _DeviceSection {
   telemetry('Telemetry', TbIconKind.temperature),
@@ -152,7 +153,6 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
     switch (_section) {
       case _DeviceSection.telemetry:
         ref.invalidate(entityLatestTelemetryProvider(_entityId));
-        await _selectWindow(_window);
       case _DeviceSection.attributes:
         ref.invalidate(
           entityAttributesProvider((id: _entityId, scope: _attrScope)),
@@ -285,8 +285,6 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                   _DeviceSection.telemetry => _TelemetrySection(
                     device: device,
                     entityId: _entityId,
-                    window: _window,
-                    onWindowSelected: _selectWindow,
                     syncKeys: _syncStableKeys,
                     stableKeys: _liveKeys,
                   ),
@@ -522,23 +520,18 @@ class _TelemetrySection extends ConsumerWidget {
   const _TelemetrySection({
     required this.device,
     required this.entityId,
-    required this.window,
-    required this.onWindowSelected,
     required this.syncKeys,
     required this.stableKeys,
   });
 
   final TbDeviceInfo device;
   final EntityId entityId;
-  final _TelemetryWindow window;
-  final Future<void> Function(_TelemetryWindow next) onWindowSelected;
   final void Function(Iterable<String> keys) syncKeys;
   final List<String> stableKeys;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final latestAsync = ref.watch(entityLatestTelemetryProvider(entityId));
-    final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
     final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
 
     final mergedKeys = <String>{
@@ -562,13 +555,21 @@ class _TelemetrySection extends ConsumerWidget {
         for (final entry in liveAsync.valueOrNull!.entries)
           entry.key: entry.value.displayValue,
     };
+    // Newest reading time, when the server sent timestamps.
+    final stamps = [
+      for (final p in [
+        ...?latestAsync.valueOrNull?.values,
+        ...?liveAsync.valueOrNull?.values,
+      ])
+        p.ts,
+    ];
+    final updated = stamps.isEmpty ? null : stamps.reduce(math.max);
 
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(entityLatestTelemetryProvider(entityId));
-        ref.invalidate(entityTelemetryHistoryProvider(entityId));
       },
-      child: ListView.builder(
+      child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           DesignTokens.spacing16,
@@ -576,28 +577,25 @@ class _TelemetrySection extends ConsumerWidget {
           DesignTokens.spacing16,
           DesignTokens.bottomScrollPadding(context),
         ),
-        itemCount: 3,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return _TelemetryWindowChips(
-              window: window,
-              onSelected: onWindowSelected,
-            );
-          }
-          if (index == 1) {
-            if (latestAsync.isLoading && combinedLatest.isEmpty) {
-              return const Padding(
-                padding: EdgeInsets.only(bottom: DesignTokens.spacing12),
-                child: TbShimmerList(itemCount: 1),
-              );
-            }
-            if (combinedLatest.isEmpty) {
-              return const TbEmptyState(
-                icon: TbIconKind.temperature,
-                title: 'No telemetry yet',
-              );
-            }
-            return Padding(
+        children: [
+          if (latestAsync.isLoading && combinedLatest.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: DesignTokens.spacing12),
+              child: TbShimmerList(itemCount: 1),
+            ),
+          if (combinedLatest.isEmpty && !latestAsync.isLoading)
+            const TbEmptyState(
+              icon: TbIconKind.temperature,
+              title: 'No telemetry yet',
+              subtitle: 'Values appear here once the device reports them.',
+            ),
+          if (combinedLatest.isNotEmpty)
+            _CurrentValuesHeader(
+              count: combinedLatest.length,
+              updated: updated,
+            ),
+          if (combinedLatest.isNotEmpty)
+            Padding(
               padding: const EdgeInsets.only(bottom: DesignTokens.spacing16),
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -627,60 +625,51 @@ class _TelemetrySection extends ConsumerWidget {
                   );
                 },
               ),
-            );
-          }
-
-          return historyAsync.when(
-            loading: () => const TbShimmerList(itemCount: 2),
-            error: (err, _) => TbEmptyState(
-              icon: TbIconKind.severityCritical,
-              title: 'History unavailable',
-              subtitle: err is TbFailure ? err.message : err.toString(),
-              isError: true,
-              actionLabel: 'Retry',
-              onAction: () => onWindowSelected(window),
             ),
-            data: (seriesMap) {
-              final numericSeries = <MapEntry<String, List<double>>>[
-                for (final entry in seriesMap.entries)
-                  if (entry.value.any((p) => p.numericValue != null))
-                    MapEntry(
-                      entry.key,
-                      entry.value
-                          .map((p) => p.numericValue)
-                          .whereType<double>()
-                          .toList(growable: false),
-                    ),
-              ];
-              if (numericSeries.isEmpty) {
-                if (combinedLatest.isEmpty) {
-                  return const SizedBox.shrink();
-                }
-                return const TbEmptyState(
-                  icon: TbIconKind.temperature,
-                  title: 'No chart history',
-                );
-              }
-              return Column(
-                spacing: DesignTokens.spacing12,
-                children: [
-                  for (final series in numericSeries)
-                    _SparklineCard(
-                      seriesKey: series.key,
-                      label: keyLabelFor(labels, series.key),
-                      values: series.value,
-                    ),
-                ],
-              );
-            },
-          );
-        },
+        ],
       ),
     );
   }
 }
 
-/// Window chips shared by the Telemetry and History sections.
+/// "N values now" with the time of the newest reading.
+class _CurrentValuesHeader extends StatelessWidget {
+  const _CurrentValuesHeader({required this.count, required this.updated});
+
+  final int count;
+  final int? updated;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final muted = textTheme.bodySmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    final time = updated == null
+        ? null
+        : DateFormat(
+            'HH:mm:ss',
+          ).format(DateTime.fromMillisecondsSinceEpoch(updated!));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: DesignTokens.spacing12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '$count values now',
+              style: textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (time != null) Text('Updated $time', style: muted),
+        ],
+      ),
+    );
+  }
+}
+
+/// Window chips shared by the History section.
 class _TelemetryWindowChips extends StatelessWidget {
   const _TelemetryWindowChips({required this.window, required this.onSelected});
 
@@ -690,7 +679,7 @@ class _TelemetryWindowChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: DesignTokens.spacing4),
+      padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
       child: Align(
         alignment: AlignmentDirectional.centerEnd,
         child: SingleChildScrollView(
@@ -714,8 +703,8 @@ class _TelemetryWindowChips extends StatelessWidget {
   }
 }
 
-/// History tab: one card per telemetry key with its trend and min/avg/max for
-/// the selected window. "View table" lists the raw points.
+/// History tab: one trend card per telemetry key for the selected window.
+/// Each card shows the time-axis chart, min/avg/max and a table of raw points.
 class _HistorySection extends ConsumerWidget {
   const _HistorySection({
     required this.entityId,
@@ -796,13 +785,31 @@ class _HistoryKeyCard extends StatelessWidget {
   final String label;
   final List<TbTsPoint> points;
 
-  Widget _tableRow(BuildContext context) {
-    return Row(
+  void _openTable(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _HistoryTableSheet(
+        seriesKey: seriesKey,
+        label: label,
+        points: points,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final tone = TbTelemetryTile.toneFor(context, seriesKey);
+    final footer = Row(
       children: [
         Expanded(
           child: Text(
             '${points.length} points',
-            style: Theme.of(context).textTheme.bodySmall,
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ),
         TextButton(
@@ -812,21 +819,9 @@ class _HistoryKeyCard extends StatelessWidget {
         ),
       ],
     );
-  }
 
-  void _openTable(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _HistoryTableSheet(seriesKey: seriesKey, points: points),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
     final share = booleanShare(points);
     if (share != null) {
-      final textTheme = Theme.of(context).textTheme;
       return TbSectionCard(
         title: label,
         trailing: Text(
@@ -841,166 +836,31 @@ class _HistoryKeyCard extends StatelessWidget {
               child: LinearProgressIndicator(value: share, minHeight: 8),
             ),
             const SizedBox(height: DesignTokens.spacing8),
-            _tableRow(context),
+            footer,
           ],
         ),
       );
     }
+
+    final ordered = [...points]..sort((a, b) => a.ts.compareTo(b.ts));
+    final samples = <TbTrendSample>[
+      for (final p in ordered)
+        if (p.numericValue != null) (ts: p.ts, value: p.numericValue!),
+    ];
+    if (samples.isEmpty) {
+      final stats = TelemetryStats.of(points);
+      final latest = stats.latest == null
+          ? '—'
+          : formatTelemetryValue(stats.latest!).text;
+      return TbSectionCard(
+        title: label,
+        trailing: Text(latest, style: textTheme.titleSmall),
+        child: footer,
+      );
+    }
+
     final stats = TelemetryStats.of(points);
-    final numeric = stats.avg != null;
-    final textTheme = Theme.of(context).textTheme;
-    final latest = stats.latest == null
-        ? '—'
-        : formatTelemetryValue(stats.latest!).text;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (numeric)
-          _SparklineCard(
-            seriesKey: seriesKey,
-            label: label,
-            values: [
-              for (final p in [...points]..sort((a, b) => a.ts.compareTo(b.ts)))
-                if (p.numericValue != null) p.numericValue!,
-            ],
-          )
-        else
-          TbSectionCard(
-            title: label,
-            trailing: Text(latest, style: textTheme.titleSmall),
-            child: Text('${stats.count} points', style: textTheme.bodySmall),
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: DesignTokens.spacing8,
-            vertical: DesignTokens.spacing4,
-          ),
-          child: Row(
-            children: [
-              if (numeric)
-                Expanded(
-                  child: Text(
-                    'Min ${formatTelemetryNumber(stats.min!)}'
-                    '  ·  Avg ${formatTelemetryNumber(stats.avg!)}'
-                    '  ·  Max ${formatTelemetryNumber(stats.max!)}'
-                    '  ·  ${stats.count} points',
-                    style: textTheme.bodySmall,
-                    maxLines: 2,
-                  ),
-                )
-              else
-                const Spacer(),
-              TextButton(
-                key: Key('history-table-$seriesKey'),
-                onPressed: () => _openTable(context),
-                child: const Text('View table'),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _HistoryTableSheet extends StatelessWidget {
-  const _HistoryTableSheet({required this.seriesKey, required this.points});
-
-  final String seriesKey;
-  final List<TbTsPoint> points;
-
-  static final DateFormat _timeFormat = DateFormat('MM-dd HH:mm:ss');
-  static const int _maxRows = 200;
-
-  @override
-  Widget build(BuildContext context) {
-    final newest = [...points]..sort((a, b) => b.ts.compareTo(a.ts));
-    final rows = newest.take(_maxRows).toList(growable: false);
-    final textTheme = Theme.of(context).textTheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(DesignTokens.spacing16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(seriesKey, style: textTheme.titleMedium),
-            const SizedBox(height: DesignTokens.spacing8),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: rows.length,
-                itemBuilder: (context, i) {
-                  final p = rows[i];
-                  final shown = formatTelemetryValue(p.displayValue).text;
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(shown),
-                    trailing: Text(
-                      _timeFormat.format(
-                        DateTime.fromMillisecondsSinceEpoch(p.ts),
-                      ),
-                      style: textTheme.bodySmall,
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SparklineCard extends StatelessWidget {
-  const _SparklineCard({
-    required this.seriesKey,
-    required this.label,
-    required this.values,
-  });
-
-  final String seriesKey;
-  final String label;
-  final List<double> values;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final tone = TbTelemetryTile.toneFor(context, seriesKey);
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final latest = values.isNotEmpty ? values.last : 0.0;
-    final minVal = values.reduce((a, b) => a < b ? a : b);
-    final maxVal = values.reduce((a, b) => a > b ? a : b);
-    final latestText = formatTelemetryNumber(latest);
-    final latestStyle = TbTextStyles.tabular(
-      textTheme.titleSmall ?? TbTextStyles.titleSmall,
-    ).copyWith(color: tone.fg, fontWeight: FontWeight.w700);
-    final latestChip = Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: DesignTokens.spacing8,
-        vertical: DesignTokens.spacing4,
-      ),
-      decoration: BoxDecoration(
-        color: tone.bg,
-        borderRadius: DesignTokens.borderRadiusMedium,
-      ),
-      child: AnimatedSwitcher(
-        duration: disableAnimations ? Duration.zero : DesignTokens.motionMedium,
-        transitionBuilder: (child, anim) =>
-            FadeTransition(opacity: anim, child: child),
-        child: Text(
-          latestText,
-          key: ValueKey<String>(latestText),
-          maxLines: 1,
-          style: latestStyle,
-        ),
-      ),
-    );
-
+    final latestText = formatTelemetryValue(stats.latest!).text;
     return Container(
       key: Key('sparkline-card-$seriesKey'),
       padding: DesignTokens.cardPadding,
@@ -1010,8 +870,8 @@ class _SparklineCard extends StatelessWidget {
         border: Border.all(color: scheme.outlineVariant),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: DesignTokens.spacing8,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: DesignTokens.spacing12,
         children: [
           Row(
             children: [
@@ -1041,33 +901,224 @@ class _SparklineCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: DesignTokens.spacing8),
-              Flexible(child: latestChip),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DesignTokens.spacing8,
+                  vertical: DesignTokens.spacing4,
+                ),
+                decoration: BoxDecoration(
+                  color: tone.bg,
+                  borderRadius: DesignTokens.borderRadiusMedium,
+                ),
+                child: Text(
+                  latestText,
+                  maxLines: 1,
+                  style: TbTextStyles.tabular(
+                    textTheme.titleSmall ?? TbTextStyles.titleSmall,
+                  ).copyWith(color: tone.fg, fontWeight: FontWeight.w700),
+                ),
+              ),
             ],
           ),
-          TbSparklineChart(
-            values: values,
-            height: 64,
+          TbTrendChart(
+            samples: samples,
             color: tone.accent,
-            semanticLabel: '$seriesKey trend chart',
+            formatValue: formatTelemetryNumber,
+            semanticLabel: '$label trend, ${samples.length} points',
           ),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Min ${formatTelemetryNumber(minVal)}',
-                style: TbTextStyles.tabular(
-                  textTheme.labelSmall ?? TbTextStyles.labelSmall,
-                ).copyWith(color: scheme.onSurfaceVariant),
+              _StatBlock(
+                label: 'Min',
+                value: formatTelemetryNumber(stats.min!),
               ),
-              Text(
-                'Max ${formatTelemetryNumber(maxVal)}',
-                style: TbTextStyles.tabular(
-                  textTheme.labelSmall ?? TbTextStyles.labelSmall,
-                ).copyWith(color: scheme.onSurfaceVariant),
+              _StatBlock(
+                label: 'Avg',
+                value: formatTelemetryNumber(stats.avg!),
+              ),
+              _StatBlock(
+                label: 'Max',
+                value: formatTelemetryNumber(stats.max!),
               ),
             ],
           ),
+          footer,
         ],
+      ),
+    );
+  }
+}
+
+/// A small caption over a value, used for the min, average and max row.
+class _StatBlock extends StatelessWidget {
+  const _StatBlock({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TbTextStyles.tabular(
+              textTheme.titleSmall ?? TbTextStyles.titleSmall,
+            ).copyWith(fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Raw points for one key, newest first, with a header and a close button.
+class _HistoryTableSheet extends StatelessWidget {
+  const _HistoryTableSheet({
+    required this.seriesKey,
+    required this.label,
+    required this.points,
+  });
+
+  final String seriesKey;
+  final String label;
+  final List<TbTsPoint> points;
+
+  static final DateFormat _timeFormat = DateFormat('MM-dd HH:mm:ss');
+  static const int _maxRows = 200;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final muted = textTheme.labelMedium?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    final newest = [...points]..sort((a, b) => b.ts.compareTo(a.ts));
+    final rows = newest.take(_maxRows).toList(growable: false);
+    final note = points.length > _maxRows
+        ? 'Newest $_maxRows of ${points.length} points'
+        : '${points.length} points, newest first';
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.75,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: DesignTokens.spacing8),
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.outlineVariant,
+                  borderRadius: DesignTokens.borderRadiusSmall,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.spacing16,
+                DesignTokens.spacing12,
+                DesignTokens.spacing4,
+                0,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(note, style: muted),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('history-table-close'),
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: DesignTokens.spacing16),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spacing16,
+              ),
+              child: Row(
+                children: [
+                  Expanded(child: Text('Time', style: muted)),
+                  Text('Value', style: muted),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView.separated(
+                padding: EdgeInsets.fromLTRB(
+                  DesignTokens.spacing16,
+                  DesignTokens.spacing4,
+                  DesignTokens.spacing16,
+                  DesignTokens.spacing16 + MediaQuery.paddingOf(context).bottom,
+                ),
+                itemCount: rows.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, i) {
+                  final p = rows[i];
+                  final shown = formatTelemetryValue(p.displayValue).text;
+                  return SizedBox(
+                    height: 48,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _timeFormat.format(
+                              DateTime.fromMillisecondsSinceEpoch(p.ts),
+                            ),
+                            style: textTheme.bodyMedium?.copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Text(
+                          shown,
+                          style: textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

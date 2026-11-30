@@ -100,6 +100,30 @@ void main() {
       },
     );
 
+    testWidgets('compact nav shows the selected tab label beside its icon', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: buildOverrides(),
+          child: MediaQuery(
+            data: const MediaQueryData(size: Size(390, 844)),
+            child: MaterialApp(
+              theme: tbLightTheme(),
+              home: const NavigationPage(child: Text('Body content')),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final bar = tester.widget<TbFloatingNavBar>(
+        find.byType(TbFloatingNavBar),
+      );
+      expect(bar.showLabels, isTrue);
+      expect(find.text('Home'), findsOneWidget);
+    });
+
     testWidgets(
       'StatefulShellRoute switches tabs, shows Demo badges, and returns to Home on back',
       (WidgetTester tester) async {

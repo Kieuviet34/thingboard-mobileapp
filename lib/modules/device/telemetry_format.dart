@@ -23,6 +23,7 @@ const _maxTimestampMs = 4102444800000;
 final DateFormat _timestampFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
 final NumberFormat _integerFormat = NumberFormat('#,##0');
 final NumberFormat _decimalFormat = NumberFormat('#,##0.##');
+final NumberFormat _plainDecimalFormat = NumberFormat('0.##');
 
 /// Formats a number the same way telemetry values are shown. Integers under
 /// 10 000 stay as typed (years and short codes); longer ones get separators.
@@ -32,8 +33,10 @@ String formatTelemetryNumber(num number) {
         ? number.toString()
         : _integerFormat.format(number);
   }
-  if (number == number.truncateToDouble() && number.abs() < 10000) {
-    return number.toInt().toString();
+  if (number.abs() < 10000) {
+    return number == number.truncateToDouble()
+        ? number.toInt().toString()
+        : _plainDecimalFormat.format(number);
   }
   return _decimalFormat.format(number);
 }

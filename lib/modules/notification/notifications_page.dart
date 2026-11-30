@@ -99,6 +99,10 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
       notificationsListProvider(_unreadOnly),
     );
 
+    final failure = notificationsAsync.error;
+    final unavailable =
+        failure is TbFailure && failure.type == TbFailureType.notFound;
+
     final PreferredSizeWidget appBar = _isSelectionMode
         ? AppBar(
             leading: IconButton(
@@ -136,17 +140,18 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
             canGoBack: true,
             title: const Text('Notifications'),
             actions: [
-              IconButton(
-                tooltip: 'Mark all as read',
-                constraints: const BoxConstraints(
-                  minWidth: DesignTokens.minTouchTarget,
-                  minHeight: DesignTokens.minTouchTarget,
+              if (!unavailable)
+                IconButton(
+                  tooltip: 'Mark all as read',
+                  constraints: const BoxConstraints(
+                    minWidth: DesignTokens.minTouchTarget,
+                    minHeight: DesignTokens.minTouchTarget,
+                  ),
+                  icon: const Icon(Icons.done_all_rounded),
+                  onPressed: () => ref
+                      .read(notificationsListProvider(_unreadOnly).notifier)
+                      .markAllAsRead(),
                 ),
-                icon: const Icon(Icons.done_all_rounded),
-                onPressed: () => ref
-                    .read(notificationsListProvider(_unreadOnly).notifier)
-                    .markAllAsRead(),
-              ),
             ],
           );
 
@@ -162,39 +167,40 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: DesignTokens.spacing16,
-                    vertical: DesignTokens.spacing8,
+                if (!unavailable)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: DesignTokens.spacing16,
+                      vertical: DesignTokens.spacing8,
+                    ),
+                    child: SegmentedButton<NotificationFilter>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment<NotificationFilter>(
+                          value: NotificationFilter.all,
+                          label: Text('All'),
+                          icon: Icon(Icons.inbox_outlined),
+                        ),
+                        ButtonSegment<NotificationFilter>(
+                          value: NotificationFilter.unread,
+                          label: Text('Unread'),
+                          icon: Icon(Icons.mark_email_unread_outlined),
+                        ),
+                        ButtonSegment<NotificationFilter>(
+                          value: NotificationFilter.read,
+                          label: Text('Read'),
+                          icon: Icon(Icons.drafts_outlined),
+                        ),
+                      ],
+                      selected: {_filter},
+                      onSelectionChanged: (selected) {
+                        setState(() {
+                          _filter = selected.first;
+                          _clearSelection();
+                        });
+                      },
+                    ),
                   ),
-                  child: SegmentedButton<NotificationFilter>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment<NotificationFilter>(
-                        value: NotificationFilter.all,
-                        label: Text('All'),
-                        icon: Icon(Icons.inbox_outlined),
-                      ),
-                      ButtonSegment<NotificationFilter>(
-                        value: NotificationFilter.unread,
-                        label: Text('Unread'),
-                        icon: Icon(Icons.mark_email_unread_outlined),
-                      ),
-                      ButtonSegment<NotificationFilter>(
-                        value: NotificationFilter.read,
-                        label: Text('Read'),
-                        icon: Icon(Icons.drafts_outlined),
-                      ),
-                    ],
-                    selected: {_filter},
-                    onSelectionChanged: (selected) {
-                      setState(() {
-                        _filter = selected.first;
-                        _clearSelection();
-                      });
-                    },
-                  ),
-                ),
                 Expanded(
                   child: notificationsAsync.when(
                     error: (error, _) {

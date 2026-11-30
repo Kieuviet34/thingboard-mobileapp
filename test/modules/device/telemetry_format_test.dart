@@ -51,6 +51,9 @@ void main() {
       expect(formatTelemetryNumber(1234.0), '1234');
       expect(formatTelemetryNumber(12345.0), '12,345');
       expect(formatTelemetryNumber(21.5), '21.5');
+      // Decimals under 10 000 match integers: no separators, but long ones get them.
+      expect(formatTelemetryNumber(3284.17), '3284.17');
+      expect(formatTelemetryNumber(12345.5), '12,345.5');
     });
 
     test('booleanShare reads TRUE and False in any case', () {

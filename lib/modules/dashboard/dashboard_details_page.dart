@@ -15,6 +15,7 @@ import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
+import 'package:thingsboard_democloud_app/modules/device/telemetry_format.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -416,7 +417,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
         _DashboardMetricVm(
           key: entry.key,
           label: entry.key,
-          value: entry.value.displayValue,
+          value: formatTelemetryValue(entry.value.displayValue).text,
           series: _findMatchingSeries(norm, history),
         ),
       );
@@ -434,7 +435,9 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
           _DashboardMetricVm(
             key: entry.key,
             label: entry.key,
-            value: lastPoint?.displayValue ?? '—',
+            value: lastPoint == null
+                ? '—'
+                : formatTelemetryValue(lastPoint.displayValue).text,
             series: nums,
           ),
         );

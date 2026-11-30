@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/paged_list_notifier.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/tenant_repository.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
@@ -76,46 +77,21 @@ final tenantHomeDashboardProvider =
     });
 
 /// Paginated `SYS_ADMIN` tenants list controller (`/api/tenantInfos` -> `/api/tenants`).
-class TenantsNotifier
-    extends
-        AutoDisposeFamilyAsyncNotifier<PagedListState<TbTenantInfo>, String?> {
-  int _requestSeq = 0;
-  CancelToken? _activeCancelToken;
+class TenantsNotifier extends PagedListNotifier<TbTenantInfo, String?> {
+  @override
+  String get queryName => 'tenants';
 
   @override
-  Future<PagedListState<TbTenantInfo>> build(String? arg) async {
-    ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
-    return _fetchPage(page: 0, textSearch: arg, existing: const []);
-  }
-
-  Future<void> refresh() async {
-    state = const AsyncLoading<PagedListState<TbTenantInfo>>();
-    state = await AsyncValue.guard(
-      () => _fetchPage(page: 0, textSearch: arg, existing: const []),
-    );
-  }
-
-  Future<void> loadNextPage() async {
-    final current = state.valueOrNull;
-    if (current == null || !current.hasNext || current.isLoadingMore) return;
-    state = AsyncData(
-      current.copyWith(isLoadingMore: true, clearLoadMoreError: true),
-    );
-    try {
-      final nextState = await _fetchPage(
-        page: current.page + 1,
-        textSearch: arg,
-        existing: current.items,
+  Future<PageData<TbTenantInfo>> fetchPage(
+    int page,
+    String? arg,
+    CancelToken cancelToken,
+  ) => ref
+      .read(tenantRepositoryProvider)
+      .getTenantInfos(
+        PageQuery(page: page, pageSize: 20, textSearch: arg),
+        cancelToken: cancelToken,
       );
-      state = AsyncData(nextState);
-    } on TbFailure catch (e) {
-      if (e.isCancelled) return;
-      state = AsyncData(
-        current.copyWith(isLoadingMore: false, loadMoreError: e),
-      );
-    }
-  }
-
   Future<TbTenantInfo> saveTenant(TbTenantInfo tenant) async {
     final saved = await ref.read(tenantRepositoryProvider).saveTenant(tenant);
     await refresh();
@@ -125,41 +101,6 @@ class TenantsNotifier
   Future<void> deleteTenant(String tenantId) async {
     await ref.read(tenantRepositoryProvider).deleteTenant(tenantId);
     await refresh();
-  }
-
-  Future<PagedListState<TbTenantInfo>> _fetchPage({
-    required int page,
-    required String? textSearch,
-    required List<TbTenantInfo> existing,
-  }) async {
-    final seq = ++_requestSeq;
-    _activeCancelToken?.cancel('Superseded by newer tenants query');
-    final cancelToken = CancelToken();
-    _activeCancelToken = cancelToken;
-
-    final client = ref.read(tbApiClientProvider);
-    final gen = client.sessionGeneration;
-
-    final result = await ref
-        .read(tenantRepositoryProvider)
-        .getTenantInfos(
-          PageQuery(page: page, pageSize: 20, textSearch: textSearch),
-          cancelToken: cancelToken,
-        );
-
-    if (seq != _requestSeq || gen != client.sessionGeneration) {
-      throw const TbFailure(
-        type: TbFailureType.cancelled,
-        message: 'Stale tenants response discarded',
-      );
-    }
-
-    return PagedListState<TbTenantInfo>(
-      items: page == 0 ? result.data : [...existing, ...result.data],
-      page: page,
-      hasNext: result.hasNext,
-      totalElements: result.totalElements,
-    );
   }
 }
 

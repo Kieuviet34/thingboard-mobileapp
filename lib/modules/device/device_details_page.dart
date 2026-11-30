@@ -22,6 +22,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/device_controller
 import 'package:thingsboard_democloud_app/core/api/controllers/rpc_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
+import 'package:thingsboard_democloud_app/core/models/history_plan.dart';
 import 'package:thingsboard_democloud_app/core/models/models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
@@ -49,7 +50,8 @@ enum _DeviceSection {
 enum _TelemetryWindow {
   hour1('1h', Duration(hours: 1)),
   hour24('24h', Duration(hours: 24)),
-  day7('7d', Duration(days: 7));
+  day7('7d', Duration(days: 7)),
+  day30('30d', Duration(days: 30));
 
   const _TelemetryWindow(this.label, this.duration);
   final String label;
@@ -133,6 +135,7 @@ class DeviceDetailsPage extends ConsumerStatefulWidget {
 class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
   _DeviceSection _section = _DeviceSection.telemetry;
   _TelemetryWindow _window = _TelemetryWindow.hour24;
+  DateTimeRange? _customRange;
   TbAttributeScope _attrScope = TbAttributeScope.serverScope;
   bool _showCredentials = false;
   bool _showTechnical = false;
@@ -162,7 +165,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
       case _DeviceSection.alarms:
         await ref.read(alarmsListProvider(_entityId).notifier).refresh();
       case _DeviceSection.history:
-        await _selectWindow(_window);
+        await _loadHistory();
       case _DeviceSection.info:
         if (_showCredentials) {
           ref.invalidate(deviceCredentialsProvider(widget.deviceId));
@@ -176,20 +179,61 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
     }
   }
 
-  Future<void> _selectWindow(_TelemetryWindow next) async {
-    setState(() => _window = next);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final startTs = now - next.duration.inMilliseconds;
+  ({int startTs, int endTs}) _bounds() {
+    final now = DateTime.now();
+    final custom = _customRange;
+    if (custom != null) return customRangeBounds(custom.start, custom.end, now);
+    final endTs = now.millisecondsSinceEpoch;
+    return (startTs: endTs - _window.duration.inMilliseconds, endTs: endTs);
+  }
+
+  Future<void> _loadHistory() async {
+    final bounds = _bounds();
+    final plan = HistoryPlan.forSpan(bounds.startTs, bounds.endTs);
     await ref
         .read(entityTelemetryHistoryProvider(_entityId).notifier)
         .loadRange(
           TbTsHistoryQuery(
             entityId: _entityId,
             keys: _liveKeys,
-            startTs: startTs,
-            endTs: now,
+            startTs: bounds.startTs,
+            endTs: bounds.endTs,
+            intervalMs: plan.intervalMs,
+            limit: plan.limit,
+            agg: plan.agg,
           ),
         );
+  }
+
+  Future<void> _selectWindow(_TelemetryWindow next) async {
+    setState(() {
+      _window = next;
+      _customRange = null;
+    });
+    await _loadHistory();
+  }
+
+  Future<void> _pickCustomRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 2),
+      lastDate: now,
+      initialDateRange:
+          _customRange ??
+          DateTimeRange(start: now.subtract(const Duration(days: 7)), end: now),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _customRange = picked);
+    await _loadHistory();
+  }
+
+  /// Explains averaged buckets under the chips; null when the read is raw.
+  String? _bucketNote() {
+    final bounds = _bounds();
+    final plan = HistoryPlan.forSpan(bounds.startTs, bounds.endTs);
+    if (!plan.isAveraged) return null;
+    return 'Averages per ${describeBucket(plan.intervalMs)}';
   }
 
   @override
@@ -300,7 +344,11 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                   _DeviceSection.history => _HistorySection(
                     entityId: _entityId,
                     window: _window,
+                    customRange: _customRange,
+                    bucketNote: _bucketNote(),
                     onWindowSelected: _selectWindow,
+                    onPickCustom: _pickCustomRange,
+                    onReload: _loadHistory,
                   ),
                   _DeviceSection.info => _DeviceInfoSection(
                     device: device,
@@ -609,7 +657,13 @@ class _TelemetrySection extends ConsumerWidget {
                       for (final entry in combinedLatest.entries)
                         SizedBox(
                           key: ValueKey<String>('metric-${entry.key}'),
-                          width: tileWidth,
+                          width:
+                              _isWideTile(
+                                keyLabelFor(labels, entry.key),
+                                entry.value,
+                              )
+                              ? constraints.maxWidth
+                              : tileWidth,
                           child: TbStaggeredEntry(
                             index: i++,
                             child: TbTelemetryTile(
@@ -631,6 +685,11 @@ class _TelemetrySection extends ConsumerWidget {
     );
   }
 }
+
+/// Long values (timestamps, codes) and long names take a full row so they are
+/// not cut off; short readings share a row.
+bool _isWideTile(String label, String value) =>
+    formatTelemetryValue(value).text.length > 6 || label.length > 12;
 
 /// "N values now" with the time of the newest reading.
 class _CurrentValuesHeader extends StatelessWidget {
@@ -669,21 +728,35 @@ class _CurrentValuesHeader extends StatelessWidget {
   }
 }
 
-/// Window chips shared by the History section.
+/// Window chips for History: presets, then a calendar range.
 class _TelemetryWindowChips extends StatelessWidget {
-  const _TelemetryWindowChips({required this.window, required this.onSelected});
+  const _TelemetryWindowChips({
+    required this.window,
+    required this.customRange,
+    required this.onSelected,
+    required this.onPickCustom,
+  });
 
   final _TelemetryWindow window;
+  final DateTimeRange? customRange;
   final Future<void> Function(_TelemetryWindow next) onSelected;
+  final VoidCallback onPickCustom;
+
+  static final DateFormat _dayFormat = DateFormat('d MMM');
 
   @override
   Widget build(BuildContext context) {
+    final custom = customRange;
+    final customLabel = custom == null
+        ? 'Dates'
+        : '${_dayFormat.format(custom.start)} – ${_dayFormat.format(custom.end)}';
     return Padding(
       padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
       child: Align(
         alignment: AlignmentDirectional.centerEnd,
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
+          reverse: true,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             spacing: DesignTokens.spacing4,
@@ -692,9 +765,16 @@ class _TelemetryWindowChips extends StatelessWidget {
                 ChoiceChip(
                   key: Key('telemetry-window-${w.label}'),
                   label: Text(w.label),
-                  selected: window == w,
+                  selected: custom == null && window == w,
                   onSelected: (_) => onSelected(w),
                 ),
+              ChoiceChip(
+                key: const Key('telemetry-window-custom'),
+                avatar: const Icon(Icons.date_range, size: 18),
+                label: Text(customLabel),
+                selected: custom != null,
+                onSelected: (_) => onPickCustom(),
+              ),
             ],
           ),
         ),
@@ -703,26 +783,37 @@ class _TelemetryWindowChips extends StatelessWidget {
   }
 }
 
-/// History tab: one trend card per telemetry key for the selected window.
+/// History tab: one trend card per telemetry key for the selected range.
 /// Each card shows the time-axis chart, min/avg/max and a table of raw points.
 class _HistorySection extends ConsumerWidget {
   const _HistorySection({
     required this.entityId,
     required this.window,
+    required this.customRange,
+    required this.bucketNote,
     required this.onWindowSelected,
+    required this.onPickCustom,
+    required this.onReload,
   });
 
   final EntityId entityId;
   final _TelemetryWindow window;
+  final DateTimeRange? customRange;
+  final String? bucketNote;
   final Future<void> Function(_TelemetryWindow next) onWindowSelected;
+  final VoidCallback onPickCustom;
+  final Future<void> Function() onReload;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
     final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
+    final muted = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
     return RefreshIndicator(
-      // Keep the chosen window: a plain invalidate would reload the 24h default.
-      onRefresh: () => onWindowSelected(window),
+      // Keep the chosen range: a plain invalidate would reload the 24h default.
+      onRefresh: onReload,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
@@ -732,7 +823,17 @@ class _HistorySection extends ConsumerWidget {
           DesignTokens.bottomScrollPadding(context),
         ),
         children: [
-          _TelemetryWindowChips(window: window, onSelected: onWindowSelected),
+          _TelemetryWindowChips(
+            window: window,
+            customRange: customRange,
+            onSelected: onWindowSelected,
+            onPickCustom: onPickCustom,
+          ),
+          if (bucketNote != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
+              child: Text(bucketNote!, style: muted),
+            ),
           historyAsync.when(
             loading: () => const TbShimmerList(itemCount: 2),
             error: (err, _) => TbEmptyState(
@@ -741,7 +842,7 @@ class _HistorySection extends ConsumerWidget {
               subtitle: err is TbFailure ? err.message : err.toString(),
               isError: true,
               actionLabel: 'Retry',
-              onAction: () => onWindowSelected(window),
+              onAction: onReload,
             ),
             data: (series) {
               final keys = [
@@ -751,7 +852,7 @@ class _HistorySection extends ConsumerWidget {
               if (keys.isEmpty) {
                 return const TbEmptyState(
                   icon: TbIconKind.historyClock,
-                  title: 'No history in this window',
+                  title: 'No history in this range',
                 );
               }
               return Column(

@@ -1028,11 +1028,85 @@ void main() {
       expect(find.byKey(const Key('telemetry-window-1h')), findsOneWidget);
       expect(find.byKey(const Key('telemetry-window-24h')), findsOneWidget);
       expect(find.byKey(const Key('telemetry-window-7d')), findsOneWidget);
+      expect(find.byKey(const Key('telemetry-window-30d')), findsOneWidget);
+      expect(find.byKey(const Key('telemetry-window-custom')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('telemetry-window-7d')));
       await tester.pumpAndSettle();
 
       expect(find.text('Production Chiller A'), findsWidgets);
+    });
+
+    testWidgets('the Dates chip opens a date range picker', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('History'));
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('telemetry-window-custom')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DateRangePickerDialog), findsOneWidget);
+
+      Navigator.of(tester.element(find.byType(DateRangePickerDialog))).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(DateRangePickerDialog), findsNothing);
+    });
+
+    testWidgets('long values take a full row while short readings share one', (
+      WidgetTester tester,
+    ) async {
+      telemetryRepo.customLatest = {
+        'temperature': TbTsPoint(
+          ts: 1700000000000,
+          rawValue: 21.5,
+          numericValue: 21.5,
+        ),
+        'humidity': TbTsPoint(
+          ts: 1700000000000,
+          rawValue: 60,
+          numericValue: 60,
+        ),
+        'target_fw_ts': TbTsPoint(
+          ts: 1700000000000,
+          rawValue: '2026-11-30 13:53:42',
+        ),
+      };
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final short = tester.getSize(
+        find.byKey(const ValueKey<String>('metric-temperature')),
+      );
+      final wide = tester.getSize(
+        find.byKey(const ValueKey<String>('metric-target_fw_ts')),
+      );
+      expect(wide.width, greaterThan(short.width * 1.5));
+    });
+
+    testWidgets('a seven-character value is not squeezed into a half row', (
+      WidgetTester tester,
+    ) async {
+      telemetryRepo.customLatest = {
+        'temperature': TbTsPoint(
+          ts: 1700000000000,
+          rawValue: 21.5,
+          numericValue: 21.5,
+        ),
+        'fw_state': TbTsPoint(ts: 1700000000000, rawValue: 'UPDATED'),
+      };
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final state = tester.getSize(
+        find.byKey(const ValueKey<String>('metric-fw_state')),
+      );
+      final short = tester.getSize(
+        find.byKey(const ValueKey<String>('metric-temperature')),
+      );
+      expect(state.width, greaterThan(short.width));
     });
 
     testWidgets(

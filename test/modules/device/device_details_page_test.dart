@@ -528,6 +528,84 @@ void main() {
   }
 
   group('DeviceDetailsPage Widget Tests', () {
+    group('History tab', () {
+      testWidgets('lists each key with stats and a View table action', (
+        tester,
+      ) async {
+        telemetryRepo.customHistory = {
+          'temperature': [
+            TbTsPoint.fromJson({'ts': 1, 'value': 10}),
+            TbTsPoint.fromJson({'ts': 2, 'value': 30}),
+          ],
+        };
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('History'));
+        await tester.tap(find.text('History'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('temperature'), findsWidgets);
+        expect(
+          find.byKey(const Key('history-table-temperature')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Min 10  ·  Avg 20  ·  Max 30  ·  2 points'),
+          findsOneWidget,
+        );
+      });
+    });
+
+    group('Device details formatting and detail views', () {
+      testWidgets('History table lists the newest point first', (tester) async {
+        telemetryRepo.customHistory = {
+          'temperature': [
+            TbTsPoint.fromJson({'ts': 1, 'value': 10}),
+            TbTsPoint.fromJson({'ts': 2, 'value': 30}),
+          ],
+        };
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('History'));
+        await tester.tap(find.text('History'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('history-table-temperature')));
+        await tester.pumpAndSettle();
+
+        final newest = tester.getTopLeft(find.text('30')).dy;
+        final oldest = tester.getTopLeft(find.text('10')).dy;
+        expect(newest, lessThan(oldest));
+      });
+
+      testWidgets('Info Technical card is collapsed until shown', (
+        tester,
+      ) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Info'));
+        await tester.tap(find.text('Info'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('info-id-value')), findsNothing);
+        await tester.tap(find.byKey(const Key('info-technical-toggle')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('info-id-value')), findsOneWidget);
+        expect(find.byKey(const Key('info-firmware-value')), findsOneWidget);
+      });
+
+      testWidgets('telemetry tile shows a boolean as ON or OFF', (
+        tester,
+      ) async {
+        telemetryRepo.customLatest = {
+          'pumpOn': TbTsPoint.fromJson({'ts': 1, 'value': true}),
+        };
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        expect(find.text('ON'), findsOneWidget);
+      });
+    });
+
     group('Info tab', () {
       final createdText = DateFormat(
         'yyyy-MM-dd HH:mm',
@@ -638,12 +716,17 @@ void main() {
       });
 
       testWidgets(
-        'uses three TbSectionCards: Overview, Credentials, Relations',
+        'uses TbSectionCards: Overview, Technical, Credentials, Relations',
         (tester) async {
           await openInfo(tester);
 
-          expect(find.byType(TbSectionCard), findsNWidgets(3));
-          for (final title in ['Overview', 'Credentials', 'Relations']) {
+          expect(find.byType(TbSectionCard), findsNWidgets(4));
+          for (final title in [
+            'Overview',
+            'Technical',
+            'Credentials',
+            'Relations',
+          ]) {
             expect(find.text(title), findsOneWidget);
           }
         },
@@ -681,7 +764,8 @@ void main() {
 
         await tester.tap(find.byKey(const Key('toggle-credentials-button')));
         await tester.pumpAndSettle();
-        expect(find.text('Show'), findsOneWidget);
+        // Technical keeps its own Show toggle, so two Show buttons remain.
+        expect(find.text('Show'), findsNWidgets(2));
         expect(find.byKey(const Key('credentials-id-text')), findsNothing);
       });
 
@@ -1012,7 +1096,8 @@ void main() {
           find.byKey(const Key('toggle-credentials-button')),
           findsOneWidget,
         );
-        expect(find.text('Show'), findsOneWidget);
+        // Technical also has a Show toggle, collapsed by default.
+        expect(find.text('Show'), findsNWidgets(2));
 
         await tester.tap(find.byKey(const Key('toggle-credentials-button')));
         await tester.pumpAndSettle();

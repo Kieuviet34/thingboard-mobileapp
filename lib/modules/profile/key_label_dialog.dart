@@ -43,9 +43,18 @@ class _KeyLabelDialogState extends State<_KeyLabelDialog> {
   }
 
   Future<void> _save(String label) async {
-    await widget.ref
-        .read(keyLabelsProvider.notifier)
-        .setLabel(widget.rawKey, label);
+    try {
+      await widget.ref
+          .read(keyLabelsProvider.notifier)
+          .setLabel(widget.rawKey, label);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the name. Try again.')),
+        );
+      }
+      return;
+    }
     if (mounted) Navigator.of(context).pop();
   }
 

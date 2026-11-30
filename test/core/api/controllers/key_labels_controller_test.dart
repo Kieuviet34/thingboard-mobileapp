@@ -43,6 +43,25 @@ void main() {
     expect(prefs.keyLabels, isEmpty);
   });
 
+  test('a failed write rolls the state back and rethrows', () async {
+    await container.read(keyLabelsProvider.future);
+    await container
+        .read(keyLabelsProvider.notifier)
+        .setLabel('fw_state', 'Firmware state');
+    prefs.failKeyLabelWrites = true;
+
+    await expectLater(
+      container
+          .read(keyLabelsProvider.notifier)
+          .setLabel('fw_state', 'Renamed'),
+      throwsA(isA<StateError>()),
+    );
+    expect(container.read(keyLabelsProvider).requireValue, {
+      'fw_state': 'Firmware state',
+    });
+    expect(prefs.keyLabels, {'fw_state': 'Firmware state'});
+  });
+
   test('labels saved earlier are loaded on the next launch', () async {
     prefs.keyLabels = {'battery_pct': 'Battery'};
     final loaded = await container.read(keyLabelsProvider.future);

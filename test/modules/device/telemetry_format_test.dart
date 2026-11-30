@@ -30,6 +30,45 @@ void main() {
       expect(formatTelemetryValue('21.456').kind, TelemetryValueKind.number);
     });
 
+    test(
+      'years and short codes keep their digits; long numbers get separators',
+      () {
+        expect(formatTelemetryValue('2024').text, '2024');
+        expect(formatTelemetryValue('12345').text, '12,345');
+        expect(formatTelemetryNumber(9999), '9999');
+        expect(formatTelemetryNumber(10000), '10,000');
+      },
+    );
+
+    test('leading zeros are kept as a code, not a number', () {
+      final code = formatTelemetryValue('0042');
+      expect(code.kind, TelemetryValueKind.text);
+      expect(code.text, '0042');
+      expect(formatTelemetryValue('0.5').kind, TelemetryValueKind.number);
+    });
+
+    test('whole-valued doubles follow the same separator rule as integers', () {
+      expect(formatTelemetryNumber(1234.0), '1234');
+      expect(formatTelemetryNumber(12345.0), '12,345');
+      expect(formatTelemetryNumber(21.5), '21.5');
+    });
+
+    test('booleanShare reads TRUE and False in any case', () {
+      expect(booleanShare([point(1, 'TRUE'), point(2, 'False')]), 0.5);
+    });
+
+    test(
+      'booleanShare is the fraction of true values, null for other data',
+      () {
+        expect(
+          booleanShare([point(1, true), point(2, false), point(3, 'true')]),
+          closeTo(2 / 3, 1e-9),
+        );
+        expect(booleanShare([point(1, 3), point(2, true)]), isNull);
+        expect(booleanShare(const []), isNull);
+      },
+    );
+
     test('anything else is shown as trimmed text', () {
       final t = formatTelemetryValue('  FAILED ');
       expect(t.kind, TelemetryValueKind.text);

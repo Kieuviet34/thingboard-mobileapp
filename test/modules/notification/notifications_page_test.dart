@@ -118,9 +118,11 @@ void main() {
     ThemeData? theme,
     double textScale = 1.0,
     bool disableAnimations = false,
+    List<Override> extraOverrides = const [],
   }) {
     return ProviderScope(
       overrides: [
+        ...extraOverrides,
         tbStorageProvider.overrideWithValue(FakeSecureStorage()),
         tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
         tbHttpClientAdapterProvider.overrideWithValue(MockDioAdapter()),
@@ -259,6 +261,31 @@ void main() {
 
       expect(find.byType(TbEmptyState), findsOneWidget);
       expect(find.text('Inbox is empty'), findsOneWidget);
+    });
+
+    testWidgets('empty inbox explains unread items the list cannot show', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: []);
+      await tester.pumpWidget(
+        buildApp(
+          repo: repo,
+          extraOverrides: [
+            unreadNotificationsCountProvider.overrideWith(
+              (ref) => Stream.value(9),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Inbox is empty'), findsOneWidget);
+      expect(
+        find.text(
+          'You have 9 unread. This server does not return the list to the app.',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('empty Unread tab offers exactly one action: Show all', (

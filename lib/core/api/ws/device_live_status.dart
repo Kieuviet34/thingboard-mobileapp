@@ -109,3 +109,19 @@ Map<String, dynamic>? _point(
 
 bool _asBool(Object value) =>
     value is bool ? value : value.toString().toLowerCase() == 'true';
+
+/// Ids of loaded rows whose live `active` contradicts the stored one, sorted.
+/// A filtered Online or Offline list was fetched before the change, so these
+/// rows need a refetch. Only rows already loaded are checked: a device that
+/// becomes Online while the filter is on is picked up on the next refresh.
+List<String> mismatchedDeviceIds(
+  DeviceLiveSnapshot live,
+  Iterable<TbDeviceInfo> rows,
+) {
+  final ids = [
+    for (final d in rows)
+      if (live.devices[d.id]?.active case final known? when known != d.active)
+        d.id,
+  ]..sort();
+  return ids;
+}

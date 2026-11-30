@@ -16,6 +16,7 @@ class FakeAppPreferences implements TbAppPreferences {
   ThemeMode themeMode;
   final Set<String> deviceInfosAllMissingHosts = {};
   Map<String, String> keyLabels = {};
+  bool failKeyLabelWrites = false;
 
   @override
   Future<String> getServerBaseUrl() async => serverBaseUrl;
@@ -46,6 +47,7 @@ class FakeAppPreferences implements TbAppPreferences {
 
   @override
   Future<void> setKeyLabels(Map<String, String> labels) async {
+    if (failKeyLabelWrites) throw StateError('disk full');
     keyLabels = Map.of(labels);
   }
 

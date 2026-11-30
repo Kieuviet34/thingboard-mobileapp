@@ -136,4 +136,30 @@ void main() {
     expect(s.withStatus(device('x', active: true)).active, isTrue);
     expect(s.withStatus(device('x')).active, isFalse);
   });
+
+  test('mismatchedDeviceIds lists only loaded rows that disagree, sorted', () {
+    final live = applyDeviceLiveFrame(const DeviceLiveSnapshot(), {
+      'data': {
+        'hasNext': false,
+        'data': [
+          row('b', type: 'Flood', active: true),
+          row('a', type: 'Flood', active: true),
+          row('c', type: 'Flood', active: false),
+        ],
+      },
+    });
+    expect(
+      mismatchedDeviceIds(live, [
+        device('b'),
+        device('a', active: true),
+        device('c'),
+        device('x'),
+      ]),
+      ['b'],
+    );
+    expect(
+      mismatchedDeviceIds(const DeviceLiveSnapshot(), [device('a')]),
+      isEmpty,
+    );
+  });
 }

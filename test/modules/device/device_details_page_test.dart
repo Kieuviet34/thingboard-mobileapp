@@ -557,6 +557,28 @@ void main() {
     });
 
     group('Device details formatting and detail views', () {
+      testWidgets(
+        'History shows a boolean key as its ON share, not a 0 to 1 chart',
+        (tester) async {
+          telemetryRepo.customHistory = {
+            'pumpOn': [
+              TbTsPoint.fromJson({'ts': 1, 'value': true}),
+              TbTsPoint.fromJson({'ts': 2, 'value': false}),
+              TbTsPoint.fromJson({'ts': 3, 'value': true}),
+              TbTsPoint.fromJson({'ts': 4, 'value': true}),
+            ],
+          };
+          await tester.pumpWidget(buildTestWidget(tester));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('History'));
+          await tester.tap(find.text('History'));
+          await tester.pumpAndSettle();
+
+          expect(find.text('75% ON'), findsOneWidget);
+          expect(find.textContaining('Min'), findsNothing);
+        },
+      );
+
       testWidgets('History table lists the newest point first', (tester) async {
         telemetryRepo.customHistory = {
           'temperature': [

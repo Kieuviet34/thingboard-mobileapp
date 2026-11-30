@@ -24,21 +24,49 @@ final DateFormat _timestampFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
 final NumberFormat _integerFormat = NumberFormat('#,##0');
 final NumberFormat _decimalFormat = NumberFormat('#,##0.##');
 
-/// Formats a number the same way telemetry values are shown.
-String formatTelemetryNumber(num number) => number is int
-    ? _integerFormat.format(number)
-    : _decimalFormat.format(number);
+/// Formats a number the same way telemetry values are shown. Integers under
+/// 10 000 stay as typed (years and short codes); longer ones get separators.
+String formatTelemetryNumber(num number) {
+  if (number is int) {
+    return number.abs() < 10000
+        ? number.toString()
+        : _integerFormat.format(number);
+  }
+  if (number == number.truncateToDouble() && number.abs() < 10000) {
+    return number.toInt().toString();
+  }
+  return _decimalFormat.format(number);
+}
+
+/// Share of `true` values in a boolean series, 0.0 to 1.0. Null when the
+/// series is empty or holds anything other than booleans.
+double? booleanShare(List<TbTsPoint> points) {
+  if (points.isEmpty) return null;
+  var on = 0;
+  for (final p in points) {
+    final raw = p.rawValue;
+    final bool value;
+    if (raw is bool) {
+      value = raw;
+    } else if (raw is String &&
+        (raw.toLowerCase() == 'true' || raw.toLowerCase() == 'false')) {
+      value = raw.toLowerCase() == 'true';
+    } else {
+      return null;
+    }
+    if (value) on++;
+  }
+  return on / points.length;
+}
 
 /// Turns a raw telemetry string into the form a person reads:
 ///
-/// - `true`/`false` become ON/OFF.
+/// - `true`/`false` (any case) become ON/OFF.
 /// - An integer between 2000 and 2100 in epoch ms becomes a date.
-/// - Other numbers get separators and at most two decimals.
+/// - Leading-zero codes such as `0042` stay as typed.
+/// - Other numbers follow [formatTelemetryNumber].
 ///
-/// The key is not consulted: any integer in that date range reads as a date,
-/// and 4-digit codes get separators. Keys that hold IDs are the trade-off.
-/// `true`/`false` become ON/OFF, epoch-ms values become a date, numbers get
-/// separators and at most two decimals (so `1795700000000` is not clipped).
+/// The key is not consulted, so the date rule applies to any key.
 TelemetryDisplay formatTelemetryValue(String raw) {
   final value = raw.trim();
   final lower = value.toLowerCase();
@@ -49,6 +77,10 @@ TelemetryDisplay formatTelemetryValue(String raw) {
       on ? 'ON' : 'OFF',
       on: on,
     );
+  }
+  // A leading zero is a code (e.g. 0042), not a number: keep it as typed.
+  if (RegExp(r'^[+-]?0\d').hasMatch(value)) {
+    return TelemetryDisplay(TelemetryValueKind.text, value);
   }
   final number = num.tryParse(value);
   if (number != null) {

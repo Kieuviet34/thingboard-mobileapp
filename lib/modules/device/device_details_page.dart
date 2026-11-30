@@ -9,6 +9,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/key_labels_controller.dart';
 import 'package:thingsboard_democloud_app/modules/device/telemetry_format.dart';
+import 'package:thingsboard_democloud_app/widgets/alarm_quick_actions.dart';
 import 'package:thingsboard_democloud_app/modules/profile/key_label_dialog.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
@@ -1849,47 +1850,19 @@ class _DeviceAlarmsSection extends ConsumerWidget {
                                   ),
                           ],
                         ),
-                        Wrap(
-                          spacing: DesignTokens.spacing8,
-                          runSpacing: DesignTokens.spacing4,
-                          children: [
-                            if (!alarm.acknowledged)
-                              TextButton.icon(
-                                key: Key('device-alarm-ack-${alarm.id}'),
-                                style: TextButton.styleFrom(
-                                  minimumSize: const Size(
-                                    DesignTokens.minTouchTarget,
-                                    DesignTokens.minTouchTarget,
-                                  ),
-                                ),
-                                onPressed: () => ref
+                        AlarmQuickActions(
+                          ackKey: Key('device-alarm-ack-${alarm.id}'),
+                          clearKey: Key('device-alarm-clear-${alarm.id}'),
+                          onAck: alarm.acknowledged
+                              ? null
+                              : () => ref
                                     .read(alarmsListProvider(entityId).notifier)
                                     .acknowledge(alarm.id),
-                                icon: const Icon(
-                                  Icons.check,
-                                  size: DesignTokens.iconSmall,
-                                ),
-                                label: const Text('Ack'),
-                              ),
-                            if (!alarm.cleared)
-                              TextButton.icon(
-                                key: Key('device-alarm-clear-${alarm.id}'),
-                                style: TextButton.styleFrom(
-                                  minimumSize: const Size(
-                                    DesignTokens.minTouchTarget,
-                                    DesignTokens.minTouchTarget,
-                                  ),
-                                ),
-                                onPressed: () => ref
+                          onClear: alarm.cleared
+                              ? null
+                              : () => ref
                                     .read(alarmsListProvider(entityId).notifier)
                                     .clear(alarm.id),
-                                icon: const Icon(
-                                  Icons.done_all,
-                                  size: DesignTokens.iconSmall,
-                                ),
-                                label: const Text('Clear'),
-                              ),
-                          ],
                         ),
                       ],
                     ),

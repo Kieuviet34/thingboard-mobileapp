@@ -1230,6 +1230,7 @@ class _AttributesSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
     final provider = entityAttributesProvider((id: entityId, scope: scope));
     final attrsAsync = ref.watch(provider);
     final scheme = Theme.of(context).colorScheme;
@@ -1363,7 +1364,7 @@ class _AttributesSection extends ConsumerWidget {
                               spacing: DesignTokens.spacing2,
                               children: [
                                 Text(
-                                  entry.key,
+                                  keyLabelFor(labels, entry.key),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: textTheme.labelMedium?.copyWith(

@@ -600,8 +600,9 @@ void main() {
         await tester.tap(find.byKey(const Key('history-table-temperature')));
         await tester.pumpAndSettle();
 
-        final newest = tester.getTopLeft(find.text('30')).dy;
-        final oldest = tester.getTopLeft(find.text('10')).dy;
+        // The sheet covers the page, so only its rows are hit-testable.
+        final newest = tester.getTopLeft(find.text('30').hitTestable()).dy;
+        final oldest = tester.getTopLeft(find.text('10').hitTestable()).dy;
         expect(newest, lessThan(oldest));
       });
 

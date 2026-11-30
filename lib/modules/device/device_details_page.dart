@@ -886,8 +886,7 @@ class _HistoryKeyCard extends StatelessWidget {
                     '  ·  Max ${formatTelemetryNumber(stats.max!)}'
                     '  ·  ${stats.count} points',
                     style: textTheme.bodySmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: 2,
                   ),
                 )
               else
@@ -976,7 +975,7 @@ class _SparklineCard extends StatelessWidget {
     final latest = values.isNotEmpty ? values.last : 0.0;
     final minVal = values.reduce((a, b) => a < b ? a : b);
     final maxVal = values.reduce((a, b) => a > b ? a : b);
-    final latestText = latest.toStringAsFixed(1);
+    final latestText = formatTelemetryNumber(latest);
     final latestStyle = TbTextStyles.tabular(
       textTheme.titleSmall ?? TbTextStyles.titleSmall,
     ).copyWith(color: tone.fg, fontWeight: FontWeight.w700);
@@ -1055,13 +1054,13 @@ class _SparklineCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Min ${minVal.toStringAsFixed(1)}',
+                'Min ${formatTelemetryNumber(minVal)}',
                 style: TbTextStyles.tabular(
                   textTheme.labelSmall ?? TbTextStyles.labelSmall,
                 ).copyWith(color: scheme.onSurfaceVariant),
               ),
               Text(
-                'Max ${maxVal.toStringAsFixed(1)}',
+                'Max ${formatTelemetryNumber(maxVal)}',
                 style: TbTextStyles.tabular(
                   textTheme.labelSmall ?? TbTextStyles.labelSmall,
                 ).copyWith(color: scheme.onSurfaceVariant),

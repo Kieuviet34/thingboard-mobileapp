@@ -275,6 +275,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Notifications unavailable'), findsOneWidget);
+      // Nothing to act on when the server has no list.
+      expect(find.byTooltip('Mark all as read'), findsNothing);
+      expect(find.text('Unread'), findsNothing);
       expect(
         find.text(
           'This server does not provide a notification list to the app.',

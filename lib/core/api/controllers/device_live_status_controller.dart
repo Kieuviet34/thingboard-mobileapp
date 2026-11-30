@@ -1,0 +1,66 @@
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/device_live_status.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
+import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/core/models/device_models.dart';
+import 'package:thingsboard_democloud_app/core/models/pagination.dart';
+
+/// Live active state of all devices, pushed over the shared WebSocket as an
+/// entity-data subscription (one subscription replaces per-device polling).
+/// Demo mode has static data, so it emits nothing and the REST values stand.
+final deviceLiveStatusProvider = StreamProvider.autoDispose<DeviceLiveSnapshot>(
+  (ref) {
+    final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
+    if (mode == SessionMode.demo) return const Stream.empty();
+
+    final ws = ref.watch(telemetryWsServiceProvider);
+    final frames = ws.subscribe(
+      type: WsCommandType.entityData,
+      payload: const <String, dynamic>{
+        'query': <String, dynamic>{
+          'entityFilter': <String, dynamic>{
+            'type': 'entityType',
+            'entityType': 'DEVICE',
+          },
+          'entityFields': <Map<String, dynamic>>[
+            {'type': 'ENTITY_FIELD', 'key': 'type'},
+          ],
+          'latestValues': <Map<String, dynamic>>[
+            {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
+          ],
+          'pageLink': <String, dynamic>{'pageSize': 1000, 'page': 0},
+        },
+      },
+    );
+
+    var snapshot = const DeviceLiveSnapshot();
+    return frames.map(
+      (frame) => snapshot = applyDeviceLiveFrame(snapshot, frame),
+    );
+  },
+);
+
+/// Device profiles with active/inactive counts taken from the live snapshot
+/// when it has arrived. Until then (or in demo mode) the REST counts stand.
+final liveDeviceProfilesProvider =
+    Provider.autoDispose<AsyncValue<PagedListState<TbDeviceProfileSummary>>>((
+      ref,
+    ) {
+      final base = ref.watch(deviceProfilesListProvider);
+      final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
+      if (live == null || !live.complete || live.isEmpty) return base;
+      final counts = live.countsByType();
+      return base.whenData(
+        (page) => page.copyWith(
+          items: [
+            for (final p in page.items)
+              p.copyWith(
+                activeCount: counts[p.name]?.active ?? 0,
+                inactiveCount: counts[p.name]?.inactive ?? 0,
+              ),
+          ],
+        ),
+      );
+    });

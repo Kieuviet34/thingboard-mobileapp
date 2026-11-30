@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -43,7 +44,7 @@ class HomePage extends ConsumerWidget {
     final homeInfo = ref.watch(homeDashboardProvider).valueOrNull;
     final userDashInfo = ref.watch(userDashboardsInfoProvider).valueOrNull;
     final alarmsAsync = ref.watch(alarmsListProvider(null));
-    final profilesAsync = ref.watch(deviceProfilesListProvider);
+    final profilesAsync = ref.watch(liveDeviceProfilesProvider);
 
     final isDemo = mode == SessionMode.demo;
     final isWsOnline = wsState == WsConnectionState.authenticated;

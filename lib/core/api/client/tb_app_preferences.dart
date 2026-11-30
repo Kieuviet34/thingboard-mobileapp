@@ -13,12 +13,18 @@ abstract interface class TbAppPreferences {
 
   Future<ThemeMode> getThemeMode();
   Future<void> setThemeMode(ThemeMode mode);
+
+  /// Remembers that `/api/deviceInfos/all` answered 404 on [host], so the next
+  /// launch skips that wasted round trip.
+  Future<bool> getDeviceInfosAllMissing(String host);
+  Future<void> setDeviceInfosAllMissing(String host);
 }
 
 abstract final class TbPrefKeys {
   static const serverBaseUrl = 'tb_server_base_url';
   static const sessionMode = 'tb_session_mode';
   static const themeMode = 'tb_theme_mode';
+  static const deviceInfosAllMissing = 'tb_device_infos_all_missing';
 }
 
 /// Production [TbAppPreferences] backed by `shared_preferences`.
@@ -62,4 +68,13 @@ final class SharedPreferencesImpl implements TbAppPreferences {
   @override
   Future<void> setThemeMode(ThemeMode mode) =>
       _prefs.setString(TbPrefKeys.themeMode, mode.name);
+
+  @override
+  Future<bool> getDeviceInfosAllMissing(String host) async =>
+      await _prefs.getBool('${TbPrefKeys.deviceInfosAllMissing}:$host') ??
+      false;
+
+  @override
+  Future<void> setDeviceInfosAllMissing(String host) =>
+      _prefs.setBool('${TbPrefKeys.deviceInfosAllMissing}:$host', true);
 }

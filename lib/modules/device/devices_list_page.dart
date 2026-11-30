@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -104,6 +105,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
   Widget build(BuildContext context) {
     final query = _query;
     final devicesAsync = ref.watch(devicesListProvider(query));
+    final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
     final width = MediaQuery.sizeOf(context).width;
     final useTwoPane = width >= DesignTokens.mediumMaxWidth;
     final scheme = Theme.of(context).colorScheme;
@@ -300,7 +302,8 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
                   ),
                 );
               }
-              final device = paged.items[index];
+              final device =
+                  live?.withStatus(paged.items[index]) ?? paged.items[index];
               final isSelected = useTwoPane && effectiveSelectedId == device.id;
               return Padding(
                 padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),

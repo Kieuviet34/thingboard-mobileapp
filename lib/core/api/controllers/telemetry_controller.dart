@@ -6,6 +6,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/server_config_con
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
+import 'package:thingsboard_democloud_app/core/models/history_plan.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
@@ -79,19 +80,48 @@ class TelemetryHistoryNotifier
     ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
     final now = DateTime.now().millisecondsSinceEpoch;
     final startTs = now - const Duration(hours: 24).inMilliseconds;
-    return _fetch(
+    final plan = HistoryPlan.forSpan(startTs, now);
+    return _fetchPlanned(
       TbTsHistoryQuery(
         entityId: arg,
         keys: const [],
         startTs: startTs,
         endTs: now,
+        intervalMs: plan.intervalMs,
+        limit: plan.limit,
+        agg: plan.agg,
       ),
     );
   }
 
   Future<void> loadRange(TbTsHistoryQuery query) async {
     state = const AsyncLoading<Map<String, List<TbTsPoint>>>();
-    state = await AsyncValue.guard(() => _fetch(query));
+    state = await AsyncValue.guard(() => _fetchPlanned(query));
+  }
+
+  /// A raw read that comes back full may have lost its newest points, so it is
+  /// read again averaged over the same span. The caller's plan is otherwise used
+  /// as given.
+  Future<Map<String, List<TbTsPoint>>> _fetchPlanned(
+    TbTsHistoryQuery query,
+  ) async {
+    final first = await _fetch(query);
+    final truncated =
+        query.agg == TsAggregation.none &&
+        first.values.any((points) => points.length >= query.limit);
+    if (!truncated) return first;
+    final averaged = HistoryPlan.averaged(query.startTs, query.endTs);
+    return _fetch(
+      TbTsHistoryQuery(
+        entityId: query.entityId,
+        keys: query.keys,
+        startTs: query.startTs,
+        endTs: query.endTs,
+        intervalMs: averaged.intervalMs,
+        limit: averaged.limit,
+        agg: averaged.agg,
+      ),
+    );
   }
 
   Future<Map<String, List<TbTsPoint>>> _fetch(TbTsHistoryQuery query) async {

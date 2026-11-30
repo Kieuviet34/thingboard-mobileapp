@@ -287,7 +287,8 @@ void main() {
         expect(adapter.capturedRequests.last.path, _historyPath);
         expect(query['agg'], 'NONE');
         expect(query['orderBy'], 'ASC');
-        expect(query['limit'], 100);
+        // Raw reads ask for up to 1000 points; a full read is re-read averaged.
+        expect(query['limit'], 1000);
         expect(query['useStrictDataTypes'], true);
         expect(query['keys'], 'temperature');
         expect(query.containsKey('interval'), isFalse);
@@ -338,6 +339,39 @@ void main() {
           .requireValue;
       expect(state.keys, unorderedEquals(['temperature', 'humidity']));
       contract.expectAllConform(adapter);
+    });
+
+    test('a raw read that comes back full is read again averaged', () async {
+      adapter.on(
+        'GET',
+        _historyPath,
+        (_) => MockDioAdapter.jsonResponse({
+          'temperature': [
+            {'ts': 100, 'value': 20.0},
+            {'ts': 200, 'value': 21.0},
+          ],
+        }),
+      );
+      container.listen(entityTelemetryHistoryProvider(_device), (_, _) {});
+      await container
+          .read(entityTelemetryHistoryProvider(_device).notifier)
+          .loadRange(
+            const TbTsHistoryQuery(
+              entityId: _device,
+              keys: ['temperature'],
+              startTs: 0,
+              endTs: _oneDayMs,
+              limit: 2,
+            ),
+          );
+
+      final requests = adapter.capturedRequests
+          .where((r) => r.path == _historyPath)
+          .toList();
+      expect(requests.length, 2);
+      expect(requests.first.queryParameters['agg'], 'NONE');
+      expect(requests.last.queryParameters['agg'], 'AVG');
+      expect(requests.last.queryParameters['interval'], isNotNull);
     });
 
     test('history falls back to the legacy path only on HTTP 404', () async {

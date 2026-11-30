@@ -125,3 +125,27 @@ List<String> mismatchedDeviceIds(
   ]..sort();
   return ids;
 }
+
+/// Why a filtered Online or Offline list needs a refetch, as a key that changes
+/// only when the answer changes; null when the list is current. Loaded rows that
+/// disagree with live state, or a live count that differs from the server total,
+/// both count. The caller refetches once per key.
+String? filteredListRefetchKey(
+  DeviceLiveSnapshot live, {
+  required Iterable<TbDeviceInfo> rows,
+  required int totalElements,
+  required bool? activeFilter,
+}) {
+  if (activeFilter == null) return null;
+  final mismatched = mismatchedDeviceIds(live, rows);
+  if (mismatched.isNotEmpty) {
+    return '$activeFilter|rows:${mismatched.join(',')}';
+  }
+  if (live.complete) {
+    final matching = live.devices.values
+        .where((d) => d.active == activeFilter)
+        .length;
+    if (matching != totalElements) return '$activeFilter|count:$matching';
+  }
+  return null;
+}

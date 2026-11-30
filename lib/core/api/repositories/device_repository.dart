@@ -9,8 +9,16 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 
 /// Device profiles (with active/inactive counts), devices, credentials, and claiming boundary.
 abstract interface class DeviceRepository {
+  /// [withCounts] false skips the per-profile device scan; callers then take
+  /// counts from [countDevicesByProfileName] or the live snapshot.
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
     PageQuery query, {
+    CancelToken? cancelToken,
+    bool withCounts = true,
+  });
+
+  /// Active and inactive device counts per profile name.
+  Future<Map<String, ({int active, int inactive})>> countDevicesByProfileName({
     CancelToken? cancelToken,
   });
 
@@ -83,6 +91,7 @@ final class RestDeviceRepository implements DeviceRepository {
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
     PageQuery query, {
     CancelToken? cancelToken,
+    bool withCounts = true,
   }) async {
     final response = await _client.get<Map<String, dynamic>>(
       '/api/deviceProfileInfos',
@@ -94,7 +103,9 @@ final class RestDeviceRepository implements DeviceRepository {
       TbDeviceProfileSummary.fromJson,
     );
 
-    final counts = await _countDevicesByProfileName(cancelToken);
+    final counts = withCounts
+        ? await _countDevicesByProfileName(cancelToken)
+        : const <String, ({int active, int inactive})>{};
     final enriched = rawPage.data.map((profile) {
       final c = counts[profile.name];
       return profile.copyWith(
@@ -114,13 +125,19 @@ final class RestDeviceRepository implements DeviceRepository {
   /// One paged `entitiesQuery/find` over all devices, grouped by profile name.
   /// (`entitiesQuery/count` with a `deviceType` filter silently returns 0 on
   /// some servers.) A 404 yields no counts (all zeros).
+  @override
+  Future<Map<String, ({int active, int inactive})>> countDevicesByProfileName({
+    CancelToken? cancelToken,
+  }) => _countDevicesByProfileName(cancelToken);
+
   Future<Map<String, ({int active, int inactive})>> _countDevicesByProfileName(
     CancelToken? cancelToken,
   ) async {
     final counts = <String, ({int active, int inactive})>{};
     try {
-      // ponytail: capped at 50 x 1000 devices; raise if tenants get bigger.
-      for (var page = 0; page < 50; page++) {
+      // Pages of 1000 until the server says there is no next page; the bound
+      // only guards against a server that never ends the list.
+      for (var page = 0; page < 10000; page++) {
         final response = await _client.post<Map<String, dynamic>>(
           '/api/entitiesQuery/find',
           data: <String, dynamic>{
@@ -629,9 +646,25 @@ final class DemoDeviceRepository implements DeviceRepository {
   };
 
   @override
+  @override
+  Future<Map<String, ({int active, int inactive})>> countDevicesByProfileName({
+    CancelToken? cancelToken,
+  }) async {
+    final counts = <String, ({int active, int inactive})>{};
+    for (final d in _devices) {
+      final c = counts[d.type] ?? (active: 0, inactive: 0);
+      counts[d.type] = d.active
+          ? (active: c.active + 1, inactive: c.inactive)
+          : (active: c.active, inactive: c.inactive + 1);
+    }
+    return counts;
+  }
+
+  @override
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
     PageQuery query, {
     CancelToken? cancelToken,
+    bool withCounts = true,
   }) async {
     const defs = [
       (id: 'dp-1', name: 'Thermostat'),

@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/paged_list_notifier.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
@@ -24,48 +25,47 @@ final dashboardRepositoryProvider = Provider<DashboardRepository>((ref) {
 });
 
 /// Paginated dashboards list controller with `_requestSeq` + `CancelToken` race guard.
-class DashboardsNotifier
-    extends
-        AutoDisposeFamilyAsyncNotifier<
-          PagedListState<TbDashboardInfo>,
-          String?
-        > {
-  int _requestSeq = 0;
-  CancelToken? _activeCancelToken;
+class DashboardsNotifier extends PagedListNotifier<TbDashboardInfo, String?> {
+  @override
+  String get queryName => 'dashboard';
 
   @override
-  Future<PagedListState<TbDashboardInfo>> build(String? arg) async {
-    ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
-    return _fetchPage(page: 0, textSearch: arg, existing: const []);
-  }
-
-  Future<void> refresh() async {
-    state = const AsyncLoading<PagedListState<TbDashboardInfo>>();
-    state = await AsyncValue.guard(
-      () => _fetchPage(page: 0, textSearch: arg, existing: const []),
+  Future<PageData<TbDashboardInfo>> fetchPage(
+    int page,
+    String? arg,
+    CancelToken cancelToken,
+  ) async {
+    final authState = ref.read(authProvider).valueOrNull;
+    final session = authState is AuthAuthenticated ? authState.session : null;
+    final repo = ref.read(dashboardRepositoryProvider);
+    final result = await repo.getDashboards(
+      PageQuery(page: page, pageSize: 20, textSearch: arg),
+      authority: session?.authority,
+      customerId: session?.customerId,
+      cancelToken: cancelToken,
     );
-  }
 
-  Future<void> loadNextPage() async {
-    final current = state.valueOrNull;
-    if (current == null || !current.hasNext || current.isLoadingMore) return;
-
-    state = AsyncData(
-      current.copyWith(isLoadingMore: true, clearLoadMoreError: true),
-    );
+    // Starred flags come from a separate, optional capability; ignore errors.
+    Set<String> starredIds = const <String>{};
     try {
-      final nextState = await _fetchPage(
-        page: current.page + 1,
-        textSearch: arg,
-        existing: current.items,
-      );
-      state = AsyncData(nextState);
-    } on TbFailure catch (e) {
-      if (e.isCancelled) return;
-      state = AsyncData(
-        current.copyWith(isLoadingMore: false, loadMoreError: e),
-      );
+      final userDashboards = await repo.getLastVisitedDashboards();
+      starredIds = userDashboards.starred.map((e) => e.id).toSet();
+    } catch (_) {
+      // Optional PE 4.4 capability; ignore errors.
     }
+    if (starredIds.isEmpty) return result;
+
+    return PageData<TbDashboardInfo>(
+      data: [
+        for (final d in result.data)
+          starredIds.contains(d.id) && !d.isStarred
+              ? d.copyWith(isStarred: true)
+              : d,
+      ],
+      totalPages: result.totalPages,
+      totalElements: result.totalElements,
+      hasNext: result.hasNext,
+    );
   }
 
   Future<void> toggleStar(String dashboardId) async {
@@ -90,62 +90,6 @@ class DashboardsNotifier
       state = AsyncData(current);
       rethrow;
     }
-  }
-
-  Future<PagedListState<TbDashboardInfo>> _fetchPage({
-    required int page,
-    required String? textSearch,
-    required List<TbDashboardInfo> existing,
-  }) async {
-    final seq = ++_requestSeq;
-    _activeCancelToken?.cancel('Superseded by newer dashboard query');
-    final cancelToken = CancelToken();
-    _activeCancelToken = cancelToken;
-
-    final client = ref.read(tbApiClientProvider);
-    final gen = client.sessionGeneration;
-    final authState = ref.read(authProvider).valueOrNull;
-    final session = authState is AuthAuthenticated ? authState.session : null;
-
-    final repo = ref.read(dashboardRepositoryProvider);
-    final result = await repo.getDashboards(
-      PageQuery(page: page, pageSize: 20, textSearch: textSearch),
-      authority: session?.authority,
-      customerId: session?.customerId,
-      cancelToken: cancelToken,
-    );
-
-    Set<String> starredIds = const <String>{};
-    try {
-      final userDashboards = await repo.getLastVisitedDashboards();
-      starredIds = userDashboards.starred.map((e) => e.id).toSet();
-    } catch (_) {
-      // Optional PE 4.4 capability; ignore errors.
-    }
-
-    if (seq != _requestSeq || gen != client.sessionGeneration) {
-      throw const TbFailure(
-        type: TbFailureType.cancelled,
-        message: 'Stale dashboard response discarded',
-      );
-    }
-
-    final mergedData = starredIds.isEmpty
-        ? result.data
-        : result.data
-              .map(
-                (d) => starredIds.contains(d.id) && !d.isStarred
-                    ? d.copyWith(isStarred: true)
-                    : d,
-              )
-              .toList(growable: false);
-
-    return PagedListState<TbDashboardInfo>(
-      items: page == 0 ? mergedData : [...existing, ...mergedData],
-      page: page,
-      hasNext: result.hasNext,
-      totalElements: result.totalElements,
-    );
   }
 }
 

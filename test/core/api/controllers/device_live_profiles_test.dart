@@ -39,12 +39,16 @@ Future<PagedListState<TbDeviceProfileSummary>> profilesWith(
   final container = ProviderContainer(
     overrides: [
       deviceProfilesListProvider.overrideWith(_FakeProfiles.new),
+      deviceProfileCountsProvider.overrideWith(
+        (ref) async => {'Flood': (active: 5, inactive: 5)},
+      ),
       deviceLiveStatusProvider.overrideWith((ref) => Stream.value(snapshot)),
     ],
   );
   addTearDown(container.dispose);
   await container.read(deviceProfilesListProvider.future);
   await container.read(deviceLiveStatusProvider.future);
+  await container.read(deviceProfileCountsProvider.future);
   return container.read(liveDeviceProfilesProvider).requireValue;
 }
 

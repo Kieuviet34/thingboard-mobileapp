@@ -111,16 +111,20 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
     final devicesAsync = ref.watch(devicesListProvider(query));
     final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
     // A list filtered by Online or Offline was fetched before live changes:
-    // refetch when the set of loaded rows that disagree with live state changes,
-    // and never while a load is already running.
+    // refetch once per change that makes the loaded page disagree with live state.
     ref.listen(deviceLiveStatusProvider, (_, next) {
       final snapshot = next.valueOrNull;
-      final loaded = devicesAsync.valueOrNull;
-      if (snapshot == null || _activeFilter == null || loaded == null) return;
-      if (devicesAsync.isLoading) return;
-      final signature = mismatchedDeviceIds(snapshot, loaded.items).join(',');
-      if (signature.isEmpty || signature == _lastMismatchSignature) return;
-      _lastMismatchSignature = signature;
+      final loaded = ref.read(devicesListProvider(query)).valueOrNull;
+      if (snapshot == null || loaded == null) return;
+      if (ref.read(devicesListProvider(query)).isLoading) return;
+      final key = filteredListRefetchKey(
+        snapshot,
+        rows: loaded.items,
+        totalElements: loaded.totalElements,
+        activeFilter: _activeFilter,
+      );
+      if (key == null || key == _lastMismatchSignature) return;
+      _lastMismatchSignature = key;
       ref.read(devicesListProvider(query).notifier).refresh();
     });
     final width = MediaQuery.sizeOf(context).width;

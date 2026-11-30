@@ -37,7 +37,7 @@ enum _DeviceSection {
   attributes('Attributes', TbIconKind.attributesTag),
   rpc('RPC', TbIconKind.rpcCommand),
   alarms('Alarms', TbIconKind.navAlarms),
-  history('History', TbIconKind.dashboardTile),
+  history('History', TbIconKind.historyClock),
   info('Info', TbIconKind.relationsGraph);
 
   const _DeviceSection(this.label, this.icon);
@@ -761,7 +761,7 @@ class _HistorySection extends ConsumerWidget {
               ]..sort((a, b) => a.key.compareTo(b.key));
               if (keys.isEmpty) {
                 return const TbEmptyState(
-                  icon: TbIconKind.dashboardTile,
+                  icon: TbIconKind.historyClock,
                   title: 'No history in this window',
                 );
               }

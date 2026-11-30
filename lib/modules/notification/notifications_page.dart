@@ -201,6 +201,21 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                       final failure = error is TbFailure ? error : null;
                       final is403 =
                           failure?.type == TbFailureType.permissionDenied;
+                      final isMissing = failure?.type == TbFailureType.notFound;
+                      final unread =
+                          ref
+                              .read(unreadNotificationsCountProvider)
+                              .valueOrNull ??
+                          0;
+                      if (isMissing) {
+                        return TbEmptyState(
+                          icon: TbIconKind.notificationInbox,
+                          title: 'Notifications unavailable',
+                          subtitle: unread > 0
+                              ? 'You have $unread unread. This server does not provide a notification list to the app.'
+                              : 'This server does not provide a notification list to the app.',
+                        );
+                      }
                       return TbEmptyState(
                         icon: TbIconKind.notificationInbox,
                         title: is403

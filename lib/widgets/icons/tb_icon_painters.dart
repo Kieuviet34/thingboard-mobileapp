@@ -48,6 +48,7 @@ enum TbIconKind {
   offlineNode,
   demoFlask,
   qrFrame,
+  historyClock,
 }
 
 /// Custom `24x24` viewBox vector painter with `1.75dp` stroke and rounded joins.
@@ -113,6 +114,8 @@ class TbIconPainter extends CustomPainter {
         _paintCustomerOrg(canvas, stroke);
       case TbIconKind.dashboardTile:
         _paintDashboardTile(canvas, stroke, softFill);
+      case TbIconKind.historyClock:
+        _paintHistoryClock(canvas, stroke);
       case TbIconKind.auditLog:
         _paintAuditLog(canvas, stroke);
       case TbIconKind.notificationInbox:
@@ -421,6 +424,19 @@ class TbIconPainter extends CustomPainter {
     for (final r in [r1, r2, r3, r4]) {
       canvas.drawRRect(r, stroke);
     }
+  }
+
+  void _paintHistoryClock(Canvas canvas, Paint stroke) {
+    // Clock face with hands, plus a counter-clockwise arrow: "past values".
+    canvas.drawCircle(const Offset(12.5, 12.5), 8, stroke);
+    canvas.drawLine(const Offset(12.5, 8), const Offset(12.5, 12.5), stroke);
+    canvas.drawLine(const Offset(12.5, 12.5), const Offset(15.5, 14), stroke);
+    final arrow = Path()
+      ..moveTo(4.5, 9.5)
+      ..lineTo(4.5, 5)
+      ..moveTo(4.5, 9.5)
+      ..lineTo(9, 9.5);
+    canvas.drawPath(arrow, stroke);
   }
 
   void _paintAuditLog(Canvas canvas, Paint stroke) {

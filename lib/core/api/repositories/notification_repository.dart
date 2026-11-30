@@ -50,15 +50,9 @@ final class RestNotificationRepository implements NotificationRepository {
         response.data ?? const <String, dynamic>{},
         TbNotification.fromJson,
       );
-    } on TbFailure catch (e) {
-      if (e.type == TbFailureType.notFound) {
-        return const PageData<TbNotification>(
-          data: [],
-          totalPages: 0,
-          totalElements: 0,
-          hasNext: false,
-        );
-      }
+    } on TbFailure {
+      // A 404 means this server has no notification list for the app. The
+      // caller shows that explicitly instead of an empty inbox.
       rethrow;
     }
   }

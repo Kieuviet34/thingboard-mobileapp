@@ -42,23 +42,28 @@ final deviceLiveStatusProvider = StreamProvider.autoDispose<DeviceLiveSnapshot>(
   },
 );
 
-/// Device profiles with active/inactive counts taken from the live snapshot
-/// when it has arrived. Until then (or in demo mode) the REST counts stand.
+/// Device profiles with active/inactive counts. The live snapshot supplies them
+/// once it covers every device; until then, or when the socket is unavailable,
+/// the REST counts stand in (see [deviceProfileCountsProvider]).
 final liveDeviceProfilesProvider =
     Provider.autoDispose<AsyncValue<PagedListState<TbDeviceProfileSummary>>>((
       ref,
     ) {
       final base = ref.watch(deviceProfilesListProvider);
-      final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
-      if (live == null || !live.complete || live.isEmpty) return base;
-      final counts = live.countsByType();
+      final snapshot = ref.watch(deviceLiveStatusProvider).valueOrNull;
+      final Map<String, ({int active, int inactive})>? counts;
+      if (snapshot != null && snapshot.complete && !snapshot.isEmpty) {
+        counts = snapshot.countsByType();
+      } else {
+        counts = ref.watch(deviceProfileCountsProvider).valueOrNull;
+      }
       return base.whenData(
         (page) => page.copyWith(
           items: [
             for (final p in page.items)
               p.copyWith(
-                activeCount: counts[p.name]?.active ?? 0,
-                inactiveCount: counts[p.name]?.inactive ?? 0,
+                activeCount: counts?[p.name]?.active ?? 0,
+                inactiveCount: counts?[p.name]?.inactive ?? 0,
               ),
           ],
         ),

@@ -12,6 +12,7 @@ import 'package:thingsboard_democloud_app/modules/alarm/alarm_details_page.dart'
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_summary_strip.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_tone.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/user_info_avatar_widget.dart';
+import 'package:thingsboard_democloud_app/widgets/alarm_quick_actions.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
@@ -544,38 +545,11 @@ class _AlarmRowCard extends StatelessWidget {
                   right: DesignTokens.spacing8,
                   bottom: DesignTokens.spacing4,
                 ),
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  children: [
-                    if (onAck != null)
-                      IconButton(
-                        key: Key('quick-ack-${alarm.id}'),
-                        tooltip: 'Ack',
-                        constraints: const BoxConstraints(
-                          minWidth: DesignTokens.minTouchTarget,
-                          minHeight: DesignTokens.minTouchTarget,
-                        ),
-                        onPressed: onAck,
-                        icon: const Icon(
-                          Icons.check,
-                          size: DesignTokens.iconSmall,
-                        ),
-                      ),
-                    if (onClear != null)
-                      IconButton(
-                        key: Key('quick-clear-${alarm.id}'),
-                        tooltip: 'Clear',
-                        constraints: const BoxConstraints(
-                          minWidth: DesignTokens.minTouchTarget,
-                          minHeight: DesignTokens.minTouchTarget,
-                        ),
-                        onPressed: onClear,
-                        icon: const Icon(
-                          Icons.done_all,
-                          size: DesignTokens.iconSmall,
-                        ),
-                      ),
-                  ],
+                child: AlarmQuickActions(
+                  ackKey: Key('quick-ack-${alarm.id}'),
+                  clearKey: Key('quick-clear-${alarm.id}'),
+                  onAck: onAck,
+                  onClear: onClear,
                 ),
               ),
           ],

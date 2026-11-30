@@ -17,6 +17,28 @@ void main() {
     );
     expect(find.text('Boiler 1'), findsOneWidget);
     expect(find.text('Thermostat · Floor 2'), findsOneWidget);
+    expect(tester.widget<Text>(find.text('Thermostat · Floor 2')).maxLines, 1);
+  });
+
+  testWidgets('TbListRow meta wraps up to metaMaxLines when set', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        const SizedBox(
+          width: 220,
+          child: TbListRow(
+            title: 'Alarm',
+            meta: 'Bringter_flood_002 · 3d ago',
+            metaMaxLines: 2,
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.widget<Text>(find.text('Bringter_flood_002 · 3d ago')).maxLines,
+      2,
+    );
   });
 
   testWidgets('TbListRow hides empty meta and keeps 48dp minimum height', (

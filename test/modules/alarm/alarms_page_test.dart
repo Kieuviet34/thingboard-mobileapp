@@ -339,6 +339,7 @@ void main() {
       expect(row.title, 'High Temperature');
       expect(row.meta, startsWith('Office Sensor · '));
       expect(row.meta, endsWith('ago'));
+      expect(row.metaMaxLines, 2);
     });
 
     testWidgets('360dp row with assignee and both actions does not overflow', (

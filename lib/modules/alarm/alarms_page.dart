@@ -506,6 +506,7 @@ class _AlarmRowCard extends StatelessWidget {
               title: alarm.type,
               meta:
                   '${alarm.displayOriginator} · ${_relativeTime(alarm.createdTime)}',
+              metaMaxLines: 2,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

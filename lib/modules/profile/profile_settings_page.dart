@@ -509,14 +509,16 @@ class _ProfileHeader extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                Text(
-                  user.email,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                // Same rule as More: skip the email when it is already the name.
+                if (user.email.isNotEmpty && user.email != user.displayName)
+                  Text(
+                    user.email,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
                 const SizedBox(height: DesignTokens.spacing8),
                 Wrap(
                   spacing: DesignTokens.spacing8,

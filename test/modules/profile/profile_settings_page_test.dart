@@ -657,6 +657,34 @@ void main() {
       expect(edit.height, greaterThanOrEqualTo(48.0));
     });
 
+    testWidgets('profile header shows the email once when it is the name', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        app(
+          _FakeUserProfileRepo(
+            user: const TbUserProfile(
+              id: 'u-2',
+              email: 'bhs@smarpin.vn',
+              authority: Authority.tenantAdmin,
+              firstName: '',
+              lastName: '',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final card = find.ancestor(
+        of: find.text('Account'),
+        matching: find.byType(TbSectionCard),
+      );
+      expect(
+        find.descendant(of: card, matching: find.text('bhs@smarpin.vn')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('settings sections use the shared TbSectionCard', (
       tester,
     ) async {

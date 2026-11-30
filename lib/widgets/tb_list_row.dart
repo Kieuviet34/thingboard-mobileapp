@@ -3,12 +3,14 @@ import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 
 /// Shared compact list row for every list page: title, one meta line, optional
-/// leading icon and trailing action. Minimum 48dp height, single-line text.
+/// leading icon and trailing action. Minimum 48dp height. Meta is one line by
+/// default; pass [metaMaxLines] where a long meta must wrap instead of clipping.
 class TbListRow extends StatelessWidget {
   const TbListRow({
     super.key,
     required this.title,
     this.meta,
+    this.metaMaxLines = 1,
     this.leading,
     this.trailing,
     this.onTap,
@@ -17,6 +19,7 @@ class TbListRow extends StatelessWidget {
 
   final String title;
   final String? meta;
+  final int metaMaxLines;
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -68,7 +71,7 @@ class TbListRow extends StatelessWidget {
                       if (metaText.isNotEmpty)
                         Text(
                           metaText,
-                          maxLines: 1,
+                          maxLines: metaMaxLines,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,

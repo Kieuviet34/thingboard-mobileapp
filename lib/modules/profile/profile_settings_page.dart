@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
@@ -197,9 +199,25 @@ class ProfileSettingsPage extends ConsumerWidget {
                     ),
                     const SizedBox(height: DesignTokens.spacing16),
 
-                    // Server & Session Mode
                     TbStaggeredEntry(
                       index: 3,
+                      child: _SettingsGroup(
+                        title: 'Display',
+                        children: [
+                          _SettingsTile(
+                            icon: Icons.label_outline,
+                            tone: _TileTone.primary,
+                            title: 'Display names',
+                            subtitle: 'Rename telemetry keys',
+                            onTap: () => context.push(AppRoutes.displayNames),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: DesignTokens.spacing16),
+                    // Server & Session Mode
+                    TbStaggeredEntry(
+                      index: 4,
                       child: _SettingsGroup(
                         title: 'Server & Connectivity',
                         children: [

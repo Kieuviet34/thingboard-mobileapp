@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/key_labels_controller.dart';
 import 'package:thingsboard_democloud_app/modules/device/telemetry_format.dart';
+import 'package:thingsboard_democloud_app/modules/profile/key_label_dialog.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
@@ -536,6 +538,7 @@ class _TelemetrySection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final latestAsync = ref.watch(entityLatestTelemetryProvider(entityId));
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
+    final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
 
     final mergedKeys = <String>{
       ...device.telemetry.keys,
@@ -612,7 +615,10 @@ class _TelemetrySection extends ConsumerWidget {
                             index: i++,
                             child: TbTelemetryTile(
                               metricKey: entry.key,
+                              label: keyLabelFor(labels, entry.key),
                               value: entry.value,
+                              onLongPress: () =>
+                                  showKeyLabelDialog(context, ref, entry.key),
                             ),
                           ),
                         ),
@@ -658,7 +664,11 @@ class _TelemetrySection extends ConsumerWidget {
                 spacing: DesignTokens.spacing12,
                 children: [
                   for (final series in numericSeries)
-                    _SparklineCard(seriesKey: series.key, values: series.value),
+                    _SparklineCard(
+                      seriesKey: series.key,
+                      label: keyLabelFor(labels, series.key),
+                      values: series.value,
+                    ),
                 ],
               );
             },
@@ -719,6 +729,7 @@ class _HistorySection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
+    final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
     return RefreshIndicator(
       // Keep the chosen window: a plain invalidate would reload the 24h default.
       onRefresh: () => onWindowSelected(window),
@@ -758,7 +769,11 @@ class _HistorySection extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   for (final e in keys)
-                    _HistoryKeyCard(seriesKey: e.key, points: e.value),
+                    _HistoryKeyCard(
+                      seriesKey: e.key,
+                      label: keyLabelFor(labels, e.key),
+                      points: e.value,
+                    ),
                 ],
               );
             },
@@ -770,9 +785,14 @@ class _HistorySection extends ConsumerWidget {
 }
 
 class _HistoryKeyCard extends StatelessWidget {
-  const _HistoryKeyCard({required this.seriesKey, required this.points});
+  const _HistoryKeyCard({
+    required this.seriesKey,
+    required this.label,
+    required this.points,
+  });
 
   final String seriesKey;
+  final String label;
   final List<TbTsPoint> points;
 
   void _openTable(BuildContext context) {
@@ -798,6 +818,7 @@ class _HistoryKeyCard extends StatelessWidget {
         if (numeric)
           _SparklineCard(
             seriesKey: seriesKey,
+            label: label,
             values: [
               for (final p in [...points]..sort((a, b) => a.ts.compareTo(b.ts)))
                 if (p.numericValue != null) p.numericValue!,
@@ -805,7 +826,7 @@ class _HistoryKeyCard extends StatelessWidget {
           )
         else
           TbSectionCard(
-            title: seriesKey,
+            title: label,
             trailing: Text(latest, style: textTheme.titleSmall),
             child: Text('${stats.count} points', style: textTheme.bodySmall),
           ),
@@ -895,9 +916,14 @@ class _HistoryTableSheet extends StatelessWidget {
 }
 
 class _SparklineCard extends StatelessWidget {
-  const _SparklineCard({required this.seriesKey, required this.values});
+  const _SparklineCard({
+    required this.seriesKey,
+    required this.label,
+    required this.values,
+  });
 
   final String seriesKey;
+  final String label;
   final List<double> values;
 
   @override
@@ -966,7 +992,7 @@ class _SparklineCard extends StatelessWidget {
               const SizedBox(width: DesignTokens.spacing8),
               Expanded(
                 child: Text(
-                  seriesKey,
+                  label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.titleSmall?.copyWith(
@@ -1018,10 +1044,18 @@ class TbTelemetryTile extends StatelessWidget {
     super.key,
     required this.metricKey,
     required this.value,
+    this.label,
+    this.onLongPress,
   });
 
   final String metricKey;
   final String value;
+
+  /// The user's display name for [metricKey]; the key is shown when null.
+  final String? label;
+
+  /// Opens the rename dialog. Long-press is the only gesture here.
+  final VoidCallback? onLongPress;
 
   static TbMetricTone toneFor(BuildContext context, String metricKey) {
     final scheme = Theme.of(context).colorScheme;
@@ -1070,60 +1104,64 @@ class TbTelemetryTile extends StatelessWidget {
       textTheme.titleLarge ?? TbTextStyles.titleMedium,
     ).copyWith(color: tone.fg, fontWeight: FontWeight.w700);
 
-    return Semantics(
-      label: '$metricKey $value',
-      child: Container(
-        padding: const EdgeInsets.all(DesignTokens.spacing12),
-        decoration: BoxDecoration(
-          color: tone.bg,
-          borderRadius: DesignTokens.borderRadiusLarge,
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: tone.fg.withValues(alpha: 0.12),
-                borderRadius: DesignTokens.borderRadiusMedium,
+    return GestureDetector(
+      onLongPress: onLongPress,
+      behavior: HitTestBehavior.opaque,
+      child: Semantics(
+        label: '${label ?? metricKey} $value',
+        child: Container(
+          padding: const EdgeInsets.all(DesignTokens.spacing12),
+          decoration: BoxDecoration(
+            color: tone.bg,
+            borderRadius: DesignTokens.borderRadiusLarge,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: tone.fg.withValues(alpha: 0.12),
+                  borderRadius: DesignTokens.borderRadiusMedium,
+                ),
+                alignment: Alignment.center,
+                child: TbIcon(
+                  TbIcons.kindForTelemetryKey(metricKey),
+                  size: DesignTokens.iconSmall,
+                  color: tone.fg,
+                ),
               ),
-              alignment: Alignment.center,
-              child: TbIcon(
-                TbIcons.kindForTelemetryKey(metricKey),
-                size: DesignTokens.iconSmall,
-                color: tone.fg,
-              ),
-            ),
-            const SizedBox(width: DesignTokens.spacing8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    metricKey,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelSmall?.copyWith(color: tone.fg),
-                  ),
-                  AnimatedSwitcher(
-                    duration: disableAnimations
-                        ? Duration.zero
-                        : DesignTokens.motionMedium,
-                    transitionBuilder: (child, anim) =>
-                        FadeTransition(opacity: anim, child: child),
-                    child: Text(
-                      display.text,
-                      key: ValueKey<String>(display.text),
+              const SizedBox(width: DesignTokens.spacing8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label ?? metricKey,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: valueStyle,
+                      style: textTheme.labelSmall?.copyWith(color: tone.fg),
                     ),
-                  ),
-                ],
+                    AnimatedSwitcher(
+                      duration: disableAnimations
+                          ? Duration.zero
+                          : DesignTokens.motionMedium,
+                      transitionBuilder: (child, anim) =>
+                          FadeTransition(opacity: anim, child: child),
+                      child: Text(
+                        display.text,
+                        key: ValueKey<String>(display.text),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: valueStyle,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

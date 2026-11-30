@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:thingsboard_democloud_app/constants/app_constants.dart';
@@ -14,6 +16,10 @@ abstract interface class TbAppPreferences {
   Future<ThemeMode> getThemeMode();
   Future<void> setThemeMode(ThemeMode mode);
 
+  /// User-chosen names for telemetry and attribute keys (this device only).
+  Future<Map<String, String>> getKeyLabels();
+  Future<void> setKeyLabels(Map<String, String> labels);
+
   /// Remembers that `/api/deviceInfos/all` answered 404 on [host], so the next
   /// launch skips that wasted round trip.
   Future<bool> getDeviceInfosAllMissing(String host);
@@ -24,6 +30,7 @@ abstract final class TbPrefKeys {
   static const serverBaseUrl = 'tb_server_base_url';
   static const sessionMode = 'tb_session_mode';
   static const themeMode = 'tb_theme_mode';
+  static const keyLabels = 'tb_key_labels';
   static const deviceInfosAllMissing = 'tb_device_infos_all_missing';
 }
 
@@ -77,4 +84,29 @@ final class SharedPreferencesImpl implements TbAppPreferences {
   @override
   Future<void> setDeviceInfosAllMissing(String host) =>
       _prefs.setBool('${TbPrefKeys.deviceInfosAllMissing}:$host', true);
+
+  @override
+  Future<Map<String, String>> getKeyLabels() async =>
+      parseKeyLabels(await _prefs.getString(TbPrefKeys.keyLabels));
+
+  @override
+  Future<void> setKeyLabels(Map<String, String> labels) =>
+      _prefs.setString(TbPrefKeys.keyLabels, jsonEncode(labels));
+}
+
+/// Parses the stored key-label JSON. Missing, corrupt or non-string data reads
+/// as no names, so a bad value never blocks the app from loading.
+Map<String, String> parseKeyLabels(String? raw) {
+  if (raw == null || raw.isEmpty) return const {};
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException {
+    return const {};
+  }
+  if (decoded is! Map) return const {};
+  return {
+    for (final e in decoded.entries)
+      if (e.value is String) e.key.toString(): e.value as String,
+  };
 }

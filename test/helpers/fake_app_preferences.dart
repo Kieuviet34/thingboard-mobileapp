@@ -15,6 +15,7 @@ class FakeAppPreferences implements TbAppPreferences {
   SessionMode sessionMode;
   ThemeMode themeMode;
   final Set<String> deviceInfosAllMissingHosts = {};
+  Map<String, String> keyLabels = {};
 
   @override
   Future<String> getServerBaseUrl() async => serverBaseUrl;
@@ -38,6 +39,14 @@ class FakeAppPreferences implements TbAppPreferences {
   @override
   Future<void> setThemeMode(ThemeMode mode) async {
     themeMode = mode;
+  }
+
+  @override
+  Future<Map<String, String>> getKeyLabels() async => Map.of(keyLabels);
+
+  @override
+  Future<void> setKeyLabels(Map<String, String> labels) async {
+    keyLabels = Map.of(labels);
   }
 
   @override

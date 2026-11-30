@@ -24,6 +24,7 @@ import 'package:thingsboard_democloud_app/modules/home/home_page.dart';
 import 'package:thingsboard_democloud_app/modules/main/navigation_page.dart';
 import 'package:thingsboard_democloud_app/modules/more/more_page.dart';
 import 'package:thingsboard_democloud_app/modules/notification/notifications_page.dart';
+import 'package:thingsboard_democloud_app/modules/profile/display_names_page.dart';
 import 'package:thingsboard_democloud_app/modules/profile/profile_settings_page.dart';
 import 'package:thingsboard_democloud_app/modules/tenant/tenant_page.dart';
 import 'package:thingsboard_democloud_app/utils/transition/page_transitions.dart';
@@ -68,6 +69,7 @@ abstract final class AppRoutes {
   static const auditLogs = '/auditLogs';
   static const notifications = '/notifications';
   static const profile = '/profile';
+  static const displayNames = '/profile/displayNames';
 
   static String dashboardDetailsPath(String id) => '/dashboard/$id';
   static String alarmDetailsPath(String id) => '/alarms/alarmDetails/$id';
@@ -411,6 +413,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                 path: AppRoutes.profile,
                 pageBuilder: (context, state) =>
                     _page(state, const ProfileSettingsPage()),
+              ),
+              GoRoute(
+                path: AppRoutes.displayNames,
+                pageBuilder: (context, state) =>
+                    _page(state, const DisplayNamesPage()),
               ),
             ],
           ),

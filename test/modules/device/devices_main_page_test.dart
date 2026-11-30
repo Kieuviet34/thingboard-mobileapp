@@ -14,6 +14,7 @@ import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/device/devices_main_page.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 
@@ -244,6 +245,59 @@ void main() {
       expect(find.text('10 Online'), findsOneWidget);
       // Offline = 2 + 2 + 2 = 6 Offline
       expect(find.text('6 Offline'), findsOneWidget);
+    });
+
+    testWidgets('summary shows animated counts and online ratio bar', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      TbAnimatedNumber number(String key) =>
+          tester.widget<TbAnimatedNumber>(find.byKey(Key(key)));
+
+      expect(number('all-devices-total-number').value, 16);
+      expect(number('all-devices-percent').value, 63); // 10 / 16
+      expect(find.text('63%'), findsOneWidget);
+      expect(find.byKey(const Key('all-devices-ratio-bar')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == '10 of 16 online',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('profile cards rotate tonal accents by index', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final scheme = tbLightTheme().colorScheme;
+      Color? tile(String id) =>
+          ((tester
+                      .widget<Container>(
+                        find.byKey(Key('device-profile-tile-$id')),
+                      )
+                      .decoration)
+                  as BoxDecoration)
+              .color;
+
+      expect(tile('prof-1'), scheme.primaryContainer);
+      expect(tile('prof-2'), scheme.tertiaryContainer);
+      expect(tile('prof-3'), scheme.secondaryContainer);
+      expect(
+        find.byKey(const Key('device-profile-ratio-prof-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('device-profile-card-prof-1')),
+          matching: find.byType(TbAnimatedNumber),
+        ),
+        findsNWidgets(3),
+      );
     });
 
     testWidgets('renders device profile cards with correct names and counts', (

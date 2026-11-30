@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
@@ -11,11 +14,15 @@ import 'package:thingsboard_democloud_app/core/models/asset_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
+import 'package:thingsboard_democloud_app/modules/device/device_details_page.dart'
+    show TbTelemetryTile;
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
@@ -54,6 +61,24 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
   EntityId get _entityId =>
       EntityId(entityType: EntityType.asset, id: widget.assetId);
 
+  Widget _bottomSafeState(Widget child) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final minHeight = constraints.hasBoundedHeight
+            ? math.max(0.0, constraints.maxHeight - bottomInset)
+            : 0.0;
+        return SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Center(child: child),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final assetAsync = ref.watch(assetDetailsProvider(widget.assetId));
@@ -65,17 +90,19 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
       error: (error, _) {
         final failure = error is TbFailure ? error : null;
         final is403 = failure?.type == TbFailureType.permissionDenied;
-        return TbEmptyState(
-          icon: TbIconKind.assetBuilding,
-          title: is403 ? 'Access Restricted' : 'Failed to load asset',
-          subtitle: is403
-              ? 'You do not have permission to view this asset.'
-              : (failure?.message ?? error.toString()),
-          actionLabel: is403 ? null : 'Retry',
-          onAction: is403
-              ? null
-              : () => ref.invalidate(assetDetailsProvider(widget.assetId)),
-          isError: true,
+        return _bottomSafeState(
+          TbEmptyState(
+            icon: TbIconKind.assetBuilding,
+            title: is403 ? 'Access Restricted' : 'Failed to load asset',
+            subtitle: is403
+                ? 'You do not have permission to view this asset.'
+                : (failure?.message ?? error.toString()),
+            actionLabel: is403 ? null : 'Retry',
+            onAction: is403
+                ? null
+                : () => ref.invalidate(assetDetailsProvider(widget.assetId)),
+            isError: true,
+          ),
         );
       },
     );
@@ -87,13 +114,15 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
     final title = assetAsync.valueOrNull?.name ?? 'Asset Details';
     return Scaffold(
       appBar: TbAppBar(canGoBack: true, title: Text(title)),
-      body: SafeArea(child: content),
+      body: SafeArea(bottom: false, child: content),
     );
   }
 
   Widget _buildAssetContent(BuildContext context, TbAssetInfo asset) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final scrollableTabs =
+        MediaQuery.textScalerOf(context).scale(1.0) > 1.2 ||
+        MediaQuery.sizeOf(context).width < 360;
 
     return Center(
       child: ConstrainedBox(
@@ -110,91 +139,31 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
                   DesignTokens.spacing16,
                   DesignTokens.spacing8,
                 ),
-                child: Material(
-                  color: scheme.surfaceContainerLow,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: DesignTokens.borderRadiusLarge,
-                    side: BorderSide(color: scheme.outlineVariant),
-                  ),
-                  child: Padding(
-                    padding: DesignTokens.cardPadding,
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 52,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            color: scheme.primaryContainer,
-                            borderRadius: DesignTokens.borderRadiusMedium,
-                          ),
-                          child: Center(
-                            child: TbIcon(
-                              TbIconKind.assetBuilding,
-                              size: DesignTokens.iconLarge,
-                              color: scheme.onPrimaryContainer,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: DesignTokens.spacing16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                asset.name,
-                                style: textTheme.titleMedium?.copyWith(
-                                  color: scheme.onSurface,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: DesignTokens.spacing4),
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: DesignTokens.spacing8,
-                                        vertical: DesignTokens.spacing2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: scheme.surfaceContainerHigh,
-                                        borderRadius:
-                                            DesignTokens.borderRadiusRound,
-                                      ),
-                                      child: Text(
-                                        asset.type,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: textTheme.labelSmall?.copyWith(
-                                          color: scheme.onSurfaceVariant,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (asset.ownerName.isNotEmpty) ...[
-                                    const SizedBox(
-                                      width: DesignTokens.spacing8,
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        asset.ownerName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: textTheme.bodySmall?.copyWith(
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TbStaggeredEntry(
+                      index: 0,
+                      child: _AssetHeaderCard(
+                        asset: asset,
+                        entityId: _entityId,
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: DesignTokens.spacing12),
+                    TbSectionCard(
+                      title: 'Details',
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TbKvRow(label: 'Type', value: asset.type),
+                          if (asset.label.isNotEmpty)
+                            TbKvRow(label: 'Label', value: asset.label),
+                          if (asset.ownerName.isNotEmpty)
+                            TbKvRow(label: 'Owner', value: asset.ownerName),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -203,6 +172,10 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
               delegate: _TabBarHeaderDelegate(
                 TabBar(
                   controller: _tabController,
+                  isScrollable: scrollableTabs,
+                  tabAlignment: scrollableTabs
+                      ? TabAlignment.startOffset
+                      : TabAlignment.fill,
                   labelColor: scheme.primary,
                   unselectedLabelColor: scheme.onSurfaceVariant,
                   indicatorColor: scheme.primary,
@@ -231,6 +204,27 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
     );
   }
 
+  Widget _errorState(String title, VoidCallback onRetry) => TbEmptyState(
+    icon: TbIconKind.assetBuilding,
+    title: title,
+    actionLabel: 'Retry',
+    onAction: onRetry,
+    isError: true,
+  );
+
+  Widget _tabList(
+    List<Widget> children, {
+    double topPadding = DesignTokens.spacing16,
+  }) => ListView(
+    padding: EdgeInsets.fromLTRB(
+      DesignTokens.spacing16,
+      topPadding,
+      DesignTokens.spacing16,
+      DesignTokens.bottomScrollPadding(context),
+    ),
+    children: children,
+  );
+
   Widget _buildTelemetryTab() {
     final telemetryAsync = ref.watch(entityLatestTelemetryProvider(_entityId));
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(_entityId));
@@ -242,201 +236,183 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
         ref.invalidate(entityLatestTelemetryProvider(_entityId));
         ref.invalidate(entityTelemetryHistoryProvider(_entityId));
       },
-      child: SingleChildScrollView(
+      child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: DesignTokens.paddingMedium,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            telemetryAsync.when(
-              error: (e, _) => Text(
+        padding: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.bottomScrollPadding(context),
+        ),
+        children: [
+          TbSectionCard(
+            title: 'Latest',
+            child: telemetryAsync.when(
+              error: (e, _) => _errorState(
                 'Failed to load telemetry',
-                style: textTheme.bodyMedium?.copyWith(color: scheme.error),
+                () => ref.invalidate(entityLatestTelemetryProvider(_entityId)),
               ),
               loading: () => const TbShimmerList(itemCount: 2),
               data: (latest) {
                 if (latest.isEmpty) {
-                  return const TbEmptyState(
-                    icon: TbIconKind.sensorNode,
-                    title: 'No telemetry values',
-                    subtitle: 'Latest metric readings will appear here.',
+                  return Text(
+                    'No telemetry values',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   );
                 }
-                return Wrap(
-                  spacing: DesignTokens.spacing8,
-                  runSpacing: DesignTokens.spacing8,
-                  children: [
-                    for (final entry in latest.entries)
-                      TbMetricPill(
-                        icon: TbIcons.kindForTelemetryKey(entry.key),
-                        label: entry.key,
-                        value: entry.value.displayValue,
-                      ),
-                  ],
+                return LayoutBuilder(
+                  builder: (context, constraints) {
+                    final tileWidth =
+                        (constraints.maxWidth - DesignTokens.spacing8) / 2;
+                    var i = 0;
+                    return Wrap(
+                      spacing: DesignTokens.spacing8,
+                      runSpacing: DesignTokens.spacing8,
+                      children: [
+                        for (final entry in latest.entries)
+                          SizedBox(
+                            key: ValueKey<String>('metric-${entry.key}'),
+                            width: tileWidth,
+                            child: TbStaggeredEntry(
+                              index: i++,
+                              child: TbTelemetryTile(
+                                metricKey: entry.key,
+                                value: entry.value.displayValue,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 );
               },
             ),
-            const SizedBox(height: DesignTokens.spacing24),
-            Text(
-              'History (24 Hours)',
-              style: textTheme.labelLarge?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: DesignTokens.spacing8),
-            historyAsync.when(
-              error: (e, _) => Text(
-                'Failed to load chart history',
-                style: textTheme.bodyMedium?.copyWith(color: scheme.error),
+          ),
+          const SizedBox(height: DesignTokens.spacing12),
+          TbSectionCard(
+            title: 'History (24 Hours)',
+            child: historyAsync.when(
+              error: (e, _) => _errorState(
+                'Failed to load history',
+                () => ref.invalidate(entityTelemetryHistoryProvider(_entityId)),
               ),
               loading: () => const TbShimmer(height: 96),
               data: (history) {
                 if (history.isEmpty) {
-                  return const Text('No history points recorded.');
+                  return Text(
+                    'No history points',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  );
                 }
                 return Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: DesignTokens.spacing12,
                   children: [
-                    for (final entry in history.entries) ...[
-                      Material(
-                        color: scheme.surfaceContainerLow,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: DesignTokens.borderRadiusLarge,
-                          side: BorderSide(color: scheme.outlineVariant),
-                        ),
-                        child: Padding(
-                          padding: DesignTokens.cardPadding,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                entry.key,
-                                style: textTheme.titleSmall?.copyWith(
-                                  color: scheme.onSurface,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: DesignTokens.spacing12),
-                              TbSparklineChart(
-                                values: [
-                                  for (final pt in entry.value)
-                                    pt.numericValue ?? 0.0,
-                                ],
-                                height: 64,
-                                color: scheme.primary,
-                                semanticLabel: '${entry.key} sparkline chart',
-                              ),
+                    for (final entry in history.entries)
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: DesignTokens.spacing8,
+                        children: [
+                          _SeriesLabel(seriesKey: entry.key),
+                          TbSparklineChart(
+                            values: [
+                              for (final pt in entry.value)
+                                pt.numericValue ?? 0.0,
                             ],
+                            height: 64,
+                            color: TbTelemetryTile.toneFor(
+                              context,
+                              entry.key,
+                            ).accent,
+                            semanticLabel: '${entry.key} sparkline chart',
                           ),
-                        ),
+                        ],
                       ),
-                      const SizedBox(height: DesignTokens.spacing8),
-                    ],
                   ],
                 );
               },
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildAttributesTab() {
-    final attributesAsync = ref.watch(
-      entityAttributesProvider((id: _entityId, scope: _attributeScope)),
-    );
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final provider = entityAttributesProvider((
+      id: _entityId,
+      scope: _attributeScope,
+    ));
+    final attributesAsync = ref.watch(provider);
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: DesignTokens.spacing16,
-            vertical: DesignTokens.spacing8,
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.spacing16,
+            DesignTokens.spacing8,
+            DesignTokens.spacing16,
+            DesignTokens.spacing4,
           ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final scope in TbAttributeScope.values) ...[
-                  FilterChip(
-                    label: Text(scope.label),
-                    selected: _attributeScope == scope,
-                    onSelected: (_) => setState(() => _attributeScope = scope),
-                  ),
-                  const SizedBox(width: DesignTokens.spacing8),
-                ],
-              ],
-            ),
+          child: Row(
+            spacing: DesignTokens.spacing8,
+            children: [
+              for (final scope in TbAttributeScope.values)
+                FilterChip(
+                  label: Text(scope.label),
+                  selected: _attributeScope == scope,
+                  onSelected: (_) => setState(() => _attributeScope = scope),
+                ),
+            ],
           ),
         ),
         Expanded(
           child: attributesAsync.when(
-            error: (e, _) => Center(
-              child: Text(
+            error: (e, _) => _bottomSafeState(
+              _errorState(
                 'Failed to load attributes',
-                style: textTheme.bodyMedium?.copyWith(color: scheme.error),
+                () => ref.invalidate(provider),
               ),
             ),
-            loading: () => const SingleChildScrollView(
-              padding: DesignTokens.paddingMedium,
-              child: TbShimmerList(itemCount: 4),
+            loading: () => SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                DesignTokens.spacing16,
+                DesignTokens.spacing4,
+                DesignTokens.spacing16,
+                DesignTokens.bottomScrollPadding(context),
+              ),
+              child: const TbShimmerList(itemCount: 4),
             ),
             data: (attributes) {
               if (attributes.isEmpty) {
-                return const TbEmptyState(
-                  icon: TbIconKind.attributesTag,
-                  title: 'No attributes in scope',
-                  subtitle: 'Select another attribute scope above.',
+                return _bottomSafeState(
+                  const TbEmptyState(
+                    icon: TbIconKind.attributesTag,
+                    title: 'No attributes in scope',
+                    subtitle: 'Select another attribute scope above.',
+                  ),
                 );
               }
-              return ListView.separated(
-                padding: DesignTokens.paddingMedium,
-                itemCount: attributes.length,
-                separatorBuilder: (_, _) =>
-                    const SizedBox(height: DesignTokens.spacing8),
-                itemBuilder: (context, index) {
-                  final attr = attributes[index];
-                  return Material(
-                    color: scheme.surfaceContainerLow,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: DesignTokens.borderRadiusLarge,
-                      side: BorderSide(color: scheme.outlineVariant),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: DesignTokens.spacing16,
-                        vertical: DesignTokens.spacing12,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              attr.key,
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: scheme.onSurface,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: DesignTokens.spacing12),
-                          Flexible(
-                            child: Text(
-                              attr.displayValue,
-                              textAlign: TextAlign.end,
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              );
+              return _tabList([
+                TbSectionCard(
+                  title: 'Attributes',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final attr in attributes)
+                        TbKvRow(label: attr.key, value: attr.displayValue),
+                    ],
+                  ),
+                ),
+              ], topPadding: DesignTokens.spacing4);
             },
           ),
         ),
@@ -446,216 +422,398 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
 
   Widget _buildAlarmsTab() {
     final alarmsAsync = ref.watch(alarmsListProvider(_entityId));
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
 
     return alarmsAsync.when(
-      error: (e, _) => Center(
-        child: Text(
+      error: (e, _) => _bottomSafeState(
+        _errorState(
           'Failed to load alarms',
-          style: textTheme.bodyMedium?.copyWith(color: scheme.error),
+          () => ref.invalidate(alarmsListProvider(_entityId)),
         ),
       ),
-      loading: () => const SingleChildScrollView(
-        padding: DesignTokens.paddingMedium,
-        child: TbShimmerList(itemCount: 3),
+      loading: () => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.bottomScrollPadding(context),
+        ),
+        child: const TbShimmerList(itemCount: 3),
       ),
       data: (pagedAlarms) {
         if (pagedAlarms.items.isEmpty) {
-          return const TbEmptyState(
-            icon: TbIconKind.severityCritical,
-            title: 'No active alarms',
-            subtitle: 'This asset has no triggered alarms.',
+          return _bottomSafeState(
+            const TbEmptyState(
+              icon: TbIconKind.severityCritical,
+              title: 'No active alarms',
+              subtitle: 'This asset has no triggered alarms.',
+            ),
           );
         }
-        return ListView.separated(
-          padding: DesignTokens.paddingMedium,
-          itemCount: pagedAlarms.items.length,
-          separatorBuilder: (_, _) =>
-              const SizedBox(height: DesignTokens.spacing8),
-          itemBuilder: (context, index) {
-            final alarm = pagedAlarms.items[index];
-            final dateStr = alarm.createdTime > 0
-                ? DateFormat.yMMMd().add_jm().format(
-                    DateTime.fromMillisecondsSinceEpoch(alarm.createdTime),
-                  )
-                : '';
-
-            return Material(
-              color: scheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: DesignTokens.borderRadiusLarge,
-                side: BorderSide(color: scheme.outlineVariant),
-              ),
-              child: Padding(
-                padding: DesignTokens.cardPadding,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        TbStatusBadge.severity(alarm.severity, compact: true),
-                        const SizedBox(width: DesignTokens.spacing8),
-                        Expanded(
-                          child: Text(
-                            alarm.type,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.titleSmall?.copyWith(
-                              color: scheme.onSurface,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (dateStr.isNotEmpty) ...[
-                      const SizedBox(height: DesignTokens.spacing4),
-                      Text(
-                        dateStr,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+        return _tabList([
+          TbSectionCard(
+            title: 'Alarms',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final alarm in pagedAlarms.items)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TbListRow(
+                        title: alarm.type,
+                        meta: alarm.createdTime > 0
+                            ? DateFormat.yMMMd().add_jm().format(
+                                DateTime.fromMillisecondsSinceEpoch(
+                                  alarm.createdTime,
+                                ),
+                              )
+                            : null,
+                        leading: TbStatusBadge.severity(
+                          alarm.severity,
+                          compact: true,
                         ),
                       ),
+                      if (!alarm.acknowledged || !alarm.cleared)
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: DesignTokens.spacing8,
+                            runSpacing: DesignTokens.spacing8,
+                            children: [
+                              if (!alarm.acknowledged)
+                                TextButton(
+                                  onPressed: () => ref
+                                      .read(
+                                        alarmsListProvider(_entityId).notifier,
+                                      )
+                                      .acknowledge(alarm.id),
+                                  child: const Text('Acknowledge'),
+                                ),
+                              if (!alarm.cleared)
+                                FilledButton.tonal(
+                                  onPressed: () => ref
+                                      .read(
+                                        alarmsListProvider(_entityId).notifier,
+                                      )
+                                      .clear(alarm.id),
+                                  child: const Text('Clear'),
+                                ),
+                            ],
+                          ),
+                        ),
                     ],
-                    const SizedBox(height: DesignTokens.spacing8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        if (!alarm.acknowledged)
-                          TextButton(
-                            onPressed: () => ref
-                                .read(alarmsListProvider(_entityId).notifier)
-                                .acknowledge(alarm.id),
-                            child: const Text('Acknowledge'),
-                          ),
-                        if (!alarm.cleared) ...[
-                          const SizedBox(width: DesignTokens.spacing8),
-                          FilledButton.tonal(
-                            onPressed: () => ref
-                                .read(alarmsListProvider(_entityId).notifier)
-                                .clear(alarm.id),
-                            child: const Text('Clear'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
+                  ),
+              ],
+            ),
+          ),
+        ]);
       },
     );
   }
 
   Widget _buildRelationsTab() {
-    final relationsAsync = ref.watch(
-      entityRelationsProvider((entity: _entityId, outgoing: true)),
-    );
+    final provider = entityRelationsProvider((
+      entity: _entityId,
+      outgoing: true,
+    ));
+    final relationsAsync = ref.watch(provider);
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
 
     return relationsAsync.when(
-      error: (e, _) => Center(
-        child: Text(
-          'Failed to load relations',
-          style: textTheme.bodyMedium?.copyWith(color: scheme.error),
-        ),
+      error: (e, _) => _bottomSafeState(
+        _errorState('Failed to load relations', () => ref.invalidate(provider)),
       ),
-      loading: () => const SingleChildScrollView(
-        padding: DesignTokens.paddingMedium,
-        child: TbShimmerList(itemCount: 3),
+      loading: () => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.bottomScrollPadding(context),
+        ),
+        child: const TbShimmerList(itemCount: 3),
       ),
       data: (relations) {
         if (relations.isEmpty) {
-          return const TbEmptyState(
-            icon: TbIconKind.relationsGraph,
-            title: 'No relations found',
-            subtitle: 'Contained devices and assets will appear here.',
+          return _bottomSafeState(
+            const TbEmptyState(
+              icon: TbIconKind.relationsGraph,
+              title: 'No relations found',
+              subtitle: 'Contained devices and assets will appear here.',
+            ),
           );
         }
-        return ListView.separated(
-          padding: DesignTokens.paddingMedium,
-          itemCount: relations.length,
-          separatorBuilder: (_, _) =>
-              const SizedBox(height: DesignTokens.spacing8),
-          itemBuilder: (context, index) {
-            final rel = relations[index];
-            final isDevice = rel.to.entityType == EntityType.device;
-            final isAsset = rel.to.entityType == EntityType.asset;
+        return _tabList([
+          TbSectionCard(
+            title: 'Relations',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (i, rel) in relations.indexed)
+                  TbStaggeredEntry(index: i, child: _relationRow(rel, scheme)),
+              ],
+            ),
+          ),
+        ]);
+      },
+    );
+  }
 
-            return Material(
-              color: scheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                borderRadius: DesignTokens.borderRadiusLarge,
-                side: BorderSide(color: scheme.outlineVariant),
-              ),
-              child: InkWell(
-                borderRadius: DesignTokens.borderRadiusLarge,
-                onTap: isDevice
-                    ? () {
-                        final router = GoRouter.maybeOf(context);
-                        if (router != null) {
-                          context.push(AppRoutes.deviceDetailsPath(rel.to.id));
-                        }
-                      }
-                    : isAsset
-                    ? () {
-                        final router = GoRouter.maybeOf(context);
-                        if (router != null) {
-                          context.push(AppRoutes.assetDetailsPath(rel.to.id));
-                        }
-                      }
-                    : null,
-                child: Padding(
-                  padding: DesignTokens.cardPadding,
-                  child: Row(
-                    children: [
-                      TbIcon(
-                        isDevice
-                            ? TbIconKind.sensorNode
-                            : TbIconKind.assetBuilding,
-                        color: scheme.primary,
-                        size: DesignTokens.iconMedium,
-                      ),
-                      const SizedBox(width: DesignTokens.spacing12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              rel.toName.isNotEmpty ? rel.toName : rel.to.id,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodyLarge?.copyWith(
-                                color: scheme.onSurface,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            Text(
-                              '${rel.type} · ${rel.to.entityType.wireValue}',
-                              style: textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (isDevice || isAsset)
-                        Icon(
-                          Icons.chevron_right,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                    ],
-                  ),
+  Widget _relationRow(TbEntityRelationInfo rel, ColorScheme scheme) {
+    final isDevice = rel.to.entityType == EntityType.device;
+    final isAsset = rel.to.entityType == EntityType.asset;
+    final route = isDevice
+        ? AppRoutes.deviceDetailsPath(rel.to.id)
+        : isAsset
+        ? AppRoutes.assetDetailsPath(rel.to.id)
+        : null;
+
+    return TbListRow(
+      title: rel.toName.isNotEmpty ? rel.toName : rel.to.id,
+      meta: '${rel.type} · ${rel.to.entityType.wireValue}',
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: isDevice ? scheme.secondaryContainer : scheme.primaryContainer,
+          borderRadius: DesignTokens.borderRadiusLarge,
+        ),
+        alignment: Alignment.center,
+        child: TbIcon(
+          isDevice ? TbIconKind.sensorNode : TbIconKind.assetBuilding,
+          color: isDevice
+              ? scheme.onSecondaryContainer
+              : scheme.onPrimaryContainer,
+          size: DesignTokens.iconMedium,
+        ),
+      ),
+      trailing: route == null
+          ? null
+          : Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+      onTap: route == null
+          ? null
+          : () {
+              if (GoRouter.maybeOf(context) != null) context.push(route);
+            },
+    );
+  }
+}
+
+/// Highlighted header: tonal gradient, category tile, name and animated stats.
+class _AssetHeaderCard extends ConsumerWidget {
+  const _AssetHeaderCard({required this.asset, required this.entityId});
+
+  final TbAssetInfo asset;
+  final EntityId entityId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final status = TbStatusColors.of(context);
+    final metrics = ref
+        .watch(entityLatestTelemetryProvider(entityId))
+        .valueOrNull;
+    final alarms = ref.watch(alarmsListProvider(entityId)).valueOrNull;
+    final openAlarms = alarms?.items.where((a) => !a.cleared).length;
+    final onColor = scheme.onPrimaryContainer;
+
+    return Container(
+      key: const Key('asset-header-card'),
+      padding: DesignTokens.cardPadding,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            scheme.primaryContainer,
+            Color.lerp(scheme.primaryContainer, scheme.surface, 0.45)!,
+          ],
+        ),
+        borderRadius: DesignTokens.borderRadiusXl,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: DesignTokens.spacing12,
+        children: [
+          Row(
+            children: [
+              Container(
+                key: const Key('asset-header-tile'),
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: scheme.tertiaryContainer,
+                  borderRadius: DesignTokens.borderRadiusLarge,
+                ),
+                alignment: Alignment.center,
+                child: TbIcon(
+                  TbIconKind.assetBuilding,
+                  size: DesignTokens.iconMedium,
+                  color: scheme.onTertiaryContainer,
                 ),
               ),
-            );
-          },
-        );
-      },
+              const SizedBox(width: DesignTokens.spacing12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: DesignTokens.spacing2,
+                  children: [
+                    Text(
+                      asset.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleMedium?.copyWith(
+                        color: onColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      asset.type.isNotEmpty ? 'Asset · ${asset.type}' : 'Asset',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(color: onColor),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (metrics != null || openAlarms != null)
+            Row(
+              spacing: DesignTokens.spacing8,
+              children: [
+                if (metrics != null)
+                  Expanded(
+                    child: _HeaderStat(
+                      key: const Key('asset-header-metrics'),
+                      icon: TbIconKind.sensorNode,
+                      label: 'Live metrics',
+                      value: metrics.length,
+                      bg: scheme.tertiaryContainer,
+                      fg: scheme.onTertiaryContainer,
+                    ),
+                  ),
+                if (openAlarms != null)
+                  Expanded(
+                    child: _HeaderStat(
+                      key: const Key('asset-header-alarms'),
+                      icon: TbIconKind.navAlarms,
+                      label: 'Open alarms',
+                      value: openAlarms,
+                      bg: openAlarms > 0
+                          ? status.warningContainer
+                          : status.clearedContainer,
+                      fg: openAlarms > 0
+                          ? status.onWarningContainer
+                          : status.onClearedContainer,
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeaderStat extends StatelessWidget {
+  const _HeaderStat({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.bg,
+    required this.fg,
+  });
+
+  final TbIconKind icon;
+  final String label;
+  final int value;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Semantics(
+      label: '$label $value',
+      child: Container(
+        constraints: const BoxConstraints(
+          minHeight: DesignTokens.minTouchTarget,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: DesignTokens.spacing12,
+          vertical: DesignTokens.spacing8,
+        ),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: DesignTokens.borderRadiusLarge,
+        ),
+        child: Row(
+          children: [
+            TbIcon(icon, size: DesignTokens.iconSmall, color: fg),
+            const SizedBox(width: DesignTokens.spacing8),
+            TbAnimatedNumber(
+              value: value,
+              style: textTheme.titleMedium?.copyWith(
+                color: fg,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: DesignTokens.spacing8),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelMedium?.copyWith(color: fg),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SeriesLabel extends StatelessWidget {
+  const _SeriesLabel({required this.seriesKey});
+
+  final String seriesKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final tone = TbTelemetryTile.toneFor(context, seriesKey);
+    return Row(
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: tone.bg,
+            borderRadius: DesignTokens.borderRadiusMedium,
+          ),
+          alignment: Alignment.center,
+          child: TbIcon(
+            TbIcons.kindForTelemetryKey(seriesKey),
+            size: DesignTokens.iconXs,
+            color: tone.fg,
+          ),
+        ),
+        const SizedBox(width: DesignTokens.spacing8),
+        Expanded(
+          child: Text(
+            seriesKey,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.labelLarge,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -693,7 +851,12 @@ class _AssetDetailsShimmer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: DesignTokens.paddingMedium,
+      padding: EdgeInsets.fromLTRB(
+        DesignTokens.spacing16,
+        DesignTokens.spacing16,
+        DesignTokens.spacing16,
+        DesignTokens.bottomScrollPadding(context),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: const [

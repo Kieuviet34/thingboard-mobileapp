@@ -3,18 +3,23 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
+import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/dashboard/dashboard_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 /// Material 3 dashboards gallery with search, All/Starred filters, pagination,
 /// and adaptive 2-pane master-detail on `width >= 840dp`.
@@ -61,6 +66,28 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
     });
   }
 
+  void _maybeEnsureCoverage(
+    PagedListState<TbDashboardInfo> paged,
+    int visibleStarredCount,
+  ) {
+    if (!_starredOnly ||
+        !paged.hasNext ||
+        paged.isLoadingMore ||
+        paged.loadMoreError != null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_starredOnly) return;
+      final cannotScroll =
+          visibleStarredCount == 0 ||
+          (_scrollController.hasClients &&
+              _scrollController.position.maxScrollExtent <= 0);
+      if (cannotScroll) {
+        ref.read(dashboardsListProvider(_searchQuery).notifier).loadNextPage();
+      }
+    });
+  }
+
   void _onOpenDashboard(TbDashboardInfo dashboard, {required bool isTwoPane}) {
     if (isTwoPane) {
       setState(() => _selectedDashboardId = dashboard.id);
@@ -75,6 +102,13 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
     final width = MediaQuery.sizeOf(context).width;
     final isTwoPane = width >= DesignTokens.mediumMaxWidth;
     final scheme = Theme.of(context).colorScheme;
+    final isDemo = ref.watch(
+      serverConfigProvider.select((s) => s.mode == SessionMode.demo),
+    );
+    final isLive =
+        isDemo ||
+        (ref.watch(wsConnectionStateProvider).valueOrNull ==
+            WsConnectionState.authenticated);
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
@@ -115,26 +149,43 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
             ],
           );
 
+    final filterBar = _FilterChipBar(
+      starredOnly: _starredOnly,
+      onChanged: (starred) => setState(() => _starredOnly = starred),
+    );
+
     return Scaffold(
       appBar: appBar,
       body: SafeArea(
-        child: Column(
-          children: [
-            _FilterChipBar(
-              starredOnly: _starredOnly,
-              onChanged: (starred) => setState(() => _starredOnly = starred),
-            ),
-            Expanded(
-              child: dashboardsAsync.when(
-                loading: () => const SingleChildScrollView(
-                  padding: DesignTokens.paddingMedium,
-                  child: TbShimmerList(itemCount: 4),
+        bottom: false,
+        child: dashboardsAsync.when(
+          loading: () => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              filterBar,
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing4,
+                    DesignTokens.spacing16,
+                    DesignTokens.bottomScrollPadding(context),
+                  ),
+                  child: const TbShimmerList(itemCount: 4),
                 ),
-                error: (error, _) {
-                  final is403 =
-                      error is TbFailure &&
-                      error.type == TbFailureType.permissionDenied;
-                  return TbEmptyState(
+              ),
+            ],
+          ),
+          error: (error, _) {
+            final is403 =
+                error is TbFailure &&
+                error.type == TbFailureType.permissionDenied;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                filterBar,
+                Expanded(
+                  child: TbEmptyState(
                     icon: TbIconKind.dashboardTile,
                     title: is403 ? 'Access Restricted' : 'Failed to load',
                     subtitle: is403
@@ -149,89 +200,141 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
                                 dashboardsListProvider(_searchQuery).notifier,
                               )
                               .refresh(),
-                  );
-                },
-                data: (paged) {
-                  final items = _starredOnly
-                      ? paged.items
-                            .where((d) => d.isStarred)
-                            .toList(growable: false)
-                      : paged.items;
+                  ),
+                ),
+              ],
+            );
+          },
+          data: (paged) {
+            final items = _starredOnly
+                ? paged.items.where((d) => d.isStarred).toList(growable: false)
+                : paged.items;
 
-                  if (items.isEmpty) {
-                    final hasFilters = _starredOnly || _searchQuery != null;
-                    return TbEmptyState(
-                      icon: TbIconKind.dashboardTile,
-                      title: _starredOnly
-                          ? 'No starred dashboards'
-                          : 'No dashboards',
-                      actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
-                      onAction: hasFilters
-                          ? _clearFilters
-                          : () => ref
-                                .read(
-                                  dashboardsListProvider(_searchQuery).notifier,
-                                )
-                                .refresh(),
-                    );
-                  }
+            _maybeEnsureCoverage(paged, items.length);
 
-                  if (!isTwoPane) {
-                    return _buildCollection(
-                      paged: paged,
-                      items: items,
-                      isTwoPane: false,
-                      selectedId: null,
-                    );
-                  }
+            final summaryAndFilters = Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _DashboardsSummary(
+                  total: paged.items.length,
+                  starred: paged.items.where((d) => d.isStarred).length,
+                  isLive: isLive,
+                  isDemo: isDemo,
+                ),
+                filterBar,
+              ],
+            );
 
-                  final activeId =
-                      items.any((d) => d.id == _selectedDashboardId)
-                      ? _selectedDashboardId!
-                      : items.first.id;
+            Widget buildEmptyState() {
+              if (_starredOnly &&
+                  paged.hasNext &&
+                  paged.loadMoreError == null) {
+                return SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing4,
+                    DesignTokens.spacing16,
+                    DesignTokens.bottomScrollPadding(context),
+                  ),
+                  child: const TbShimmerList(itemCount: 3),
+                );
+              }
+              final hasFilters = _starredOnly || _searchQuery != null;
+              return TbEmptyState(
+                icon: TbIconKind.dashboardTile,
+                title: _starredOnly ? 'No starred dashboards' : 'No dashboards',
+                actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
+                onAction: hasFilters
+                    ? _clearFilters
+                    : () => ref
+                          .read(dashboardsListProvider(_searchQuery).notifier)
+                          .refresh(),
+              );
+            }
 
-                  return Row(
+            if (!isTwoPane || paged.items.isEmpty) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  summaryAndFilters,
+                  Expanded(
+                    child: items.isEmpty
+                        ? buildEmptyState()
+                        : _buildCollection(
+                            context,
+                            paged: paged,
+                            items: items,
+                            isTwoPane: false,
+                            selectedId: null,
+                            isLive: isLive,
+                            isDemo: isDemo,
+                          ),
+                  ),
+                ],
+              );
+            }
+
+            final activeId = items.any((d) => d.id == _selectedDashboardId)
+                ? _selectedDashboardId!
+                : paged.items.any((d) => d.id == _selectedDashboardId)
+                ? _selectedDashboardId!
+                : (items.firstOrNull ?? paged.items.first).id;
+
+            return Row(
+              children: [
+                SizedBox(
+                  width: 360,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      SizedBox(
-                        width: 360,
-                        child: _buildCollection(
-                          paged: paged,
-                          items: items,
-                          isTwoPane: true,
-                          selectedId: activeId,
-                        ),
-                      ),
-                      VerticalDivider(
-                        width: 1,
-                        thickness: 1,
-                        color: scheme.outlineVariant,
-                      ),
+                      summaryAndFilters,
                       Expanded(
-                        child: DashboardDetailsPage(
-                          key: ValueKey<String>(activeId),
-                          dashboardId: activeId,
-                          embedded: true,
-                        ),
+                        child: items.isEmpty
+                            ? buildEmptyState()
+                            : _buildCollection(
+                                context,
+                                paged: paged,
+                                items: items,
+                                isTwoPane: true,
+                                selectedId: activeId,
+                                isLive: isLive,
+                                isDemo: isDemo,
+                              ),
                       ),
                     ],
-                  );
-                },
-              ),
-            ),
-          ],
+                  ),
+                ),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: scheme.outlineVariant,
+                ),
+                Expanded(
+                  child: DashboardDetailsPage(
+                    key: ValueKey<String>(activeId),
+                    dashboardId: activeId,
+                    embedded: true,
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 
-  Widget _buildCollection({
+  Widget _buildCollection(
+    BuildContext context, {
     required PagedListState<TbDashboardInfo> paged,
     required List<TbDashboardInfo> items,
     required bool isTwoPane,
     required String? selectedId,
+    required bool isLive,
+    required bool isDemo,
   }) {
-    final columns = isTwoPane ? 1 : 2;
-    final rowCount = (items.length / columns).ceil();
+    final rowCount = items.length;
     final hasFooter = paged.isLoadingMore || paged.loadMoreError != null;
 
     return RefreshIndicator(
@@ -240,14 +343,12 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
       child: ListView.builder(
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: isTwoPane
-            ? DesignTokens.paddingMedium
-            : const EdgeInsets.fromLTRB(
-                DesignTokens.spacing16,
-                DesignTokens.spacing16,
-                DesignTokens.spacing16,
-                84.0,
-              ),
+        padding: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          DesignTokens.spacing4,
+          DesignTokens.spacing16,
+          DesignTokens.bottomScrollPadding(context),
+        ),
         itemCount: rowCount + (hasFooter ? 1 : 0),
         itemBuilder: (context, rowIndex) {
           if (rowIndex >= rowCount) {
@@ -260,78 +361,176 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
             );
           }
 
-          if (columns == 1) {
-            final item = items[rowIndex];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: DesignTokens.spacing12),
-              child: TbStaggeredEntry(
-                index: rowIndex,
-                child: _DashboardGalleryCard(
-                  dashboard: item,
-                  selected: item.id == selectedId,
-                  enableHero: !isTwoPane,
-                  onTap: () => _onOpenDashboard(item, isTwoPane: isTwoPane),
-                  onToggleStar: () => ref
-                      .read(dashboardsListProvider(_searchQuery).notifier)
-                      .toggleStar(item.id),
-                ),
-              ),
-            );
-          }
-
-          final leftIndex = rowIndex * 2;
-          final rightIndex = leftIndex + 1;
-          final leftItem = items[leftIndex];
-          final rightItem = rightIndex < items.length
-              ? items[rightIndex]
-              : null;
-
+          final item = items[rowIndex];
           return Padding(
-            padding: const EdgeInsets.only(bottom: DesignTokens.spacing12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: TbStaggeredEntry(
-                    index: leftIndex,
-                    child: _DashboardGalleryCard(
-                      dashboard: leftItem,
-                      selected: false,
-                      enableHero: true,
-                      onTap: () =>
-                          _onOpenDashboard(leftItem, isTwoPane: isTwoPane),
-                      onToggleStar: () => ref
-                          .read(dashboardsListProvider(_searchQuery).notifier)
-                          .toggleStar(leftItem.id),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing12),
-                Expanded(
-                  child: rightItem == null
-                      ? const SizedBox.shrink()
-                      : TbStaggeredEntry(
-                          index: rightIndex,
-                          child: _DashboardGalleryCard(
-                            dashboard: rightItem,
-                            selected: false,
-                            enableHero: true,
-                            onTap: () => _onOpenDashboard(
-                              rightItem,
-                              isTwoPane: isTwoPane,
-                            ),
-                            onToggleStar: () => ref
-                                .read(
-                                  dashboardsListProvider(_searchQuery).notifier,
-                                )
-                                .toggleStar(rightItem.id),
-                          ),
-                        ),
-                ),
-              ],
+            padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
+            child: TbStaggeredEntry(
+              index: rowIndex,
+              child: _DashboardGalleryCard(
+                dashboard: item,
+                selected: item.id == selectedId,
+                isLive: isLive,
+                isDemo: isDemo,
+                enableHero: !isTwoPane,
+                onTap: () => _onOpenDashboard(item, isTwoPane: isTwoPane),
+                onToggleStar: () => ref
+                    .read(dashboardsListProvider(_searchQuery).notifier)
+                    .toggleStar(item.id),
+              ),
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+const double _kTileSize = 44;
+
+/// DEMO / LIVE / OFFLINE chip; cross-fades when the stream state changes.
+class _StreamChip extends StatelessWidget {
+  const _StreamChip({super.key, required this.isLive, required this.isDemo});
+
+  final bool isLive;
+  final bool isDemo;
+
+  @override
+  Widget build(BuildContext context) {
+    final badge = isDemo
+        ? TbStatusBadge.demo(compact: true)
+        : TbStatusBadge(
+            label: isLive ? 'LIVE' : 'OFFLINE',
+            icon: isLive ? TbIconKind.livePulse : TbIconKind.offlineNode,
+            tone: isLive ? TbStatusTone.online : TbStatusTone.offline,
+            compact: true,
+          );
+    return AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : DesignTokens.motionMedium,
+      child: KeyedSubtree(
+        key: ValueKey<(bool, bool)>((isLive, isDemo)),
+        child: badge,
+      ),
+    );
+  }
+}
+
+/// Highlighted gallery header: total dashboards (animated), starred and live
+/// counts. Gradient is built from scheme colors only.
+class _DashboardsSummary extends StatelessWidget {
+  const _DashboardsSummary({
+    required this.total,
+    required this.starred,
+    required this.isLive,
+    required this.isDemo,
+  });
+
+  final int total;
+  final int starred;
+  final bool isLive;
+  final bool isDemo;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final numberStyle = (textTheme.headlineSmall ?? TbTextStyles.titleMedium)
+        .copyWith(
+          color: scheme.onPrimaryContainer,
+          fontWeight: FontWeight.w700,
+        );
+    final chipLabel = (textTheme.labelMedium ?? TbTextStyles.bodySmall)
+        .copyWith(fontWeight: FontWeight.w600);
+
+    return Container(
+      key: const Key('dashboards-summary'),
+      margin: const EdgeInsets.fromLTRB(
+        DesignTokens.spacing16,
+        DesignTokens.spacing8,
+        DesignTokens.spacing16,
+        0,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spacing16,
+        vertical: DesignTokens.spacing12,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+        ),
+        borderRadius: DesignTokens.borderRadiusLarge,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: _kTileSize,
+            height: _kTileSize,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: scheme.primary,
+              borderRadius: DesignTokens.borderRadiusLarge,
+            ),
+            child: TbIcon(
+              TbIconKind.dashboardTile,
+              size: DesignTokens.iconMedium,
+              color: scheme.onPrimary,
+            ),
+          ),
+          const SizedBox(width: DesignTokens.spacing12),
+          Expanded(
+            child: Wrap(
+              spacing: DesignTokens.spacing8,
+              runSpacing: DesignTokens.spacing4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TbAnimatedNumber(
+                  key: const Key('dashboards-summary-total'),
+                  value: total,
+                  style: numberStyle,
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.tertiaryContainer,
+                    borderRadius: DesignTokens.borderRadiusLarge,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: DesignTokens.spacing8,
+                      vertical: DesignTokens.spacing2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.star_rounded,
+                          size: DesignTokens.iconXs,
+                          color: scheme.onTertiaryContainer,
+                        ),
+                        const SizedBox(width: DesignTokens.spacing4),
+                        TbAnimatedNumber(
+                          key: const Key('dashboards-summary-starred'),
+                          value: starred,
+                          style: chipLabel.copyWith(
+                            color: scheme.onTertiaryContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                _StreamChip(
+                  key: const Key('dashboards-summary-live'),
+                  isLive: isLive,
+                  isDemo: isDemo,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -345,16 +544,14 @@ class _FilterChipBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        DesignTokens.spacing16,
-        DesignTokens.spacing8,
-        DesignTokens.spacing16,
-        DesignTokens.spacing4,
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spacing16,
+        vertical: DesignTokens.spacing8,
       ),
-      child: Wrap(
+      child: Row(
         spacing: DesignTokens.spacing8,
-        runSpacing: DesignTokens.spacing8,
         children: [
           FilterChip(
             materialTapTargetSize: MaterialTapTargetSize.padded,
@@ -378,6 +575,8 @@ class _DashboardGalleryCard extends StatelessWidget {
   const _DashboardGalleryCard({
     required this.dashboard,
     required this.selected,
+    required this.isLive,
+    required this.isDemo,
     required this.enableHero,
     required this.onTap,
     required this.onToggleStar,
@@ -385,59 +584,146 @@ class _DashboardGalleryCard extends StatelessWidget {
 
   final TbDashboardInfo dashboard;
   final bool selected;
+  final bool isLive;
+  final bool isDemo;
   final bool enableHero;
   final VoidCallback onTap;
   final VoidCallback onToggleStar;
+
+  /// Single meta line: first two metric values, else first assigned customer.
+  String? get _meta {
+    if (dashboard.metrics.isNotEmpty) {
+      return dashboard.metrics.values.take(2).join(' · ');
+    }
+    return dashboard.assignedCustomers.firstOrNull;
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final metrics = dashboard.metrics.entries.take(2).toList(growable: false);
+    final meta = _meta;
+
+    final (tileBg, tileFg) = selected
+        ? (scheme.primary, scheme.onPrimary)
+        : dashboard.isStarred
+        ? (scheme.tertiaryContainer, scheme.onTertiaryContainer)
+        : dashboard.metrics.isNotEmpty
+        ? (scheme.primaryContainer, scheme.onPrimaryContainer)
+        : (scheme.secondaryContainer, scheme.onSecondaryContainer);
 
     final badge = Container(
-      padding: DesignTokens.paddingSmall,
+      key: Key('dashboard-tile-${dashboard.id}'),
+      width: _kTileSize,
+      height: _kTileSize,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: selected ? scheme.primary : scheme.primaryContainer,
-        borderRadius: DesignTokens.borderRadiusMedium,
+        color: tileBg,
+        borderRadius: DesignTokens.borderRadiusLarge,
       ),
       child: TbIcon(
         TbIconKind.dashboardTile,
-        size: DesignTokens.iconSmall,
-        color: selected ? scheme.onPrimary : scheme.onPrimaryContainer,
+        size: DesignTokens.iconMedium,
+        color: tileFg,
       ),
+    );
+
+    final liveChip = _StreamChip(
+      key: Key('dashboard-live-${dashboard.id}'),
+      isLive: isLive,
+      isDemo: isDemo,
+    );
+
+    final starIcon = Icon(
+      dashboard.isStarred ? Icons.star_rounded : Icons.star_outline_rounded,
+      color: dashboard.isStarred ? scheme.tertiary : scheme.onSurfaceVariant,
     );
 
     return Semantics(
       button: true,
       selected: selected,
       label: dashboard.title,
-      child: TbPressScale(
-        onTap: onTap,
-        borderRadius: DesignTokens.borderRadiusLarge,
-        child: Container(
-          key: Key('dashboard-card-${dashboard.id}'),
-          padding: DesignTokens.cardPadding,
-          decoration: BoxDecoration(
-            color: selected
-                ? scheme.secondaryContainer.withValues(alpha: 0.65)
-                : scheme.surfaceContainerLow,
-            borderRadius: DesignTokens.borderRadiusLarge,
-            border: Border.all(
-              color: selected ? scheme.primary : scheme.outlineVariant,
-            ),
+      child: Material(
+        key: Key('dashboard-card-${dashboard.id}'),
+        color: selected
+            ? scheme.secondaryContainer.withValues(alpha: 0.65)
+            : scheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: DesignTokens.borderRadiusLarge,
+          side: BorderSide(
+            color: selected ? scheme.primary : scheme.outlineVariant,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: TbPressScale(
+          onTap: onTap,
+          borderRadius: DesignTokens.borderRadiusLarge,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: DesignTokens.minTouchTarget,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.spacing16,
+                DesignTokens.spacing8,
+                DesignTokens.spacing4,
+                DesignTokens.spacing8,
+              ),
+              child: Row(
                 children: [
                   if (enableHero)
                     Hero(tag: 'dashboard-${dashboard.id}', child: badge)
                   else
                     badge,
-                  const Spacer(),
+                  const SizedBox(width: DesignTokens.spacing12),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: DesignTokens.spacing4,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: DesignTokens.spacing2,
+                        children: [
+                          Text(
+                            dashboard.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.titleSmall?.copyWith(
+                              color: scheme.onSurface,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Wrap(
+                            spacing: DesignTokens.spacing8,
+                            runSpacing: DesignTokens.spacing2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              liveChip,
+                              if (meta != null)
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 220,
+                                  ),
+                                  child: Text(
+                                    meta,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TbTextStyles.tabular(
+                                      textTheme.bodySmall ??
+                                          TbTextStyles.bodySmall,
+                                    ).copyWith(color: scheme.onSurfaceVariant),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: DesignTokens.spacing4),
                   IconButton(
                     key: Key('dashboard-star-${dashboard.id}'),
                     tooltip: dashboard.isStarred ? 'Unstar' : 'Star',
@@ -447,66 +733,18 @@ class _DashboardGalleryCard extends StatelessWidget {
                     ),
                     padding: DesignTokens.paddingZero,
                     icon: disableAnimations
-                        ? Icon(
-                            dashboard.isStarred
-                                ? Icons.star_rounded
-                                : Icons.star_outline_rounded,
-                            color: dashboard.isStarred
-                                ? scheme.tertiary
-                                : scheme.onSurfaceVariant,
-                          )
+                        ? starIcon
                         : AnimatedScale(
                             scale: dashboard.isStarred ? 1.1 : 1.0,
                             duration: DesignTokens.motionFast,
                             curve: Curves.easeOutBack,
-                            child: Icon(
-                              dashboard.isStarred
-                                  ? Icons.star_rounded
-                                  : Icons.star_outline_rounded,
-                              color: dashboard.isStarred
-                                  ? scheme.tertiary
-                                  : scheme.onSurfaceVariant,
-                            ),
+                            child: starIcon,
                           ),
                     onPressed: onToggleStar,
                   ),
                 ],
               ),
-              const SizedBox(height: DesignTokens.spacing8),
-              Text(
-                dashboard.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.titleSmall?.copyWith(
-                  color: scheme.onSurface,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              if (metrics.isNotEmpty) ...[
-                const SizedBox(height: DesignTokens.spacing8),
-                Wrap(
-                  spacing: DesignTokens.spacing8,
-                  runSpacing: DesignTokens.spacing8,
-                  children: [
-                    for (final entry in metrics)
-                      TbMetricPill(
-                        icon: TbIcons.kindForTelemetryKey(entry.key),
-                        value: entry.value,
-                      ),
-                  ],
-                ),
-              ] else if (dashboard.assignedCustomers.isNotEmpty) ...[
-                const SizedBox(height: DesignTokens.spacing8),
-                Text(
-                  dashboard.assignedCustomers.first,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),

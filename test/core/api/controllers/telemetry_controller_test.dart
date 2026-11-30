@@ -25,6 +25,7 @@ const _attrsWritePath =
     '/api/plugins/telemetry/DEVICE/dev-1/attributes/SHARED_SCOPE';
 const _attrsDeletePath = '/api/plugins/telemetry/DEVICE/dev-1/SHARED_SCOPE';
 const _latestPath = '/api/plugins/telemetry/DEVICE/dev-1/values/timeseries';
+const _keysPath = '/api/plugins/telemetry/DEVICE/dev-1/keys/timeseries';
 const _historyPath =
     '/api/plugins/telemetry/DEVICE/dev-1/values/timeseries/history';
 const _oneDayMs = 24 * 60 * 60 * 1000;
@@ -218,6 +219,16 @@ void main() {
   });
 
   group('Telemetry reads (live HTTP)', () {
+    // History without explicit keys first discovers them (the server rejects a
+    // history query that has no `keys`).
+    setUp(() {
+      adapter.on(
+        'GET',
+        '/api/plugins/telemetry/DEVICE/dev-1/keys/timeseries',
+        (_) => MockDioAdapter.jsonResponse(['temperature']),
+      );
+    });
+
     test('latest values keep only keys that have a point', () async {
       adapter.on(
         'GET',
@@ -272,12 +283,13 @@ void main() {
           20.0,
           21.0,
         ]);
-        final query = adapter.capturedRequests.single.queryParameters;
+        final query = adapter.capturedRequests.last.queryParameters;
+        expect(adapter.capturedRequests.last.path, _historyPath);
         expect(query['agg'], 'NONE');
         expect(query['orderBy'], 'ASC');
         expect(query['limit'], 100);
         expect(query['useStrictDataTypes'], true);
-        expect(query.containsKey('keys'), isFalse);
+        expect(query['keys'], 'temperature');
         expect(query.containsKey('interval'), isFalse);
         expect((query['endTs'] as int) - (query['startTs'] as int), _oneDayMs);
         contract.expectAllConform(adapter);
@@ -347,6 +359,7 @@ void main() {
 
       expect(history['temperature']!.single.numericValue, 18.0);
       expect(adapter.capturedRequests.map((r) => r.path), [
+        _keysPath,
         _historyPath,
         _latestPath,
       ]);
@@ -375,7 +388,10 @@ void main() {
           ),
         ),
       );
-      expect(adapter.capturedRequests.map((r) => r.path), [_historyPath]);
+      expect(adapter.capturedRequests.map((r) => r.path), [
+        _keysPath,
+        _historyPath,
+      ]);
     });
 
     test('a slower earlier range never overwrites a newer range', () async {

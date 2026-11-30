@@ -4,14 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/audit_log_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/audit_log_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
@@ -149,6 +153,7 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                             minWidth: DesignTokens.minTouchTarget,
                             minHeight: DesignTokens.minTouchTarget,
                           ),
+                          padding: DesignTokens.paddingZero,
                           icon: const Icon(Icons.close),
                           onPressed: () =>
                               Navigator.of(bottomSheetContext).pop(),
@@ -168,25 +173,27 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _DetailRow(
-                            label: 'Entity',
-                            value:
-                                '${log.entityName} (${log.entityType.wireValue})',
+                          TbSectionCard(
+                            title: 'Details',
+                            trailing: _statusBadge(log.isSuccess),
+                            child: Column(
+                              children: [
+                                TbKvRow(
+                                  label: 'Entity',
+                                  value:
+                                      '${log.entityName} (${log.entityType.wireValue})',
+                                ),
+                                TbKvRow(label: 'Action', value: log.actionType),
+                                TbKvRow(
+                                  label: 'User',
+                                  value: log.userName.isNotEmpty
+                                      ? log.userName
+                                      : (log.userId ?? 'System'),
+                                ),
+                              ],
+                            ),
                           ),
-                          _DetailRow(label: 'Action', value: log.actionType),
-                          _DetailRow(
-                            label: 'User',
-                            value: log.userName.isNotEmpty
-                                ? log.userName
-                                : (log.userId ?? 'System'),
-                          ),
-                          _DetailRow(
-                            label: 'Status',
-                            value: log.isSuccess ? 'SUCCESS' : 'FAILURE',
-                            valueColor: log.isSuccess
-                                ? scheme.primary
-                                : scheme.error,
-                          ),
+                          const SizedBox(height: DesignTokens.spacing12),
                           if (log.failureDetails != null &&
                               log.failureDetails!.isNotEmpty) ...[
                             const SizedBox(height: DesignTokens.spacing8),
@@ -286,40 +293,38 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
     return Scaffold(
       appBar: appBar,
       body: SafeArea(
+        bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: DesignTokens.maxReadableWidth,
             ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(
                     horizontal: DesignTokens.spacing16,
                     vertical: DesignTokens.spacing8,
                   ),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
+                  child: Row(
+                    spacing: DesignTokens.spacing8,
+                    children: [
+                      FilterChip(
+                        label: const Text('All Actions'),
+                        selected: _selectedAction == null,
+                        onSelected: (_) =>
+                            setState(() => _selectedAction = null),
+                      ),
+                      for (final action in _kActionTypes)
                         FilterChip(
-                          label: const Text('All Actions'),
-                          selected: _selectedAction == null,
+                          label: Text(action),
+                          selected: _selectedAction == action,
                           onSelected: (_) =>
-                              setState(() => _selectedAction = null),
+                              setState(() => _selectedAction = action),
                         ),
-                        const SizedBox(width: DesignTokens.spacing8),
-                        for (final action in _kActionTypes) ...[
-                          FilterChip(
-                            label: Text(action),
-                            selected: _selectedAction == action,
-                            onSelected: (_) =>
-                                setState(() => _selectedAction = action),
-                          ),
-                          const SizedBox(width: DesignTokens.spacing8),
-                        ],
-                      ],
-                    ),
+                    ],
                   ),
                 ),
                 Expanded(
@@ -345,9 +350,14 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                         isError: true,
                       );
                     },
-                    loading: () => const SingleChildScrollView(
-                      padding: DesignTokens.paddingMedium,
-                      child: TbShimmerList(itemCount: 6),
+                    loading: () => SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        DesignTokens.spacing16,
+                        DesignTokens.spacing4,
+                        DesignTokens.spacing16,
+                        DesignTokens.bottomScrollPadding(context),
+                      ),
+                      child: const TbShimmerList(itemCount: 6),
                     ),
                     data: (pagedState) {
                       if (pagedState.items.isEmpty) {
@@ -376,46 +386,63 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                         );
                       }
 
-                      return RefreshIndicator(
-                        onRefresh: () => ref
-                            .read(auditLogsListProvider(_query).notifier)
-                            .refresh(),
-                        child: ListView.separated(
-                          controller: _scrollController,
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(
-                            DesignTokens.spacing16,
-                            DesignTokens.spacing16,
-                            DesignTokens.spacing16,
-                            84.0,
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _AuditSummary(
+                            success: pagedState.items
+                                .where((l) => l.isSuccess)
+                                .length,
+                            failed: pagedState.items
+                                .where((l) => !l.isSuccess)
+                                .length,
                           ),
-                          itemCount:
-                              pagedState.items.length +
-                              (pagedState.isLoadingMore ? 1 : 0),
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: DesignTokens.spacing8),
-                          itemBuilder: (context, index) {
-                            if (index >= pagedState.items.length) {
-                              return const Center(
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    vertical: DesignTokens.spacing16,
-                                  ),
-                                  child: CircularProgressIndicator(),
+                          Expanded(
+                            child: RefreshIndicator(
+                              onRefresh: () => ref
+                                  .read(auditLogsListProvider(_query).notifier)
+                                  .refresh(),
+                              child: ListView.separated(
+                                controller: _scrollController,
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: EdgeInsets.fromLTRB(
+                                  DesignTokens.spacing16,
+                                  DesignTokens.spacing4,
+                                  DesignTokens.spacing16,
+                                  DesignTokens.bottomScrollPadding(context),
                                 ),
-                              );
-                            }
+                                itemCount:
+                                    pagedState.items.length +
+                                    (pagedState.isLoadingMore ? 1 : 0),
+                                separatorBuilder: (_, _) => const SizedBox(
+                                  height: DesignTokens.spacing8,
+                                ),
+                                itemBuilder: (context, index) {
+                                  if (index >= pagedState.items.length) {
+                                    return const Center(
+                                      child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: DesignTokens.spacing16,
+                                        ),
+                                        child: CircularProgressIndicator(),
+                                      ),
+                                    );
+                                  }
 
-                            final log = pagedState.items[index];
-                            return TbStaggeredEntry(
-                              index: index,
-                              child: _AuditLogRow(
-                                log: log,
-                                onTap: () => _openDetailsSheet(context, log),
+                                  final log = pagedState.items[index];
+                                  return TbStaggeredEntry(
+                                    index: index,
+                                    child: _AuditLogRow(
+                                      log: log,
+                                      onTap: () =>
+                                          _openDetailsSheet(context, log),
+                                    ),
+                                  );
+                                },
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                          ),
+                        ],
                       );
                     },
                   ),
@@ -429,6 +456,107 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
   }
 }
 
+const double _kTileSize = 44;
+
+/// Highlighted header: animated success / failed counts for the loaded events.
+class _AuditSummary extends StatelessWidget {
+  const _AuditSummary({required this.success, required this.failed});
+
+  final int success;
+  final int failed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = TbStatusColors.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final numberStyle = (textTheme.headlineSmall ?? const TextStyle()).copyWith(
+      fontWeight: FontWeight.w700,
+    );
+
+    Widget stat(Key key, int value, String label, Color bg, Color fg) =>
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: DesignTokens.borderRadiusLarge,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: DesignTokens.spacing12,
+              vertical: DesignTokens.spacing8,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: DesignTokens.spacing8,
+              children: [
+                TbAnimatedNumber(
+                  key: key,
+                  value: value,
+                  style: numberStyle.copyWith(color: fg),
+                ),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelMedium?.copyWith(color: fg),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    return Container(
+      key: const Key('audit-summary'),
+      margin: const EdgeInsets.fromLTRB(
+        DesignTokens.spacing16,
+        DesignTokens.spacing4,
+        DesignTokens.spacing16,
+        DesignTokens.spacing8,
+      ),
+      padding: const EdgeInsets.all(DesignTokens.spacing8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+        ),
+        borderRadius: DesignTokens.borderRadiusLarge,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Wrap(
+        spacing: DesignTokens.spacing8,
+        runSpacing: DesignTokens.spacing8,
+        children: [
+          stat(
+            const Key('audit-summary-success'),
+            success,
+            'ok',
+            status.clearedContainer,
+            status.onClearedContainer,
+          ),
+          stat(
+            const Key('audit-summary-failed'),
+            failed,
+            'failed',
+            status.criticalContainer,
+            status.onCriticalContainer,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+TbStatusBadge _statusBadge(bool success, {Key? key}) => TbStatusBadge(
+  key: key,
+  label: success ? 'SUCCESS' : 'FAILED',
+  icon: success ? TbIconKind.statusCleared : TbIconKind.severityCritical,
+  tone: success ? TbStatusTone.cleared : TbStatusTone.critical,
+  compact: true,
+);
+
 class _AuditLogRow extends StatelessWidget {
   const _AuditLogRow({required this.log, required this.onTap});
 
@@ -438,13 +566,21 @@ class _AuditLogRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final status = TbStatusColors.of(context);
+    final (tileBg, tileFg) = log.isSuccess
+        ? (status.clearedContainer, status.onClearedContainer)
+        : (status.criticalContainer, status.onCriticalContainer);
 
     final formattedTime = log.createdTime > 0
-        ? DateFormat.yMMMd().add_jm().format(
+        ? DateFormat.MMMd().add_jm().format(
             DateTime.fromMillisecondsSinceEpoch(log.createdTime),
           )
         : '';
+    final meta = [
+      log.actionType,
+      formattedTime,
+      log.userName,
+    ].where((e) => e.isNotEmpty).join(' · ');
 
     final iconKind = switch (log.entityType) {
       EntityType.device => TbIconKind.sensorNode,
@@ -466,151 +602,32 @@ class _AuditLogRow extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: TbPressScale(
-          borderRadius: DesignTokens.borderRadiusLarge,
           onTap: onTap,
-          child: Padding(
-            padding: DesignTokens.cardPadding,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHigh,
-                    borderRadius: DesignTokens.borderRadiusMedium,
-                  ),
-                  child: Center(
-                    child: TbIcon(
-                      iconKind,
-                      size: DesignTokens.iconSmall,
-                      color: scheme.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              log.entityName.isNotEmpty
-                                  ? log.entityName
-                                  : log.actionType,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleSmall?.copyWith(
-                                color: scheme.onSurface,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: DesignTokens.spacing8),
-                          TbStatusBadge(
-                            label: log.isSuccess ? 'SUCCESS' : 'FAILED',
-                            icon: log.isSuccess
-                                ? TbIconKind.statusCleared
-                                : TbIconKind.severityCritical,
-                            tone: log.isSuccess
-                                ? TbStatusTone.cleared
-                                : TbStatusTone.critical,
-                            compact: true,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: DesignTokens.spacing4),
-                      Wrap(
-                        spacing: DesignTokens.spacing8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: DesignTokens.spacing8,
-                              vertical: DesignTokens.spacing2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHigh,
-                              borderRadius: DesignTokens.borderRadiusRound,
-                            ),
-                            child: Text(
-                              log.actionType,
-                              style: textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (log.userName.isNotEmpty)
-                            Text(
-                              log.userName,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (formattedTime.isNotEmpty) ...[
-                        const SizedBox(height: DesignTokens.spacing4),
-                        Text(
-                          formattedTime,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing4),
-                Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
-              ],
+          borderRadius: DesignTokens.borderRadiusLarge,
+          child: TbListRow(
+            title: log.entityName.isNotEmpty ? log.entityName : log.actionType,
+            meta: meta,
+            leading: Container(
+              key: ValueKey('audit-tile-${log.id}'),
+              width: _kTileSize,
+              height: _kTileSize,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tileBg,
+                borderRadius: DesignTokens.borderRadiusLarge,
+              ),
+              child: TbIcon(
+                iconKind,
+                size: DesignTokens.iconMedium,
+                color: tileFg,
+              ),
+            ),
+            trailing: _statusBadge(
+              log.isSuccess,
+              key: ValueKey('audit-status-${log.id}'),
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value, this.valueColor});
-
-  final String label;
-  final String value;
-  final Color? valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 100,
-            child: Text(
-              label,
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: textTheme.bodyMedium?.copyWith(
-                color: valueColor ?? scheme.onSurface,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

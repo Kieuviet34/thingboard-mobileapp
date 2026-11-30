@@ -93,7 +93,8 @@ void main() {
         tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
         tbHttpClientAdapterProvider.overrideWithValue(adapter),
         wsChannelFactoryProvider.overrideWithValue(
-          (_) => FakeWebSocketChannel(),
+          // Never opens: a live socket would leave its 30s heartbeat timer pending.
+          (_) => FakeWebSocketChannel(readyFuture: Completer<void>().future),
         ),
         authProvider.overrideWith(() => _SeededAuthController(seed)),
       ],

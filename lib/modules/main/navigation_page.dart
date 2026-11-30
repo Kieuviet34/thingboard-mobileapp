@@ -203,6 +203,7 @@ class NavigationPage extends ConsumerWidget {
                         maxWidth: DesignTokens.floatingNavMaxWidth,
                       ),
                       child: TbFloatingNavBar(
+                        showLabels: false,
                         selectedIndex: currentIndex,
                         onSelected: (idx) =>
                             _selectIndex(context, idx, currentIndex),

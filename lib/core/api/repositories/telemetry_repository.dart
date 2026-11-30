@@ -106,13 +106,46 @@ final class RestTelemetryRepository implements TelemetryRepository {
     };
   }
 
+  Future<List<String>> _discoverTimeseriesKeys(
+    EntityId entityId, {
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final response = await _client.get<dynamic>(
+        '/api/plugins/telemetry/${entityId.entityType.wireValue}/${entityId.id}/keys/timeseries',
+        cancelToken: cancelToken,
+      );
+      // A non-list body (sparse/odd payload) means "no keys", not a crash.
+      final data = response.data;
+      if (data is! List) return const <String>[];
+      return data
+          .whereType<String>()
+          .map((k) => k.trim())
+          .where((k) => k.isNotEmpty)
+          .toList(growable: false);
+    } on TbFailure catch (e) {
+      if (e.type == TbFailureType.notFound) return const <String>[];
+      rethrow;
+    }
+  }
+
   @override
   Future<Map<String, List<TbTsPoint>>> getTimeseriesHistory(
     TbTsHistoryQuery query, {
     CancelToken? cancelToken,
   }) async {
+    final resolvedKeys = query.keys.isNotEmpty
+        ? query.keys
+        : await _discoverTimeseriesKeys(
+            query.entityId,
+            cancelToken: cancelToken,
+          );
+    if (resolvedKeys.isEmpty) {
+      return const <String, List<TbTsPoint>>{};
+    }
+
     final baseParams = <String, dynamic>{
-      if (query.keys.isNotEmpty) 'keys': query.keys.join(','),
+      'keys': resolvedKeys.join(','),
       'startTs': query.startTs,
       'endTs': query.endTs,
       if (query.intervalMs > 0) 'interval': query.intervalMs,

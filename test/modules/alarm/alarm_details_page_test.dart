@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
@@ -15,6 +16,7 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/alarm_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 import '../../helpers/fake_app_preferences.dart';
@@ -399,6 +401,29 @@ void main() {
       },
     );
 
+    testWidgets('detail sections use TbSectionCard with expected titles', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      for (final title in const [
+        'Actions',
+        'Assignee',
+        'Timeline & details',
+        'Activity',
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(TbSectionCard),
+            matching: find.text(title),
+          ),
+          findsOneWidget,
+          reason: title,
+        );
+      }
+    });
+
     testWidgets('expands timeline & technical details panel', (
       WidgetTester tester,
     ) async {
@@ -453,5 +478,33 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('header card uses severity tone gradient and tonal tile', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final colors = TbStatusColors.light();
+      final header = tester.widget<Container>(
+        find.byKey(const Key('alarm-details-header')),
+      );
+      final gradient =
+          (header.decoration! as BoxDecoration).gradient! as LinearGradient;
+      expect(gradient.colors.first, colors.majorContainer);
+
+      final tile = tester.widget<Container>(
+        find.byKey(const Key('alarm-details-tile')),
+      );
+      expect((tile.decoration! as BoxDecoration).color, colors.majorContainer);
+      expect(
+        tester.getSize(find.byKey(const Key('alarm-details-tile'))).width,
+        48,
+      );
+      // Status chips and actions stay in the header/actions area.
+      expect(find.text('MAJOR'), findsOneWidget);
+      expect(find.text('UNACK'), findsOneWidget);
+      expect(find.byKey(const Key('alarm-ack-button')), findsOneWidget);
+    });
   });
 }

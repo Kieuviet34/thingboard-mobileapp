@@ -8,7 +8,9 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -63,7 +65,7 @@ class CustomerDetailsPage extends ConsumerWidget {
     final title = customerAsync.valueOrNull?.title ?? 'Customer Details';
     return Scaffold(
       appBar: TbAppBar(canGoBack: true, title: Text(title)),
-      body: SafeArea(child: content),
+      body: SafeArea(bottom: false, child: content),
     );
   }
 
@@ -90,24 +92,20 @@ class _CustomerDetailsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
     final formattedCreated = customer.createdTime > 0
         ? DateFormat.yMMMd().format(
             DateTime.fromMillisecondsSinceEpoch(customer.createdTime),
           )
-        : null;
+        : '';
+
+    final formattedSince = customer.createdTime > 0
+        ? DateFormat.yMMM().format(
+            DateTime.fromMillisecondsSinceEpoch(customer.createdTime),
+          )
+        : '';
 
     final hasPhone = customer.phone.trim().isNotEmpty;
     final hasEmail = customer.email.trim().isNotEmpty;
-    final hasAddress =
-        customer.address.trim().isNotEmpty ||
-        customer.address2.trim().isNotEmpty ||
-        customer.city.trim().isNotEmpty ||
-        customer.state.trim().isNotEmpty ||
-        customer.zip.trim().isNotEmpty ||
-        customer.country.trim().isNotEmpty;
 
     return RefreshIndicator(
       onRefresh: onRefresh,
@@ -118,94 +116,40 @@ class _CustomerDetailsBody extends StatelessWidget {
           ),
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: DesignTokens.paddingMedium,
+            padding: EdgeInsets.fromLTRB(
+              DesignTokens.spacing16,
+              DesignTokens.spacing16,
+              DesignTokens.spacing16,
+              DesignTokens.bottomScrollPadding(context),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TbStaggeredEntry(
                   index: 0,
-                  child: Material(
-                    color: scheme.surfaceContainerLow,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: DesignTokens.borderRadiusLarge,
-                      side: BorderSide(color: scheme.outlineVariant),
-                    ),
-                    child: Padding(
-                      padding: DesignTokens.cardPadding,
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              color: scheme.primaryContainer,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Center(
-                              child: TbIcon(
-                                TbIconKind.customerOrg,
-                                size: DesignTokens.iconLarge,
-                                color: scheme.onPrimaryContainer,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: DesignTokens.spacing16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  customer.title,
-                                  style: textTheme.titleMedium?.copyWith(
-                                    color: scheme.onSurface,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                if (formattedCreated != null) ...[
-                                  const SizedBox(height: DesignTokens.spacing4),
-                                  Text(
-                                    'Created $formattedCreated',
-                                    style: textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: _CustomerHeaderCard(
+                    customer: customer,
+                    sinceLabel: formattedSince,
+                    onEmail: hasEmail
+                        ? () =>
+                              onLaunchUrl(Uri.parse('mailto:${customer.email}'))
+                        : null,
+                    onCall: hasPhone
+                        ? () => onLaunchUrl(Uri.parse('tel:${customer.phone}'))
+                        : null,
                   ),
                 ),
                 const SizedBox(height: DesignTokens.spacing16),
                 if (hasPhone || hasEmail) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: DesignTokens.spacing4,
-                      bottom: DesignTokens.spacing8,
-                    ),
-                    child: Text(
-                      'Contact Information',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
                   TbStaggeredEntry(
                     index: 1,
-                    child: Material(
-                      color: scheme.surfaceContainerLow,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: DesignTokens.borderRadiusLarge,
-                        side: BorderSide(color: scheme.outlineVariant),
-                      ),
-                      clipBehavior: Clip.antiAlias,
+                    child: TbSectionCard(
+                      title: 'Contact',
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (hasEmail)
-                            _ActionInfoTile(
+                            _ContactRow(
                               icon: Icons.email_outlined,
                               label: 'Email',
                               value: customer.email,
@@ -214,15 +158,8 @@ class _CustomerDetailsBody extends StatelessWidget {
                                 Uri.parse('mailto:${customer.email}'),
                               ),
                             ),
-                          if (hasPhone && hasEmail)
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              indent: 56,
-                              color: scheme.outlineVariant,
-                            ),
                           if (hasPhone)
-                            _ActionInfoTile(
+                            _ContactRow(
                               icon: Icons.phone_outlined,
                               label: 'Phone',
                               value: customer.phone,
@@ -237,78 +174,26 @@ class _CustomerDetailsBody extends StatelessWidget {
                   ),
                   const SizedBox(height: DesignTokens.spacing16),
                 ],
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: DesignTokens.spacing4,
-                    bottom: DesignTokens.spacing8,
-                  ),
-                  child: Text(
-                    'Location & Address',
-                    style: textTheme.labelLarge?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
                 TbStaggeredEntry(
                   index: 2,
-                  child: Material(
-                    color: scheme.surfaceContainerLow,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: DesignTokens.borderRadiusLarge,
-                      side: BorderSide(color: scheme.outlineVariant),
-                    ),
-                    child: Padding(
-                      padding: DesignTokens.cardPadding,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (customer.locationSummary.isNotEmpty) ...[
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  Icons.place_outlined,
-                                  size: DesignTokens.iconSmall,
-                                  color: scheme.primary,
-                                ),
-                                const SizedBox(width: DesignTokens.spacing8),
-                                Expanded(
-                                  child: Text(
-                                    customer.locationSummary,
-                                    style: textTheme.bodyLarge?.copyWith(
-                                      color: scheme.onSurface,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: DesignTokens.spacing12),
-                          ],
-                          if (customer.address.isNotEmpty)
-                            _AddressLine(
-                              label: 'Address',
-                              value: customer.address,
-                            ),
-                          if (customer.address2.isNotEmpty)
-                            _AddressLine(
-                              label: 'Address 2',
-                              value: customer.address2,
-                            ),
-                          if (customer.zip.isNotEmpty)
-                            _AddressLine(
-                              label: 'ZIP / Postal Code',
-                              value: customer.zip,
-                            ),
-                          if (!hasAddress)
-                            Text(
-                              'No address on record',
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
+                  child: TbSectionCard(
+                    title: 'Details',
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TbKvRow(
+                          label: 'Location',
+                          value: customer.locationSummary,
+                        ),
+                        if (customer.address.isNotEmpty)
+                          TbKvRow(label: 'Address', value: customer.address),
+                        if (customer.address2.isNotEmpty)
+                          TbKvRow(label: 'Address 2', value: customer.address2),
+                        if (customer.zip.isNotEmpty)
+                          TbKvRow(label: 'ZIP', value: customer.zip),
+                        if (formattedCreated.isNotEmpty)
+                          TbKvRow(label: 'Created', value: formattedCreated),
+                      ],
                     ),
                   ),
                 ),
@@ -321,8 +206,189 @@ class _CustomerDetailsBody extends StatelessWidget {
   }
 }
 
-class _ActionInfoTile extends StatelessWidget {
-  const _ActionInfoTile({
+/// Highlighted header: tonal gradient, org tile, title, "since" chip and quick
+/// email / call actions.
+class _CustomerHeaderCard extends StatelessWidget {
+  const _CustomerHeaderCard({
+    required this.customer,
+    required this.sinceLabel,
+    required this.onEmail,
+    required this.onCall,
+  });
+
+  final TbCustomerInfo customer;
+  final String sinceLabel;
+  final VoidCallback? onEmail;
+  final VoidCallback? onCall;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final onColor = scheme.onPrimaryContainer;
+
+    return Container(
+      key: const Key('customer-header-card'),
+      padding: DesignTokens.cardPadding,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            scheme.primaryContainer,
+            Color.lerp(scheme.primaryContainer, scheme.surface, 0.45)!,
+          ],
+        ),
+        borderRadius: DesignTokens.borderRadiusXl,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: DesignTokens.spacing12,
+        children: [
+          Row(
+            children: [
+              Container(
+                key: const Key('customer-header-tile'),
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: DesignTokens.borderRadiusLarge,
+                ),
+                alignment: Alignment.center,
+                child: TbIcon(
+                  TbIconKind.customerOrg,
+                  size: DesignTokens.iconMedium,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(width: DesignTokens.spacing12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: DesignTokens.spacing2,
+                  children: [
+                    Text(
+                      customer.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleMedium?.copyWith(
+                        color: onColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      sinceLabel.isNotEmpty
+                          ? 'Customer · since $sinceLabel'
+                          : 'Customer',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(color: onColor),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (onEmail != null || onCall != null)
+            Row(
+              spacing: DesignTokens.spacing8,
+              children: [
+                if (onEmail != null)
+                  Expanded(
+                    child: _QuickAction(
+                      key: const Key('customer-quick-email'),
+                      icon: Icons.email_outlined,
+                      label: 'Email',
+                      bg: scheme.tertiaryContainer,
+                      fg: scheme.onTertiaryContainer,
+                      onTap: onEmail!,
+                    ),
+                  ),
+                if (onCall != null)
+                  Expanded(
+                    child: _QuickAction(
+                      key: const Key('customer-quick-call'),
+                      icon: Icons.phone_outlined,
+                      label: 'Call',
+                      bg: scheme.secondaryContainer,
+                      fg: scheme.onSecondaryContainer,
+                      onTap: onCall!,
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.bg,
+    required this.fg,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color bg;
+  final Color fg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: bg,
+        borderRadius: DesignTokens.borderRadiusLarge,
+        child: TbPressScale(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: DesignTokens.minTouchTarget,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spacing12,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: DesignTokens.iconSmall, color: fg),
+                  const SizedBox(width: DesignTokens.spacing8),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelLarge?.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ContactRow extends StatelessWidget {
+  const _ContactRow({
     required this.icon,
     required this.label,
     required this.value,
@@ -339,96 +405,34 @@ class _ActionInfoTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return InkWell(
-      onTap: onAction,
-      child: ConstrainedBox(
+    return TbListRow(
+      title: value,
+      meta: label,
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: scheme.tertiaryContainer,
+          borderRadius: DesignTokens.borderRadiusLarge,
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          icon,
+          size: DesignTokens.iconMedium,
+          color: scheme.onTertiaryContainer,
+        ),
+      ),
+      trailing: IconButton(
+        tooltip: actionTooltip,
         constraints: const BoxConstraints(
+          minWidth: DesignTokens.minTouchTarget,
           minHeight: DesignTokens.minTouchTarget,
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: DesignTokens.spacing16,
-            vertical: DesignTokens.spacing12,
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: DesignTokens.iconMedium, color: scheme.primary),
-              const SizedBox(width: DesignTokens.spacing16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodyLarge?.copyWith(
-                        color: scheme.onSurface,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: actionTooltip,
-                constraints: const BoxConstraints(
-                  minWidth: DesignTokens.minTouchTarget,
-                  minHeight: DesignTokens.minTouchTarget,
-                ),
-                icon: const Icon(Icons.open_in_new_rounded),
-                onPressed: onAction,
-              ),
-            ],
-          ),
-        ),
+        padding: DesignTokens.paddingZero,
+        icon: const Icon(Icons.open_in_new_rounded),
+        onPressed: onAction,
       ),
-    );
-  }
-}
-
-class _AddressLine extends StatelessWidget {
-  const _AddressLine({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(
-              label,
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
-            ),
-          ),
-        ],
-      ),
+      onTap: onAction,
     );
   }
 }
@@ -439,7 +443,12 @@ class _CustomerDetailsShimmer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: DesignTokens.paddingMedium,
+      padding: EdgeInsets.fromLTRB(
+        DesignTokens.spacing16,
+        DesignTokens.spacing16,
+        DesignTokens.spacing16,
+        DesignTokens.bottomScrollPadding(context),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: const [

@@ -302,6 +302,12 @@ void main() {
   test(
     'getTimeseriesHistory with no keys, no interval and agg NONE sends defaults and parses',
     () async {
+      // No keys given: they are discovered first (history requires `keys`).
+      adapter.on(
+        'GET',
+        '$devicePath/keys/timeseries',
+        (_) => MockDioAdapter.jsonResponse(['humidity']),
+      );
       adapter.on(
         'GET',
         historyPath,
@@ -321,7 +327,12 @@ void main() {
         ),
       );
 
-      expect(adapter.capturedRequests.single.queryParameters, {
+      expect(adapter.capturedRequests.map((r) => r.path), [
+        '$devicePath/keys/timeseries',
+        historyPath,
+      ]);
+      expect(adapter.capturedRequests.last.queryParameters, {
+        'keys': 'humidity',
         'startTs': 1,
         'endTs': 2,
         'limit': 100,

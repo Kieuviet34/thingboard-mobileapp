@@ -52,7 +52,7 @@ class DesignTokens {
   static const double compactMinHeight = 480.0;
 
   // Floating nav bar (glass pill with sliding label)
-  static const double navGlassOpacity = 0.85;
+  static const double navGlassOpacity = 0.3;
   static const double navBlurSigma = 16.0;
   static const double navIndicatorSize = 40.0;
   static const double navCellWidth = 56.0;
@@ -89,6 +89,13 @@ class DesignTokens {
 
   @Deprecated('Use paddingZero instead.')
   static const EdgeInsets paddigZero = EdgeInsets.zero;
+
+  /// Bottom scroll clearance accounting for floating [NavigationBar] (`extendBody`)
+  /// and system gesture insets without hard-clipping scroll viewports.
+  static double bottomScrollPadding(
+    BuildContext context, {
+    double extra = spacing16,
+  }) => MediaQuery.paddingOf(context).bottom + extra;
 
   // Button padding
   static const EdgeInsets buttonPaddingSmall = EdgeInsets.symmetric(

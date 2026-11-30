@@ -100,6 +100,22 @@ class OpenApiContract {
     return best;
   }
 
+  /// A reviewed deviation matches by exact path or by `{param}` template.
+  bool _isKnownDeviation(String path) {
+    final segments = _segments(path);
+    return _knownDeviations.any((d) {
+      if (d == path) return true;
+      final template = _segments(d);
+      if (template.length != segments.length) return false;
+      for (var i = 0; i < template.length; i++) {
+        if (!template[i].startsWith('{') && template[i] != segments[i]) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
   /// Returns human-readable violations (empty when the request conforms).
   List<String> validate(RequestOptions options) {
     final method = options.method.toUpperCase();
@@ -107,7 +123,7 @@ class OpenApiContract {
     final label = '$method $path';
     final key = matchOperation(method, path);
     if (key == null) {
-      if (_knownDeviations.contains(path)) return const [];
+      if (_isKnownDeviation(path)) return const [];
       final others = [
         for (final m in const ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
           if (m != method && matchOperation(m, path) != null) m,
@@ -158,7 +174,13 @@ class OpenApiContract {
         violations.add('$label: query parameter `$name` is null');
         return;
       }
-      final values = value is Iterable ? value.toList() : [value];
+      // An array sent as one comma-joined string is OpenAPI `form` with
+      // `explode: false` (Spring binds it to List<...>); validate each element.
+      final values = value is Iterable
+          ? value.toList()
+          : (def['type'] == 'array' && value is String)
+          ? value.split(',')
+          : [value];
       final enumValues =
           (def['enum'] as List<dynamic>?) ??
           ((def['items'] as Map<String, dynamic>?)?['enum'] as List<dynamic>?);

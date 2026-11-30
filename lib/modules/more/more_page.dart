@@ -3,15 +3,19 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/tenant_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 /// More hub screen with user header, RBAC-aware entity shortcuts, unread badge, and logout.
@@ -21,7 +25,6 @@ class MorePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
     final authAsync = ref.watch(authProvider);
     final serverConfig = ref.watch(serverConfigProvider);
     final unreadAsync = ref.watch(unreadNotificationsCountProvider);
@@ -32,19 +35,47 @@ class MorePage extends ConsumerWidget {
     final user = authenticated?.user;
     final mode = authenticated?.mode ?? serverConfig.mode;
     final authority = user?.authority ?? Authority.unknown;
+    final showTenant = canAccessTenantWorkspace(authority);
     final showCustomers = authority != Authority.customerUser;
     final unreadCount = unreadAsync.valueOrNull ?? 0;
+    final status = TbStatusColors.of(context);
+    final primaryTone = _RowTone(
+      scheme.primaryContainer,
+      scheme.onPrimaryContainer,
+    );
+    final tertiaryTone = _RowTone(
+      scheme.tertiaryContainer,
+      scheme.onTertiaryContainer,
+    );
+    final secondaryTone = _RowTone(
+      scheme.secondaryContainer,
+      scheme.onSecondaryContainer,
+    );
+    final auditTone = _RowTone(
+      status.warningContainer,
+      status.onWarningContainer,
+    );
+    final notifyTone = _RowTone(
+      status.criticalContainer,
+      status.onCriticalContainer,
+    );
 
     return Scaffold(
       appBar: TbAppBar(canGoBack: false, title: const Text('More')),
       body: SafeArea(
+        bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: DesignTokens.maxReadableWidth,
             ),
             child: SingleChildScrollView(
-              padding: DesignTokens.paddingMedium,
+              padding: EdgeInsets.fromLTRB(
+                DesignTokens.spacing16,
+                DesignTokens.spacing16,
+                DesignTokens.spacing16,
+                DesignTokens.bottomScrollPadding(context),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -60,101 +91,85 @@ class MorePage extends ConsumerWidget {
                       onTap: () => _navigate(context, AppRoutes.profile),
                     ),
                   ),
-                  const SizedBox(height: DesignTokens.spacing20),
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: DesignTokens.spacing4,
-                      bottom: DesignTokens.spacing8,
-                    ),
-                    child: Text(
-                      'Entities',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
+                  const SizedBox(height: DesignTokens.spacing16),
                   TbStaggeredEntry(
                     index: 1,
-                    child: _GroupedSection(
-                      children: [
-                        if (showCustomers)
-                          _MoreTile(
-                            leading: TbIcon(
-                              TbIconKind.customerOrg,
-                              color: scheme.primary,
+                    child: TbSectionCard(
+                      title: 'Entities',
+                      child: Column(
+                        children: [
+                          if (showTenant)
+                            _MoreRow(
+                              tone: primaryTone,
+                              icon: TbIconKind.gateway,
+                              title: authority == Authority.sysAdmin
+                                  ? 'Tenants'
+                                  : 'Tenant',
+                              meta: authority == Authority.sysAdmin
+                                  ? 'Tenants & profiles'
+                                  : 'Workspace, views & edges',
+                              onTap: () => _navigate(context, AppRoutes.tenant),
                             ),
-                            title: 'Customers',
-                            subtitle: 'Organizations & contacts',
+                          if (showCustomers)
+                            _MoreRow(
+                              tone: tertiaryTone,
+                              icon: TbIconKind.customerOrg,
+                              title: 'Customers',
+                              meta: 'Organizations & contacts',
+                              onTap: () =>
+                                  _navigate(context, AppRoutes.customers),
+                            ),
+                          _MoreRow(
+                            tone: secondaryTone,
+                            icon: TbIconKind.assetBuilding,
+                            title: 'Assets',
+                            meta: 'Sites, telemetry & relations',
+                            onTap: () => _navigate(context, AppRoutes.assets),
+                          ),
+                          _MoreRow(
+                            tone: auditTone,
+                            icon: TbIconKind.auditLog,
+                            title: 'Audit Logs',
+                            meta: 'Activity timeline',
                             onTap: () =>
-                                _navigate(context, AppRoutes.customers),
+                                _navigate(context, AppRoutes.auditLogs),
                           ),
-                        _MoreTile(
-                          leading: TbIcon(
-                            TbIconKind.assetBuilding,
-                            color: scheme.primary,
-                          ),
-                          title: 'Assets',
-                          subtitle: 'Sites, telemetry & relations',
-                          onTap: () => _navigate(context, AppRoutes.assets),
-                        ),
-                        _MoreTile(
-                          leading: TbIcon(
-                            TbIconKind.auditLog,
-                            color: scheme.primary,
-                          ),
-                          title: 'Audit Logs',
-                          subtitle: 'Activity timeline',
-                          onTap: () => _navigate(context, AppRoutes.auditLogs),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: DesignTokens.spacing20),
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: DesignTokens.spacing4,
-                      bottom: DesignTokens.spacing8,
-                    ),
-                    child: Text(
-                      'Account',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: scheme.onSurfaceVariant,
+                        ],
                       ),
                     ),
                   ),
+                  const SizedBox(height: DesignTokens.spacing16),
                   TbStaggeredEntry(
                     index: 2,
-                    child: _GroupedSection(
-                      children: [
-                        _MoreTile(
-                          leading: TbIcon(
-                            TbIconKind.notificationInbox,
-                            color: scheme.primary,
+                    child: TbSectionCard(
+                      title: 'Account',
+                      child: Column(
+                        children: [
+                          _MoreRow(
+                            tone: notifyTone,
+                            icon: TbIconKind.notificationInbox,
+                            title: 'Notifications',
+                            meta: unreadCount > 0
+                                ? '$unreadCount unread'
+                                : 'Inbox & alerts',
+                            badge: unreadCount > 0
+                                ? _UnreadCountPill(count: unreadCount)
+                                : null,
+                            onTap: () =>
+                                _navigate(context, AppRoutes.notifications),
                           ),
-                          title: 'Notifications',
-                          subtitle: unreadCount > 0
-                              ? '$unreadCount unread'
-                              : 'Inbox & alerts',
-                          trailingBadge: unreadCount > 0
-                              ? _UnreadCountPill(count: unreadCount)
-                              : null,
-                          onTap: () =>
-                              _navigate(context, AppRoutes.notifications),
-                        ),
-                        _MoreTile(
-                          leading: Icon(
-                            Icons.tune_rounded,
-                            size: DesignTokens.iconMedium,
-                            color: scheme.primary,
+                          _MoreRow(
+                            tone: primaryTone,
+                            materialIcon: Icons.tune_rounded,
+                            title: 'Profile & Settings',
+                            meta: 'Theme, password & server',
+                            onTap: () => _navigate(context, AppRoutes.profile),
                           ),
-                          title: 'Profile & Settings',
-                          subtitle: 'Theme, password & server',
-                          onTap: () => _navigate(context, AppRoutes.profile),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: DesignTokens.spacing24),
+                  const SizedBox(height: DesignTokens.spacing16),
                   TbStaggeredEntry(
                     index: 3,
                     child: Semantics(
@@ -176,7 +191,6 @@ class MorePage extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: DesignTokens.bottomNavClearance),
                 ],
               ),
             ),
@@ -268,104 +282,125 @@ class _UserHeaderCard extends StatelessWidget {
       button: true,
       label: 'Profile $displayName',
       child: Material(
-        color: scheme.surfaceContainerLow,
+        color: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: DesignTokens.borderRadiusXl,
+          borderRadius: DesignTokens.borderRadiusLarge,
           side: BorderSide(color: scheme.outlineVariant),
         ),
-        child: TbPressScale(
-          borderRadius: DesignTokens.borderRadiusXl,
-          onTap: onTap,
-          child: Padding(
-            padding: DesignTokens.cardPadding,
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: scheme.primaryContainer,
-                  foregroundColor: scheme.onPrimaryContainer,
-                  child: Text(
-                    initials,
-                    style: textTheme.titleMedium?.copyWith(
-                      color: scheme.onPrimaryContainer,
-                      fontWeight: FontWeight.w600,
+        clipBehavior: Clip.antiAlias,
+        child: DecoratedBox(
+          key: const Key('more_header_gradient'),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+            ),
+          ),
+          child: TbPressScale(
+            borderRadius: DesignTokens.borderRadiusLarge,
+            onTap: onTap,
+            child: Padding(
+              padding: DesignTokens.cardPadding,
+              child: Row(
+                children: [
+                  Container(
+                    key: const Key('more_avatar'),
+                    width: 52,
+                    height: 52,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [scheme.primary, scheme.tertiary],
+                      ),
+                    ),
+                    child: Text(
+                      initials,
+                      style: textTheme.titleMedium?.copyWith(
+                        color: scheme.onPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: DesignTokens.spacing12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.titleMedium?.copyWith(
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (email.isNotEmpty) ...[
-                        const SizedBox(height: DesignTokens.spacing2),
+                  const SizedBox(width: DesignTokens.spacing12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          email,
+                          displayName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
+                          style: textTheme.titleMedium?.copyWith(
+                            color: scheme.onPrimaryContainer,
+                            fontWeight: FontWeight.w600,
                           ),
+                        ),
+                        if (email.isNotEmpty && email != displayName) ...[
+                          const SizedBox(height: DesignTokens.spacing2),
+                          Text(
+                            email,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: DesignTokens.spacing8),
+                        Wrap(
+                          spacing: DesignTokens.spacing8,
+                          runSpacing: DesignTokens.spacing4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (mode == SessionMode.demo)
+                              TbStatusBadge.demo(compact: true)
+                            else
+                              const TbStatusBadge(
+                                label: 'LIVE',
+                                icon: TbIconKind.livePulse,
+                                tone: TbStatusTone.online,
+                                compact: true,
+                              ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: DesignTokens.spacing8,
+                                vertical: DesignTokens.spacing2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.tertiaryContainer,
+                                borderRadius: DesignTokens.borderRadiusRound,
+                              ),
+                              child: Text(
+                                roleLabel,
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: scheme.onTertiaryContainer,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (mode == SessionMode.live &&
+                                hostLabel.isNotEmpty)
+                              Text(
+                                hostLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: scheme.onPrimaryContainer,
+                                ),
+                              ),
+                          ],
                         ),
                       ],
-                      const SizedBox(height: DesignTokens.spacing8),
-                      Wrap(
-                        spacing: DesignTokens.spacing8,
-                        runSpacing: DesignTokens.spacing4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (mode == SessionMode.demo)
-                            TbStatusBadge.demo(compact: true)
-                          else
-                            const TbStatusBadge(
-                              label: 'LIVE',
-                              icon: TbIconKind.livePulse,
-                              tone: TbStatusTone.online,
-                              compact: true,
-                            ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: DesignTokens.spacing8,
-                              vertical: DesignTokens.spacing2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHigh,
-                              borderRadius: DesignTokens.borderRadiusRound,
-                            ),
-                            child: Text(
-                              roleLabel,
-                              style: textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (mode == SessionMode.live && hostLabel.isNotEmpty)
-                            Text(
-                              hostLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: DesignTokens.spacing8),
-                Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
-              ],
+                  const SizedBox(width: DesignTokens.spacing8),
+                  Icon(Icons.chevron_right, color: scheme.onPrimaryContainer),
+                ],
+              ),
             ),
           ),
         ),
@@ -374,117 +409,68 @@ class _UserHeaderCard extends StatelessWidget {
   }
 }
 
-class _GroupedSection extends StatelessWidget {
-  const _GroupedSection({required this.children});
+/// Tonal background/foreground pair for a row's leading tile.
+class _RowTone {
+  const _RowTone(this.container, this.on);
 
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: DesignTokens.borderRadiusLarge,
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            children[i],
-            if (i < children.length - 1)
-              Divider(
-                height: 1,
-                thickness: 1,
-                indent: 56,
-                color: scheme.outlineVariant,
-              ),
-          ],
-        ],
-      ),
-    );
-  }
+  final Color container;
+  final Color on;
 }
 
-class _MoreTile extends StatelessWidget {
-  const _MoreTile({
-    required this.leading,
+/// Navigation row inside a [TbSectionCard]: icon, title, one meta line, chevron.
+class _MoreRow extends StatelessWidget {
+  const _MoreRow({
+    this.icon,
+    this.materialIcon,
     required this.title,
-    required this.subtitle,
+    required this.meta,
     required this.onTap,
-    this.trailingBadge,
+    this.badge,
+    required this.tone,
   });
 
-  final Widget leading;
+  final _RowTone tone;
+  final TbIconKind? icon;
+  final IconData? materialIcon;
   final String title;
-  final String subtitle;
+  final String meta;
   final VoidCallback onTap;
-  final Widget? trailingBadge;
+  final Widget? badge;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
 
-    return Semantics(
-      button: true,
-      label: title,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: DesignTokens.minTouchTarget,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: DesignTokens.spacing16,
-              vertical: DesignTokens.spacing12,
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: DesignTokens.iconLarge,
-                  child: Center(child: leading),
-                ),
-                const SizedBox(width: DesignTokens.spacing12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodyLarge?.copyWith(
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (trailingBadge != null) ...[
-                  const SizedBox(width: DesignTokens.spacing8),
-                  trailingBadge!,
-                ],
-                const SizedBox(width: DesignTokens.spacing4),
-                Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
-              ],
-            ),
-          ),
+    return TbListRow(
+      leading: Container(
+        key: const Key('more_row_tile'),
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: tone.container,
+          borderRadius: BorderRadius.circular(DesignTokens.radiusLarge),
         ),
+        alignment: Alignment.center,
+        child: icon != null
+            ? TbIcon(icon!, color: tone.on)
+            : Icon(materialIcon, size: DesignTokens.iconMedium, color: tone.on),
       ),
+      title: title,
+      meta: meta,
+      contentPadding: const EdgeInsets.symmetric(
+        vertical: DesignTokens.spacing4,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (badge != null) ...[
+            badge!,
+            const SizedBox(width: DesignTokens.spacing4),
+          ],
+          Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+        ],
+      ),
+      onTap: onTap,
     );
   }
 }

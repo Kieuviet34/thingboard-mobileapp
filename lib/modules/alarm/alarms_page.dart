@@ -4,17 +4,19 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
-import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/alarm_details_page.dart';
+import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_summary_strip.dart';
+import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_tone.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/user_info_avatar_widget.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
@@ -146,6 +148,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
     final width = MediaQuery.sizeOf(context).width;
     final useTwoPane = width >= DesignTokens.mediumMaxWidth;
     final scheme = Theme.of(context).colorScheme;
+    final bottomPadding = DesignTokens.bottomScrollPadding(context);
 
     final hasFilters =
         filter.statusList.isNotEmpty ||
@@ -242,43 +245,63 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
             ),
           );
 
-    final listContent = alarmsAsync.when(
-      loading: () => const SingleChildScrollView(
-        padding: DesignTokens.paddingMedium,
-        child: TbShimmerList(itemCount: 5),
+    Widget wrapWithFilters(Widget child, {Widget? summary}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        filterStrip,
+        ?summary,
+        Expanded(child: child),
+      ],
+    );
+
+    final bodyContent = alarmsAsync.when(
+      loading: () => wrapWithFilters(
+        SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            DesignTokens.spacing16,
+            DesignTokens.spacing4,
+            DesignTokens.spacing16,
+            bottomPadding,
+          ),
+          child: const TbShimmerList(itemCount: 5),
+        ),
       ),
       error: (err, _) {
-        final failure = err is TbFailure ? err : null;
-        final is403 = failure?.type == TbFailureType.permissionDenied;
-        return TbEmptyState(
-          icon: TbIconKind.severityCritical,
-          title: is403 ? 'Access Restricted' : 'Failed to load alarms',
-          subtitle: is403
-              ? 'You do not have permission to view alarms.'
-              : (err is TbFailure ? err.message : err.toString()),
-          isError: true,
-          actionLabel: is403 ? null : 'Retry',
-          onAction: is403
-              ? null
-              : () => ref
-                    .read(alarmsListProvider(widget.originatorId).notifier)
-                    .refresh(),
+        final is403 =
+            err is TbFailure && err.type == TbFailureType.permissionDenied;
+        return wrapWithFilters(
+          TbEmptyState(
+            icon: TbIconKind.severityCritical,
+            title: is403 ? 'Access Restricted' : 'Failed to load alarms',
+            subtitle: is403
+                ? 'You do not have permission to view alarms.'
+                : (err is TbFailure ? err.message : err.toString()),
+            isError: true,
+            actionLabel: is403 ? null : 'Retry',
+            onAction: is403
+                ? null
+                : () => ref
+                      .read(alarmsListProvider(widget.originatorId).notifier)
+                      .refresh(),
+          ),
         );
       },
       data: (paged) {
         if (paged.items.isEmpty) {
-          return TbEmptyState(
-            icon: TbIconKind.statusCleared,
-            title: 'No alarms',
-            subtitle: hasFilters
-                ? 'Adjust filters to see alarms'
-                : 'All systems nominal',
-            actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
-            onAction: hasFilters
-                ? _clearAllFilters
-                : () => ref
-                      .read(alarmsListProvider(widget.originatorId).notifier)
-                      .refresh(),
+          return wrapWithFilters(
+            TbEmptyState(
+              icon: TbIconKind.statusCleared,
+              title: 'No alarms',
+              subtitle: hasFilters
+                  ? 'Adjust filters to see alarms'
+                  : 'All systems nominal',
+              actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
+              onAction: hasFilters
+                  ? _clearAllFilters
+                  : () => ref
+                        .read(alarmsListProvider(widget.originatorId).notifier)
+                        .refresh(),
+            ),
           );
         }
 
@@ -295,11 +318,12 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
               .refresh(),
           child: ListView.builder(
             controller: _scrollController,
-            padding: const EdgeInsets.fromLTRB(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
               DesignTokens.spacing16,
               DesignTokens.spacing4,
               DesignTokens.spacing16,
-              84.0,
+              bottomPadding,
             ),
             itemCount: paged.items.length + (paged.hasNext ? 1 : 0),
             itemBuilder: (context, index) {
@@ -346,11 +370,15 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
           ),
         );
 
-        if (!useTwoPane) return listView;
+        final listPane = wrapWithFilters(
+          listView,
+          summary: AlarmSummaryStrip(alarms: paged.items),
+        );
+        if (!useTwoPane) return listPane;
 
         return Row(
           children: [
-            Expanded(flex: 4, child: listView),
+            Expanded(flex: 4, child: listPane),
             VerticalDivider(
               width: 1,
               thickness: 1,
@@ -376,12 +404,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
 
     return Scaffold(
       appBar: appBar,
-      body: Column(
-        children: [
-          filterStrip,
-          Expanded(child: listContent),
-        ],
-      ),
+      body: SafeArea(bottom: false, child: bodyContent),
     );
   }
 }
@@ -402,16 +425,6 @@ class _AlarmRowCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onAck;
   final VoidCallback? onClear;
-
-  Color _accentFor(TbStatusColors colors, AlarmSeverity severity) {
-    return switch (severity) {
-      AlarmSeverity.critical => colors.critical,
-      AlarmSeverity.major => colors.major,
-      AlarmSeverity.minor => colors.minor,
-      AlarmSeverity.warning => colors.warning,
-      AlarmSeverity.indeterminate => colors.indeterminate,
-    };
-  }
 
   String _relativeTime(int epochMs) {
     if (epochMs <= 0) return 'now';
@@ -434,158 +447,137 @@ class _AlarmRowCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final statusColors = TbStatusColors.of(context);
-    final accent = alarm.cleared
-        ? statusColors.cleared
-        : _accentFor(statusColors, alarm.severity);
-
-    final iconWidget = TbIcon(
-      TbIcons.kindForSeverity(alarm.severity),
-      size: DesignTokens.iconMedium,
-      color: accent,
-      semanticLabel: '${alarm.severity.label} alarm',
+    final tone = AlarmTone.of(
+      TbStatusColors.of(context),
+      alarm.severity,
+      cleared: alarm.cleared,
     );
 
-    final heroOrIcon = enableHero
-        ? Hero(tag: 'alarm-${alarm.id}', child: iconWidget)
-        : iconWidget;
-
-    return Material(
-      color: selected
-          ? scheme.primaryContainer.withValues(alpha: 0.45)
-          : scheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
+    final iconTile = Container(
+      key: Key('alarm-tile-${alarm.id}'),
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: tone.container,
         borderRadius: DesignTokens.borderRadiusLarge,
-        side: BorderSide(
-          color: selected ? scheme.primary : scheme.outlineVariant,
-        ),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: TbPressScale(
-        onTap: onTap,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: accent, width: 4)),
-          ),
-          child: Padding(
-            padding: DesignTokens.cardPadding,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: DesignTokens.spacing8,
-              children: [
-                // Line 1: Severity icon + Alarm type + 1-word badge
-                LayoutBuilder(
-                  builder: (context, constraints) => Row(
-                    children: [
-                      heroOrIcon,
-                      const SizedBox(width: DesignTokens.spacing8),
-                      Expanded(
-                        child: Text(
-                          alarm.type,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: DesignTokens.spacing8),
-                      // Non-flex children are laid out against the full row
-                      // width, so cap the badge at what the icon and gaps leave.
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth:
-                              (constraints.maxWidth -
-                                      DesignTokens.iconMedium -
-                                      DesignTokens.spacing8 * 2)
-                                  .clamp(0.0, double.infinity),
-                        ),
-                        child: alarm.cleared
-                            ? TbStatusBadge.cleared(compact: true)
-                            : TbStatusBadge.severity(
-                                alarm.severity,
-                                compact: true,
-                              ),
-                      ),
-                    ],
-                  ),
+      alignment: Alignment.center,
+      child: TbIcon(
+        TbIcons.kindForSeverity(alarm.severity),
+        size: DesignTokens.iconMedium,
+        color: tone.onContainer,
+        semanticLabel: '${alarm.severity.label} alarm',
+      ),
+    );
+    final leading = enableHero
+        ? Hero(tag: 'alarm-${alarm.id}', child: iconTile)
+        : iconTile;
+
+    final hasAssignee =
+        alarm.assigneeName != null && alarm.assigneeName!.isNotEmpty;
+
+    return TbPressScale(
+      onTap: onTap,
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: selected
+              ? scheme.primaryContainer.withValues(alpha: 0.45)
+              : null,
+          gradient: selected
+              ? null
+              : LinearGradient(
+                  colors: [
+                    tone.container.withValues(alpha: 0.5),
+                    scheme.surfaceContainerLow,
+                  ],
+                  stops: const [0, 0.55],
                 ),
-                // Line 2: Originator + relative time + assignee avatar
-                Row(
+          borderRadius: DesignTokens.borderRadiusLarge,
+          border: Border.all(
+            color: selected ? scheme.primary : scheme.outlineVariant,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TbListRow(
+              leading: leading,
+              title: alarm.type,
+              meta:
+                  '${alarm.displayOriginator} · ${_relativeTime(alarm.createdTime)}',
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : DesignTokens.motionMedium,
+                    child: KeyedSubtree(
+                      key: ValueKey<String>(
+                        '${alarm.severity.wireValue}-${alarm.cleared}',
+                      ),
+                      child: alarm.cleared
+                          ? TbStatusBadge.cleared(compact: true)
+                          : TbStatusBadge.severity(
+                              alarm.severity,
+                              compact: true,
+                            ),
+                    ),
+                  ),
+                  if (hasAssignee) ...[
+                    const SizedBox(width: DesignTokens.spacing4),
+                    UserInfoAvatarWidget(
+                      shortName: _initials(alarm.assigneeName!),
+                      size: 24,
+                      semanticLabel: 'Assigned to ${alarm.assigneeName}',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            // Quick actions on their own wrapping line so narrow rows never overflow.
+            if (onAck != null || onClear != null)
+              Padding(
+                padding: const EdgeInsets.only(
+                  right: DesignTokens.spacing8,
+                  bottom: DesignTokens.spacing4,
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
                   children: [
-                    Expanded(
-                      child: Text(
-                        '${alarm.displayOriginator} · ${alarm.acknowledged ? 'ACK' : 'UNACK'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                    if (onAck != null)
+                      IconButton(
+                        key: Key('quick-ack-${alarm.id}'),
+                        tooltip: 'Ack',
+                        constraints: const BoxConstraints(
+                          minWidth: DesignTokens.minTouchTarget,
+                          minHeight: DesignTokens.minTouchTarget,
+                        ),
+                        onPressed: onAck,
+                        icon: const Icon(
+                          Icons.check,
+                          size: DesignTokens.iconSmall,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: DesignTokens.spacing8),
-                    Text(
-                      _relativeTime(alarm.createdTime),
-                      style: TbTextStyles.tabular(
-                        textTheme.labelSmall ?? TbTextStyles.labelSmall,
-                      ).copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    if (alarm.assigneeName != null &&
-                        alarm.assigneeName!.isNotEmpty) ...[
-                      const SizedBox(width: DesignTokens.spacing8),
-                      UserInfoAvatarWidget(
-                        shortName: _initials(alarm.assigneeName!),
-                        size: DesignTokens.iconMedium,
-                        semanticLabel: 'Assigned to ${alarm.assigneeName}',
+                    if (onClear != null)
+                      IconButton(
+                        key: Key('quick-clear-${alarm.id}'),
+                        tooltip: 'Clear',
+                        constraints: const BoxConstraints(
+                          minWidth: DesignTokens.minTouchTarget,
+                          minHeight: DesignTokens.minTouchTarget,
+                        ),
+                        onPressed: onClear,
+                        icon: const Icon(
+                          Icons.done_all,
+                          size: DesignTokens.iconSmall,
+                        ),
                       ),
-                    ],
                   ],
                 ),
-                // Line 3: Quick Ack / Clear actions (>=48dp touch targets)
-                if (onAck != null || onClear != null)
-                  Wrap(
-                    spacing: DesignTokens.spacing8,
-                    runSpacing: DesignTokens.spacing4,
-                    children: [
-                      if (onAck != null)
-                        TextButton.icon(
-                          key: Key('quick-ack-${alarm.id}'),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(
-                              DesignTokens.minTouchTarget,
-                              DesignTokens.minTouchTarget,
-                            ),
-                          ),
-                          onPressed: onAck,
-                          icon: const Icon(
-                            Icons.check,
-                            size: DesignTokens.iconSmall,
-                          ),
-                          label: const Text('Ack'),
-                        ),
-                      if (onClear != null)
-                        TextButton.icon(
-                          key: Key('quick-clear-${alarm.id}'),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(
-                              DesignTokens.minTouchTarget,
-                              DesignTokens.minTouchTarget,
-                            ),
-                          ),
-                          onPressed: onClear,
-                          icon: const Icon(
-                            Icons.done_all,
-                            size: DesignTokens.iconSmall,
-                          ),
-                          label: const Text('Clear'),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
+              ),
+          ],
         ),
       ),
     );

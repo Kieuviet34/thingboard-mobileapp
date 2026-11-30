@@ -11,6 +11,7 @@ import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 
@@ -124,9 +125,14 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
           isError: true,
         );
       },
-      loading: () => const SingleChildScrollView(
-        padding: DesignTokens.paddingMedium,
-        child: TbShimmerList(itemCount: 6),
+      loading: () => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.spacing16,
+          DesignTokens.bottomScrollPadding(context),
+        ),
+        child: const TbShimmerList(itemCount: 6),
       ),
       data: (pagedState) {
         if (pagedState.items.isEmpty) {
@@ -168,14 +174,12 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
           child: ListView.separated(
             controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: isTwoPane
-                ? DesignTokens.paddingMedium
-                : const EdgeInsets.fromLTRB(
-                    DesignTokens.spacing16,
-                    DesignTokens.spacing16,
-                    DesignTokens.spacing16,
-                    84.0,
-                  ),
+            padding: EdgeInsets.fromLTRB(
+              DesignTokens.spacing16,
+              DesignTokens.spacing16,
+              DesignTokens.spacing16,
+              DesignTokens.bottomScrollPadding(context),
+            ),
             itemCount:
                 pagedState.items.length + (pagedState.isLoadingMore ? 1 : 0),
             separatorBuilder: (_, _) =>
@@ -226,6 +230,7 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
     return Scaffold(
       appBar: appBar,
       body: SafeArea(
+        bottom: false,
         child: isTwoPane
             ? Row(
                 children: [
@@ -290,10 +295,10 @@ class _CustomerListCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    final location = customer.locationSummary;
-    final hasContact = customer.email.isNotEmpty || customer.phone.isNotEmpty;
+    // Sub-customers get the secondary tone, top-level customers primary.
+    final (tileBg, tileFg) = customer.parentCustomerId != null
+        ? (scheme.secondaryContainer, scheme.onSecondaryContainer)
+        : (scheme.primaryContainer, scheme.onPrimaryContainer);
 
     return Semantics(
       button: true,
@@ -311,88 +316,31 @@ class _CustomerListCard extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: TbPressScale(
-          borderRadius: DesignTokens.borderRadiusLarge,
           onTap: onTap,
-          child: Padding(
-            padding: DesignTokens.cardPadding,
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? scheme.primary
-                        : scheme.surfaceContainerHigh,
-                    borderRadius: DesignTokens.borderRadiusMedium,
-                  ),
-                  child: Center(
-                    child: TbIcon(
-                      TbIconKind.customerOrg,
-                      size: DesignTokens.iconMedium,
-                      color: isSelected ? scheme.onPrimary : scheme.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        customer.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.titleSmall?.copyWith(
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (location.isNotEmpty) ...[
-                        const SizedBox(height: DesignTokens.spacing4),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.place_outlined,
-                              size: DesignTokens.iconXs,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: DesignTokens.spacing4),
-                            Expanded(
-                              child: Text(
-                                location,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (hasContact) ...[
-                        const SizedBox(height: DesignTokens.spacing4),
-                        Text(
-                          customer.email.isNotEmpty
-                              ? customer.email
-                              : customer.phone,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing8),
-                Icon(
-                  Icons.chevron_right,
-                  color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-              ],
+          borderRadius: DesignTokens.borderRadiusLarge,
+          child: TbListRow(
+            title: customer.title,
+            meta: customer.locationSummary.isNotEmpty
+                ? customer.locationSummary
+                : (customer.email.isNotEmpty ? customer.email : customer.phone),
+            leading: Container(
+              key: Key('customer-tile-${customer.id}'),
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tileBg,
+                borderRadius: DesignTokens.borderRadiusLarge,
+              ),
+              child: TbIcon(
+                TbIconKind.customerOrg,
+                size: DesignTokens.iconMedium,
+                color: tileFg,
+              ),
+            ),
+            trailing: Icon(
+              Icons.chevron_right,
+              color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
             ),
           ),
         ),

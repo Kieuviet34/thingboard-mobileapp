@@ -604,7 +604,8 @@ bool _isSpinning() {
   return find
       .byWidgetPredicate(
         (w) =>
-            w is ProgressIndicator ||
+            // A determinate bar (e.g. Home's online ratio) is not a hang spinner.
+            (w is ProgressIndicator && w.value == null) ||
             w.runtimeType.toString().contains('Shimmer'),
       )
       .evaluate()

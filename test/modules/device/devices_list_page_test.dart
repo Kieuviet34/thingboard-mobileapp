@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
@@ -24,8 +25,10 @@ import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/modules/device/devices_list_page.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 import '../../helpers/fake_app_preferences.dart';
 import '../../helpers/fake_secure_storage.dart';
@@ -324,6 +327,81 @@ void main() {
       },
     );
 
+    testWidgets('leading tile is tonal per online and offline status', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final colors = TbStatusColors.light();
+      Color? tileColor(String id) =>
+          ((tester
+                      .widget<Container>(find.byKey(Key('device-tile-$id')))
+                      .decoration)
+                  as BoxDecoration)
+              .color;
+
+      expect(tileColor('dev-1'), colors.onlineContainer);
+      expect(tileColor('dev-2'), colors.offlineContainer);
+      expect(
+        tester.getSize(find.byKey(const Key('device-tile-dev-1'))),
+        const Size(44, 44),
+      );
+    });
+
+    testWidgets('rows keep equal height with or without telemetry', (
+      WidgetTester tester,
+    ) async {
+      repo.items.add(
+        const TbDeviceInfo(
+          id: 'dev-bare',
+          name: 'Bare Device',
+          type: 'Sensor',
+          active: true,
+        ),
+      );
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final withTelemetry = tester.getSize(
+        find.byKey(const Key('device-row-dev-1')),
+      );
+      final bare = tester.getSize(find.byKey(const Key('device-row-dev-bare')));
+      expect(bare.height, withTelemetry.height);
+    });
+
+    testWidgets('rows use TbListRow with meta line and online badge', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final row = find.byKey(const Key('device-row-dev-1'));
+      final listRow = find.descendant(
+        of: row,
+        matching: find.byType(TbListRow),
+      );
+      expect(listRow, findsOneWidget);
+      expect(
+        find.descendant(
+          of: listRow,
+          matching: find.text('Thermometer · Floor 1 Room 101'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: listRow, matching: find.byType(TbStatusBadge)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('device-row-dev-2')),
+          matching: find.text('OFFLINE'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('toggles search bar and filters devices by query', (
       WidgetTester tester,
     ) async {
@@ -416,7 +494,8 @@ void main() {
         await tester.pumpWidget(buildTestWidget(tester));
         await tester.pumpAndSettle();
 
-        await tester.drag(find.byType(ListView), const Offset(0, -1000));
+        // Rows are a uniform 110dp, so the list is longer than before.
+        await tester.drag(find.byType(ListView), const Offset(0, -2000));
         await tester.pumpAndSettle();
 
         expect(find.text('Retry loading more'), findsOneWidget);

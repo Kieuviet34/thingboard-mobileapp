@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
@@ -17,6 +20,7 @@ import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -58,11 +62,10 @@ class DashboardDetailsPage extends ConsumerStatefulWidget {
 }
 
 class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
-  static const List<String> _allKeys = <String>[];
-
   bool _isFullscreen = false;
   DashboardTimeWindow _timeWindow = DashboardTimeWindow.h24;
   String? _lastVisitedId;
+  List<String> _liveKeys = const <String>[];
 
   @override
   void initState() {
@@ -76,7 +79,15 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
     if (oldWidget.dashboardId != widget.dashboardId) {
       _isFullscreen = false;
       _timeWindow = DashboardTimeWindow.h24;
+      _liveKeys = const <String>[];
       _recordVisit(widget.dashboardId);
+    }
+  }
+
+  void _syncStableKeys(Iterable<String> nextKeys) {
+    final sorted = nextKeys.toList()..sort();
+    if (!listEquals(_liveKeys, sorted)) {
+      _liveKeys = List<String>.unmodifiable(sorted);
     }
   }
 
@@ -98,44 +109,13 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
     });
   }
 
-  EntityId _resolveTelemetryEntity(TbDashboard dashboard) {
-    final aliases = dashboard.configuration['entityAliases'];
-    if (aliases is Map<String, dynamic>) {
-      for (final rawAlias in aliases.values) {
-        if (rawAlias is! Map<String, dynamic>) continue;
-        final filter = rawAlias['filter'];
-        if (filter is! Map<String, dynamic>) continue;
-        final single = EntityId.maybeFromJson(filter['singleEntity']);
-        if (single != null) return single;
-        final entityType = EntityType.fromWire(filter['entityType'] as String?);
-        final list = filter['entityList'];
-        if (list is List && list.isNotEmpty && list.first is String) {
-          return EntityId(entityType: entityType, id: list.first as String);
-        }
-      }
-    }
-
-    const demoDeviceMap = <String, String>{
-      'dash-1': 'dev-1',
-      'dash-2': 'dev-4',
-      'dash-3': 'dev-5',
-      'dash-4': 'dev-6',
-      'dash-5': 'dev-3',
-      'dash-6': 'dev-4',
-    };
-    final mappedDeviceId = demoDeviceMap[dashboard.info.id];
-    if (mappedDeviceId != null) {
-      return EntityId(entityType: EntityType.device, id: mappedDeviceId);
-    }
-    return EntityId(entityType: EntityType.dashboard, id: dashboard.info.id);
-  }
-
   Future<void> _selectTimeWindow(
     DashboardTimeWindow next,
-    EntityId entityId,
+    EntityId? entityId,
   ) async {
     if (next == _timeWindow) return;
     setState(() => _timeWindow = next);
+    if (entityId == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final startTs = now - next.duration.inMilliseconds;
     await ref
@@ -143,7 +123,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
         .loadRange(
           TbTsHistoryQuery(
             entityId: entityId,
-            keys: _allKeys,
+            keys: _liveKeys,
             startTs: startTs,
             endTs: now,
           ),
@@ -212,6 +192,13 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
       ),
     ];
 
+    final scrollPadding = EdgeInsets.fromLTRB(
+      DesignTokens.spacing16,
+      DesignTokens.spacing16,
+      DesignTokens.spacing16,
+      DesignTokens.bottomScrollPadding(context),
+    );
+
     return Scaffold(
       appBar: (_isFullscreen || widget.embedded)
           ? null
@@ -246,10 +233,11 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
             )
           : null,
       body: SafeArea(
+        bottom: false,
         child: dashboardAsync.when(
-          loading: () => const SingleChildScrollView(
-            padding: DesignTokens.paddingMedium,
-            child: TbShimmerList(itemCount: 3),
+          loading: () => SingleChildScrollView(
+            padding: scrollPadding,
+            child: const TbShimmerList(itemCount: 3),
           ),
           error: (error, _) => TbEmptyState(
             icon: TbIconKind.dashboardTile,
@@ -261,20 +249,54 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                 ref.invalidate(dashboardDetailsProvider(widget.dashboardId)),
           ),
           data: (dashboard) {
-            final entityId = _resolveTelemetryEntity(dashboard);
-            final liveTelemetry = ref
-                .watch(
-                  liveEntityTelemetryProvider((id: entityId, keys: _allKeys)),
-                )
-                .valueOrNull;
+            final EntityId? entityId = isDemo
+                ? (dashboard.resolveStaticTelemetryEntity() ??
+                      EntityId(
+                        entityType: EntityType.dashboard,
+                        id: dashboard.info.id,
+                      ))
+                : ref
+                      .watch(
+                        dashboardTelemetryEntityProvider(widget.dashboardId),
+                      )
+                      .valueOrNull;
+
+            if (entityId == null) {
+              return SingleChildScrollView(
+                padding: scrollPadding,
+                child: const TbShimmerList(itemCount: 3),
+              );
+            }
+
+            final latestAsync = ref.watch(
+              entityLatestTelemetryProvider(entityId),
+            );
+            final latestTelemetry = latestAsync.valueOrNull;
             final historyAsync = ref.watch(
               entityTelemetryHistoryProvider(entityId),
             );
             final history =
                 historyAsync.valueOrNull ?? const <String, List<TbTsPoint>>{};
 
+            _syncStableKeys(<String>{
+              ...?latestTelemetry?.keys,
+              ...history.keys,
+            });
+
+            final liveTelemetry = (isDemo || _liveKeys.isNotEmpty)
+                ? ref
+                      .watch(
+                        liveEntityTelemetryProvider((
+                          id: entityId,
+                          keys: _liveKeys,
+                        )),
+                      )
+                      .valueOrNull
+                : null;
+
             final metricCards = _buildMetricEntries(
               dashboard: dashboard,
+              latestTelemetry: latestTelemetry,
               liveTelemetry: liveTelemetry,
               history: history,
             );
@@ -282,38 +304,33 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
             return CustomScrollView(
               slivers: [
                 SliverPadding(
-                  padding: DesignTokens.paddingMedium,
+                  padding: scrollPadding,
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
-                      if (widget.embedded && !_isFullscreen) ...[
-                        Row(
-                          children: [
-                            titleBadge,
-                            const SizedBox(width: DesignTokens.spacing8),
-                            Expanded(
-                              child: Text(
-                                dashboard.info.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.titleMedium?.copyWith(
-                                  color: scheme.onSurface,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                      _DashboardSummaryCard(
+                        title: dashboard.info.title,
+                        targetName: isDemo
+                            ? null
+                            : ref.watch(
+                                dashboardTargetNameProvider(widget.dashboardId),
                               ),
-                            ),
-                            ...actionButtons,
-                          ],
-                        ),
-                        const SizedBox(height: DesignTokens.spacing12),
-                      ],
-                      _StatusAndWindowBar(
                         isDemo: isDemo,
                         isLiveActive: isLiveActive,
+                        metricCount: metricCards.length,
+                        lastUpdateTs: _lastUpdateTs(<TbTsPoint>[
+                          ...?latestTelemetry?.values,
+                          ...?liveTelemetry?.values,
+                        ]),
                         timeWindow: _timeWindow,
                         onSelectWindow: (w) => _selectTimeWindow(w, entityId),
+                        actions: widget.embedded && !_isFullscreen
+                            ? actionButtons
+                            : const <Widget>[],
                       ),
                       const SizedBox(height: DesignTokens.spacing16),
-                      if (metricCards.isEmpty)
+                      if (metricCards.isEmpty && latestAsync.isLoading)
+                        const TbShimmerList(itemCount: 2)
+                      else if (metricCards.isEmpty)
                         TbEmptyState(
                           icon: TbIconKind.dashboardTile,
                           title: 'Web dashboard',
@@ -362,6 +379,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
 
   List<_DashboardMetricVm> _buildMetricEntries({
     required TbDashboard dashboard,
+    required Map<String, TbTsPoint>? latestTelemetry,
     required Map<String, TbTsPoint>? liveTelemetry,
     required Map<String, List<TbTsPoint>> history,
   }) {
@@ -383,23 +401,25 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
       );
     }
 
-    // Merge live WebSocket telemetry points not already shown.
-    if (liveTelemetry != null) {
-      for (final entry in liveTelemetry.entries) {
-        final norm = entry.key.toLowerCase();
-        if (seenKeys.any((k) => k.contains(norm) || norm.contains(k))) {
-          continue;
-        }
-        seenKeys.add(norm);
-        result.add(
-          _DashboardMetricVm(
-            key: entry.key,
-            label: entry.key,
-            value: entry.value.displayValue,
-            series: _findMatchingSeries(norm, history),
-          ),
-        );
+    // Merge REST latest telemetry overridden by live WebSocket telemetry points.
+    final combinedTelemetry = <String, TbTsPoint>{
+      ...?latestTelemetry,
+      ...?liveTelemetry,
+    };
+    for (final entry in combinedTelemetry.entries) {
+      final norm = entry.key.toLowerCase();
+      if (seenKeys.any((k) => k.contains(norm) || norm.contains(k))) {
+        continue;
       }
+      seenKeys.add(norm);
+      result.add(
+        _DashboardMetricVm(
+          key: entry.key,
+          label: entry.key,
+          value: entry.value.displayValue,
+          series: _findMatchingSeries(norm, history),
+        ),
+      );
     }
 
     // Fallback: surface history keys directly if live/static metrics are empty.
@@ -448,58 +468,176 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
   }
 }
 
-class _StatusAndWindowBar extends StatelessWidget {
-  const _StatusAndWindowBar({
+int? _lastUpdateTs(Iterable<TbTsPoint> points) {
+  final times = points.map((p) => p.ts).where((t) => t > 0);
+  return times.isEmpty ? null : times.reduce((a, b) => a > b ? a : b);
+}
+
+class _DashboardSummaryCard extends StatelessWidget {
+  const _DashboardSummaryCard({
+    required this.title,
+    required this.targetName,
     required this.isDemo,
     required this.isLiveActive,
+    required this.metricCount,
+    required this.lastUpdateTs,
     required this.timeWindow,
     required this.onSelectWindow,
+    required this.actions,
   });
 
+  static final DateFormat _timeFormat = DateFormat('yyyy-MM-dd HH:mm');
+
+  final String title;
+  final String? targetName;
   final bool isDemo;
   final bool isLiveActive;
+  final int metricCount;
+  final int? lastUpdateTs;
   final DashboardTimeWindow timeWindow;
   final ValueChanged<DashboardTimeWindow> onSelectWindow;
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: DesignTokens.spacing12,
-      runSpacing: DesignTokens.spacing8,
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final countStyle = TbTextStyles.tabular(
+      textTheme.headlineSmall ?? TbTextStyles.titleMedium,
+    ).copyWith(color: scheme.onPrimaryContainer, fontWeight: FontWeight.w700);
+
+    return DecoratedBox(
+      key: const Key('dashboard-summary'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [scheme.primaryContainer, scheme.surfaceContainerLow],
+        ),
+        borderRadius: DesignTokens.borderRadiusLarge,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: DesignTokens.cardPadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            LivePulseDot(
-              active: isLiveActive,
-              semanticLabel: isLiveActive ? 'Stream active' : 'Stream offline',
+            Row(
+              children: [
+                Container(
+                  key: const Key('dashboard-summary-tile'),
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    borderRadius: DesignTokens.borderRadiusLarge,
+                  ),
+                  child: TbIcon(
+                    TbIconKind.dashboardTile,
+                    size: DesignTokens.iconMedium,
+                    color: scheme.onPrimary,
+                  ),
+                ),
+                const SizedBox(width: DesignTokens.spacing12),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.titleMedium?.copyWith(
+                      color: scheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                ...actions,
+              ],
             ),
-            const SizedBox(width: DesignTokens.spacing8),
-            if (isDemo)
-              TbStatusBadge.demo(compact: true)
-            else
-              TbStatusBadge.online(isLiveActive, compact: true),
-          ],
-        ),
-        SegmentedButton<DashboardTimeWindow>(
-          showSelectedIcon: false,
-          selected: {timeWindow},
-          onSelectionChanged: (selection) {
-            if (selection.isNotEmpty) {
-              onSelectWindow(selection.first);
-            }
-          },
-          segments: [
-            for (final preset in DashboardTimeWindow.values)
-              ButtonSegment<DashboardTimeWindow>(
-                value: preset,
-                label: Text(preset.label),
+            const SizedBox(height: DesignTokens.spacing12),
+            Wrap(
+              spacing: DesignTokens.spacing8,
+              runSpacing: DesignTokens.spacing8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                LivePulseDot(
+                  active: isLiveActive,
+                  semanticLabel: isLiveActive
+                      ? 'Stream active'
+                      : 'Stream offline',
+                ),
+                if (isDemo)
+                  TbStatusBadge.demo(compact: true)
+                else
+                  TbStatusBadge(
+                    label: isLiveActive ? 'LIVE' : 'OFFLINE',
+                    icon: isLiveActive
+                        ? TbIconKind.livePulse
+                        : TbIconKind.offlineNode,
+                    tone: isLiveActive
+                        ? TbStatusTone.online
+                        : TbStatusTone.offline,
+                    compact: true,
+                  ),
+                AnimatedSwitcher(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : DesignTokens.motionMedium,
+                  transitionBuilder: (child, anim) =>
+                      FadeTransition(opacity: anim, child: child),
+                  child: KeyedSubtree(
+                    key: ValueKey<int>(metricCount),
+                    child: Text(
+                      '$metricCount',
+                      key: const Key('dashboard-summary-metrics'),
+                      style: countStyle,
+                    ),
+                  ),
+                ),
+                Text(
+                  'metrics',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: DesignTokens.spacing8),
+            if (targetName != null && targetName!.isNotEmpty)
+              TbKvRow(
+                label: 'Target',
+                value: targetName!,
+                valueKey: const Key('dashboard-summary-target'),
               ),
+            if (lastUpdateTs != null)
+              TbKvRow(
+                label: 'Updated',
+                value: _timeFormat.format(
+                  DateTime.fromMillisecondsSinceEpoch(lastUpdateTs!),
+                ),
+                valueKey: const Key('dashboard-summary-updated'),
+              ),
+            const SizedBox(height: DesignTokens.spacing8),
+            SegmentedButton<DashboardTimeWindow>(
+              showSelectedIcon: false,
+              selected: {timeWindow},
+              onSelectionChanged: (selection) {
+                if (selection.isNotEmpty) {
+                  onSelectWindow(selection.first);
+                }
+              },
+              segments: [
+                for (final preset in DashboardTimeWindow.values)
+                  ButtonSegment<DashboardTimeWindow>(
+                    value: preset,
+                    label: Text(preset.label),
+                  ),
+              ],
+            ),
           ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -529,32 +667,30 @@ class _TelemetryMetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: DesignTokens.cardPadding,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: DesignTokens.borderRadiusXl,
-        border: Border.all(color: scheme.outlineVariant),
-      ),
+    return TbSectionCard(
+      title: entry.label,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           TbMetricPill(
             icon: TbIcons.kindForTelemetryKey(entry.key),
-            label: entry.label,
             value: entry.value,
           ),
-          const SizedBox(height: DesignTokens.spacing12),
-          if (isLoadingHistory)
-            const TbShimmer(height: 52)
-          else if (entry.series.isNotEmpty)
-            TbSparklineChart(
-              values: entry.series,
-              height: 52,
-              semanticLabel: '${entry.label} trend',
-            ),
+          if (isLoadingHistory) ...[
+            const SizedBox(height: DesignTokens.spacing12),
+            const TbShimmer(height: 52),
+          ] else ...[
+            const SizedBox(height: DesignTokens.spacing12),
+            // Always reserve the chart slot so grid cards share one height.
+            if (entry.series.isNotEmpty)
+              TbSparklineChart(
+                values: entry.series,
+                height: 52,
+                semanticLabel: '${entry.label} trend',
+              )
+            else
+              const SizedBox(height: 52),
+          ],
         ],
       ),
     );

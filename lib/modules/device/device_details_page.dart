@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
@@ -17,10 +19,11 @@ import 'package:thingsboard_democloud_app/core/api/controllers/server_config_con
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
@@ -44,6 +47,64 @@ enum _TelemetryWindow {
   const _TelemetryWindow(this.label, this.duration);
   final String label;
   final Duration duration;
+}
+
+void _showDeviceSnackBar(BuildContext context, String message) {
+  final extraBottomChrome = math.max(
+    0.0,
+    MediaQuery.paddingOf(context).bottom -
+        MediaQuery.viewPaddingOf(context).bottom,
+  );
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          0,
+          DesignTokens.spacing16,
+          extraBottomChrome + DesignTokens.spacing12,
+        ),
+        content: Text(message),
+      ),
+    );
+}
+
+/// Centers an empty/error [TbEmptyState] in the unobstructed viewport above
+/// any floating [NavigationBar] (`MediaQuery.padding.bottom`), while remaining
+/// scrollable on compact viewports or `2.0x` text scales.
+class _BottomSafeStatePane extends StatelessWidget {
+  const _BottomSafeStatePane({required this.child, this.onRefresh});
+
+  final Widget child;
+  final Future<void> Function()? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final scrollable = LayoutBuilder(
+      builder: (context, constraints) {
+        final minHeight = constraints.hasBoundedHeight
+            ? math.max(0.0, constraints.maxHeight - bottomInset)
+            : 0.0;
+        return SingleChildScrollView(
+          physics: onRefresh != null
+              ? const AlwaysScrollableScrollPhysics()
+              : null,
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Center(child: child),
+          ),
+        );
+      },
+    );
+    if (onRefresh != null) {
+      return RefreshIndicator(onRefresh: onRefresh!, child: scrollable);
+    }
+    return scrollable;
+  }
 }
 
 /// Material 3 Device Detail screen with Hero transition and 5 tabbed sections:
@@ -126,132 +187,58 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
   Widget build(BuildContext context) {
     final deviceAsync = ref.watch(deviceDetailsProvider(widget.deviceId));
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
     final titleText = deviceAsync.valueOrNull?.name ?? 'Device';
 
-    return Scaffold(
-      appBar: widget.embedded
-          ? null
-          : TbAppBar(
-              title: Text(titleText),
-              actions: [
-                IconButton(
-                  key: const Key('device-details-refresh-button'),
-                  tooltip: 'Refresh device',
-                  constraints: const BoxConstraints(
-                    minWidth: DesignTokens.minTouchTarget,
-                    minHeight: DesignTokens.minTouchTarget,
-                  ),
-                  icon: const Icon(Icons.refresh),
-                  onPressed: _refreshSection,
-                ),
-              ],
-            ),
-      body: deviceAsync.when(
-        loading: () => const SingleChildScrollView(
-          padding: DesignTokens.paddingMedium,
-          child: TbShimmerList(itemCount: 4),
+    final bodyContent = SafeArea(
+      top: !widget.embedded,
+      bottom: false,
+      child: deviceAsync.when(
+        loading: () => SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            DesignTokens.spacing16,
+            DesignTokens.spacing16,
+            DesignTokens.spacing16,
+            DesignTokens.bottomScrollPadding(context),
+          ),
+          child: const TbShimmerList(itemCount: 4),
         ),
         error: (err, _) {
-          final failure = err is TbFailure ? err : null;
-          final is403 = failure?.type == TbFailureType.permissionDenied;
-          return TbEmptyState(
-            icon: TbIconKind.severityCritical,
-            title: is403 ? 'Access Restricted' : 'Failed to load device',
-            subtitle: is403
-                ? 'You do not have permission to view this device.'
-                : (err is TbFailure ? err.message : err.toString()),
-            isError: true,
-            actionLabel: is403 ? null : 'Retry',
-            onAction: is403
-                ? null
-                : () => ref.invalidate(deviceDetailsProvider(widget.deviceId)),
+          final is403 =
+              err is TbFailure && err.type == TbFailureType.permissionDenied;
+          return _BottomSafeStatePane(
+            child: TbEmptyState(
+              icon: TbIconKind.severityCritical,
+              title: is403 ? 'Access Restricted' : 'Failed to load device',
+              subtitle: is403
+                  ? 'You do not have permission to view this device.'
+                  : (err is TbFailure ? err.message : err.toString()),
+              isError: true,
+              actionLabel: is403 ? null : 'Retry',
+              onAction: is403
+                  ? null
+                  : () =>
+                        ref.invalidate(deviceDetailsProvider(widget.deviceId)),
+            ),
           );
         },
         data: (device) {
-          final iconBox = Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: scheme.secondaryContainer,
-              borderRadius: DesignTokens.borderRadiusMedium,
-            ),
-            alignment: Alignment.center,
-            child: TbIcon(
-              TbIcons.kindForDeviceType(device.type),
-              size: DesignTokens.iconMedium,
-              color: scheme.onSecondaryContainer,
-              semanticLabel: device.type,
-            ),
-          );
-
-          final heroIcon = widget.embedded
-              ? iconBox
-              : Hero(tag: 'device-${device.id}', child: iconBox);
-
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Concise device header strip
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  DesignTokens.spacing16,
-                  DesignTokens.spacing12,
-                  DesignTokens.spacing16,
-                  DesignTokens.spacing8,
-                ),
-                child: Container(
-                  padding: DesignTokens.cardPadding,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
-                    borderRadius: DesignTokens.borderRadiusLarge,
-                    border: Border.all(color: scheme.outlineVariant),
+              TbStaggeredEntry(
+                index: 0,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing12,
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing8,
                   ),
-                  child: Row(
-                    children: [
-                      heroIcon,
-                      const SizedBox(width: DesignTokens.spacing12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: DesignTokens.spacing2,
-                          children: [
-                            Text(
-                              device.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              device.label.isNotEmpty
-                                  ? '${device.type} · ${device.label}'
-                                  : device.type,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: DesignTokens.spacing8),
-                      TbStatusBadge.online(device.active, compact: true),
-                      if (widget.embedded) ...[
-                        const SizedBox(width: DesignTokens.spacing4),
-                        IconButton(
-                          tooltip: 'Refresh device',
-                          constraints: const BoxConstraints(
-                            minWidth: DesignTokens.minTouchTarget,
-                            minHeight: DesignTokens.minTouchTarget,
-                          ),
-                          icon: const Icon(Icons.refresh),
-                          onPressed: _refreshSection,
-                        ),
-                      ],
-                    ],
+                  child: _DeviceHeaderCard(
+                    device: device,
+                    entityId: _entityId,
+                    embedded: widget.embedded,
+                    onRefresh: _refreshSection,
                   ),
                 ),
               ),
@@ -315,6 +302,197 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
         },
       ),
     );
+
+    if (widget.embedded) {
+      return Material(color: scheme.surface, child: bodyContent);
+    }
+
+    return Scaffold(
+      appBar: TbAppBar(
+        title: Text(titleText),
+        actions: [
+          IconButton(
+            key: const Key('device-details-refresh-button'),
+            tooltip: 'Refresh device',
+            constraints: const BoxConstraints(
+              minWidth: DesignTokens.minTouchTarget,
+              minHeight: DesignTokens.minTouchTarget,
+            ),
+            icon: const Icon(Icons.refresh),
+            onPressed: _refreshSection,
+          ),
+        ],
+      ),
+      body: bodyContent,
+    );
+  }
+}
+
+/// Highlighted header: tonal gradient, status tile, name, status badge, live dot
+/// and an animated metric count.
+class _DeviceHeaderCard extends ConsumerWidget {
+  const _DeviceHeaderCard({
+    required this.device,
+    required this.entityId,
+    required this.embedded,
+    required this.onRefresh,
+  });
+
+  final TbDeviceInfo device;
+  final EntityId entityId;
+  final bool embedded;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final status = TbStatusColors.of(context);
+    final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
+    final latest = ref.watch(entityLatestTelemetryProvider(entityId));
+    final metricCount = <String>{
+      ...device.telemetry.keys,
+      ...?latest.valueOrNull?.keys,
+    }.length;
+
+    final tileBg = device.active
+        ? status.onlineContainer
+        : status.offlineContainer;
+    final tileFg = device.active
+        ? status.onOnlineContainer
+        : status.onOfflineContainer;
+    final iconBox = Container(
+      key: const Key('device-header-tile'),
+      width: 48,
+      height: 48,
+      decoration: BoxDecoration(
+        color: tileBg,
+        borderRadius: DesignTokens.borderRadiusLarge,
+      ),
+      alignment: Alignment.center,
+      child: TbIcon(
+        TbIcons.kindForDeviceType(device.type),
+        size: DesignTokens.iconMedium,
+        color: tileFg,
+        semanticLabel: device.type,
+      ),
+    );
+    final heroIcon = embedded
+        ? iconBox
+        : Hero(tag: 'device-${device.id}', child: iconBox);
+
+    final onColor = scheme.onPrimaryContainer;
+    final liveLabel = mode == SessionMode.demo
+        ? 'Demo stream'
+        : (device.active ? 'Live' : 'Offline');
+
+    return Container(
+      key: const Key('device-header-card'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spacing16,
+        vertical: DesignTokens.spacing12,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            scheme.primaryContainer,
+            Color.lerp(scheme.primaryContainer, scheme.surface, 0.45)!,
+          ],
+        ),
+        borderRadius: DesignTokens.borderRadiusXl,
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          heroIcon,
+          const SizedBox(width: DesignTokens.spacing12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: DesignTokens.spacing2,
+              children: [
+                Text(
+                  device.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleMedium?.copyWith(
+                    color: onColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  device.label.isNotEmpty
+                      ? '${device.type} · ${device.label}'
+                      : device.type,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(color: onColor),
+                ),
+                // Scales down (never overflows) at 2x text on narrow cards.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      LivePulseDot(
+                        active: device.active,
+                        semanticLabel: device.active
+                            ? 'Live stream'
+                            : 'Offline',
+                      ),
+                      const SizedBox(width: DesignTokens.spacing8),
+                      Text(
+                        liveLabel,
+                        key: const Key('device-header-live-label'),
+                        maxLines: 1,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: onColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: DesignTokens.spacing12),
+                      TbAnimatedNumber(
+                        key: const Key('device-header-metric-count'),
+                        value: metricCount,
+                        style: textTheme.labelLarge?.copyWith(
+                          color: onColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: DesignTokens.spacing4),
+                      Text(
+                        'metrics',
+                        maxLines: 1,
+                        style: textTheme.labelMedium?.copyWith(color: onColor),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: DesignTokens.spacing8),
+          TbStatusBadge.online(device.active, compact: true),
+          if (embedded) ...[
+            const SizedBox(width: DesignTokens.spacing4),
+            IconButton(
+              tooltip: 'Refresh device',
+              color: onColor,
+              constraints: const BoxConstraints(
+                minWidth: DesignTokens.minTouchTarget,
+                minHeight: DesignTokens.minTouchTarget,
+              ),
+              padding: DesignTokens.paddingZero,
+              icon: const Icon(Icons.refresh),
+              onPressed: onRefresh,
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 
@@ -340,7 +518,6 @@ class _TelemetrySection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
     final latestAsync = ref.watch(entityLatestTelemetryProvider(entityId));
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
 
@@ -366,45 +543,30 @@ class _TelemetrySection extends ConsumerWidget {
           entry.key: entry.value.displayValue,
     };
 
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(entityLatestTelemetryProvider(entityId));
         ref.invalidate(entityTelemetryHistoryProvider(entityId));
       },
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
           DesignTokens.spacing16,
           0,
           DesignTokens.spacing16,
-          DesignTokens.spacing24,
+          DesignTokens.bottomScrollPadding(context),
         ),
         itemCount: 3,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Padding(
-              padding: const EdgeInsets.only(bottom: DesignTokens.spacing12),
-              child: Row(
-                children: [
-                  LivePulseDot(
-                    active: device.active,
-                    semanticLabel: device.active ? 'Live stream' : 'Offline',
-                  ),
-                  const SizedBox(width: DesignTokens.spacing4),
-                  Expanded(
-                    child: Text(
-                      mode == SessionMode.demo ? 'Demo stream' : 'Live stream',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.labelMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Wrap(
+              padding: const EdgeInsets.only(bottom: DesignTokens.spacing4),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     spacing: DesignTokens.spacing4,
                     children: [
                       for (final w in _TelemetryWindow.values)
@@ -416,7 +578,7 @@ class _TelemetrySection extends ConsumerWidget {
                         ),
                     ],
                   ),
-                ],
+                ),
               ),
             );
           }
@@ -428,27 +590,37 @@ class _TelemetrySection extends ConsumerWidget {
               );
             }
             if (combinedLatest.isEmpty) {
-              return const Padding(
-                padding: EdgeInsets.only(bottom: DesignTokens.spacing12),
-                child: TbEmptyState(
-                  icon: TbIconKind.temperature,
-                  title: 'No telemetry yet',
-                ),
+              return const TbEmptyState(
+                icon: TbIconKind.temperature,
+                title: 'No telemetry yet',
               );
             }
             return Padding(
               padding: const EdgeInsets.only(bottom: DesignTokens.spacing16),
-              child: Wrap(
-                spacing: DesignTokens.spacing8,
-                runSpacing: DesignTokens.spacing8,
-                children: [
-                  for (final entry in combinedLatest.entries)
-                    TbMetricPill(
-                      icon: TbIcons.kindForTelemetryKey(entry.key),
-                      label: entry.key,
-                      value: entry.value,
-                    ),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final tileWidth =
+                      (constraints.maxWidth - DesignTokens.spacing8) / 2;
+                  var i = 0;
+                  return Wrap(
+                    spacing: DesignTokens.spacing8,
+                    runSpacing: DesignTokens.spacing8,
+                    children: [
+                      for (final entry in combinedLatest.entries)
+                        SizedBox(
+                          key: ValueKey<String>('metric-${entry.key}'),
+                          width: tileWidth,
+                          child: TbStaggeredEntry(
+                            index: i++,
+                            child: TbTelemetryTile(
+                              metricKey: entry.key,
+                              value: entry.value,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             );
           }
@@ -476,6 +648,9 @@ class _TelemetrySection extends ConsumerWidget {
                     ),
               ];
               if (numericSeries.isEmpty) {
+                if (combinedLatest.isEmpty) {
+                  return const SizedBox.shrink();
+                }
                 return const TbEmptyState(
                   icon: TbIconKind.temperature,
                   title: 'No chart history',
@@ -506,9 +681,36 @@ class _SparklineCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final tone = TbTelemetryTile.toneFor(context, seriesKey);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final latest = values.isNotEmpty ? values.last : 0.0;
     final minVal = values.reduce((a, b) => a < b ? a : b);
     final maxVal = values.reduce((a, b) => a > b ? a : b);
+    final latestText = latest.toStringAsFixed(1);
+    final latestStyle = TbTextStyles.tabular(
+      textTheme.titleSmall ?? TbTextStyles.titleSmall,
+    ).copyWith(color: tone.fg, fontWeight: FontWeight.w700);
+    final latestChip = Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spacing8,
+        vertical: DesignTokens.spacing4,
+      ),
+      decoration: BoxDecoration(
+        color: tone.bg,
+        borderRadius: DesignTokens.borderRadiusMedium,
+      ),
+      child: AnimatedSwitcher(
+        duration: disableAnimations ? Duration.zero : DesignTokens.motionMedium,
+        transitionBuilder: (child, anim) =>
+            FadeTransition(opacity: anim, child: child),
+        child: Text(
+          latestText,
+          key: ValueKey<String>(latestText),
+          maxLines: 1,
+          style: latestStyle,
+        ),
+      ),
+    );
 
     return Container(
       key: Key('sparkline-card-$seriesKey'),
@@ -524,10 +726,19 @@ class _SparklineCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              TbIcon(
-                TbIcons.kindForTelemetryKey(seriesKey),
-                size: DesignTokens.iconSmall,
-                color: scheme.primary,
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: tone.bg,
+                  borderRadius: DesignTokens.borderRadiusMedium,
+                ),
+                alignment: Alignment.center,
+                child: TbIcon(
+                  TbIcons.kindForTelemetryKey(seriesKey),
+                  size: DesignTokens.iconSmall,
+                  color: tone.fg,
+                ),
               ),
               const SizedBox(width: DesignTokens.spacing8),
               Expanded(
@@ -540,18 +751,14 @@ class _SparklineCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                latest.toStringAsFixed(1),
-                style: TbTextStyles.tabular(
-                  textTheme.titleSmall ?? TbTextStyles.titleSmall,
-                ).copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
-              ),
+              const SizedBox(width: DesignTokens.spacing8),
+              Flexible(child: latestChip),
             ],
           ),
           TbSparklineChart(
             values: values,
             height: 64,
-            color: scheme.primary,
+            color: tone.accent,
             semanticLabel: '$seriesKey trend chart',
           ),
           Row(
@@ -572,6 +779,128 @@ class _SparklineCard extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Telemetry colour group for a metric: container background, matching
+/// on-colour and an accent for charts. All roles come from the theme.
+typedef TbMetricTone = ({Color bg, Color fg, Color accent});
+
+/// Tonal telemetry tile (icon tile, key, big tabular value) coloured per metric
+/// group. The value cross-fades when it changes.
+class TbTelemetryTile extends StatelessWidget {
+  const TbTelemetryTile({
+    super.key,
+    required this.metricKey,
+    required this.value,
+  });
+
+  final String metricKey;
+  final String value;
+
+  static TbMetricTone toneFor(BuildContext context, String metricKey) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = TbStatusColors.of(context);
+    return switch (TbIcons.kindForTelemetryKey(metricKey)) {
+      TbIconKind.temperature => (
+        bg: status.warningContainer,
+        fg: status.onWarningContainer,
+        accent: status.warning,
+      ),
+      TbIconKind.humidity || TbIconKind.flowRate => (
+        bg: scheme.tertiaryContainer,
+        fg: scheme.onTertiaryContainer,
+        accent: scheme.tertiary,
+      ),
+      TbIconKind.voltagePower => (
+        bg: scheme.primaryContainer,
+        fg: scheme.onPrimaryContainer,
+        accent: scheme.primary,
+      ),
+      TbIconKind.signalRssi => (
+        bg: scheme.secondaryContainer,
+        fg: scheme.onSecondaryContainer,
+        accent: scheme.secondary,
+      ),
+      TbIconKind.battery => (
+        bg: status.onlineContainer,
+        fg: status.onOnlineContainer,
+        accent: status.online,
+      ),
+      _ => (
+        bg: scheme.surfaceContainerHigh,
+        fg: scheme.onSurface,
+        accent: scheme.primary,
+      ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final tone = toneFor(context, metricKey);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final valueStyle = TbTextStyles.tabular(
+      textTheme.titleLarge ?? TbTextStyles.titleMedium,
+    ).copyWith(color: tone.fg, fontWeight: FontWeight.w700);
+
+    return Semantics(
+      label: '$metricKey $value',
+      child: Container(
+        padding: const EdgeInsets.all(DesignTokens.spacing12),
+        decoration: BoxDecoration(
+          color: tone.bg,
+          borderRadius: DesignTokens.borderRadiusLarge,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: tone.fg.withValues(alpha: 0.12),
+                borderRadius: DesignTokens.borderRadiusMedium,
+              ),
+              alignment: Alignment.center,
+              child: TbIcon(
+                TbIcons.kindForTelemetryKey(metricKey),
+                size: DesignTokens.iconSmall,
+                color: tone.fg,
+              ),
+            ),
+            const SizedBox(width: DesignTokens.spacing8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    metricKey,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelSmall?.copyWith(color: tone.fg),
+                  ),
+                  AnimatedSwitcher(
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : DesignTokens.motionMedium,
+                    transitionBuilder: (child, anim) =>
+                        FadeTransition(opacity: anim, child: child),
+                    child: Text(
+                      value,
+                      key: ValueKey<String>(value),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: valueStyle,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -610,15 +939,11 @@ class _AttributesSection extends ConsumerWidget {
           .read(entityAttributesProvider((id: entityId, scope: scope)).notifier)
           .saveAttributes(<String, dynamic>{saved.key: saved.value});
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('Saved ${saved.key}')));
+      _showDeviceSnackBar(context, 'Saved ${saved.key}');
     } catch (e) {
       if (!context.mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(msg)));
+      _showDeviceSnackBar(context, msg);
     }
   }
 
@@ -632,25 +957,24 @@ class _AttributesSection extends ConsumerWidget {
           .read(entityAttributesProvider((id: entityId, scope: scope)).notifier)
           .deleteAttributes([key]);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('Deleted $key')));
+      _showDeviceSnackBar(context, 'Deleted $key');
     } catch (e) {
       if (!context.mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(msg)));
+      _showDeviceSnackBar(context, msg);
     }
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final attrsAsync = ref.watch(
-      entityAttributesProvider((id: entityId, scope: scope)),
-    );
+    final provider = entityAttributesProvider((id: entityId, scope: scope));
+    final attrsAsync = ref.watch(provider);
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+
+    Future<void> refreshAttributes() async {
+      ref.invalidate(provider);
+    }
 
     return Column(
       children: [
@@ -681,6 +1005,13 @@ class _AttributesSection extends ConsumerWidget {
                 const SizedBox(width: DesignTokens.spacing8),
                 FilledButton.tonalIcon(
                   key: const Key('attr-add-button'),
+                  style: FilledButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                    minimumSize: const Size(DesignTokens.minTouchTarget, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: DesignTokens.spacing12,
+                    ),
+                  ),
                   onPressed: () => _openEditor(context, ref),
                   icon: const Icon(Icons.add, size: DesignTokens.iconSmall),
                   label: const Text('Add'),
@@ -689,52 +1020,72 @@ class _AttributesSection extends ConsumerWidget {
             ],
           ),
         ),
-        const SizedBox(height: DesignTokens.spacing8),
+        const SizedBox(height: DesignTokens.spacing4),
         Expanded(
           child: attrsAsync.when(
-            loading: () => const SingleChildScrollView(
-              padding: DesignTokens.paddingMedium,
-              child: TbShimmerList(itemCount: 3),
+            loading: () => SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                DesignTokens.spacing16,
+                0,
+                DesignTokens.spacing16,
+                DesignTokens.bottomScrollPadding(context),
+              ),
+              child: const TbShimmerList(itemCount: 3),
             ),
-            error: (err, _) => TbEmptyState(
-              icon: TbIconKind.severityCritical,
-              title: 'Attributes unavailable',
-              subtitle: err is TbFailure ? err.message : err.toString(),
-              isError: true,
-              actionLabel: 'Retry',
-              onAction: () => ref.invalidate(
-                entityAttributesProvider((id: entityId, scope: scope)),
+            error: (err, _) => _BottomSafeStatePane(
+              onRefresh: refreshAttributes,
+              child: TbEmptyState(
+                icon: TbIconKind.severityCritical,
+                title: 'Attributes unavailable',
+                subtitle: err is TbFailure ? err.message : err.toString(),
+                isError: true,
+                actionLabel: 'Retry',
+                onAction: () => ref.invalidate(provider),
               ),
             ),
             data: (entries) {
               if (entries.isEmpty) {
-                return TbEmptyState(
-                  icon: TbIconKind.attributesTag,
-                  title: 'No ${scope.label.toLowerCase()} attributes',
-                  actionLabel: scope.isWritableViaRest ? 'Add attribute' : null,
-                  onAction: scope.isWritableViaRest
-                      ? () => _openEditor(context, ref)
-                      : null,
+                return _BottomSafeStatePane(
+                  onRefresh: refreshAttributes,
+                  child: TbEmptyState(
+                    icon: TbIconKind.attributesTag,
+                    title: 'No ${scope.label.toLowerCase()} attributes',
+                    actionLabel: scope.isWritableViaRest
+                        ? 'Add attribute'
+                        : null,
+                    onAction: scope.isWritableViaRest
+                        ? () => _openEditor(context, ref)
+                        : null,
+                  ),
                 );
               }
-              return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(
-                  DesignTokens.spacing16,
-                  0,
-                  DesignTokens.spacing16,
-                  DesignTokens.spacing24,
-                ),
-                itemCount: entries.length,
-                itemBuilder: (context, index) {
-                  final entry = entries[index];
-                  return Padding(
-                    padding: const EdgeInsets.only(
-                      bottom: DesignTokens.spacing8,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: DesignTokens.spacing12,
-                        vertical: DesignTokens.spacing8,
+              return RefreshIndicator(
+                onRefresh: refreshAttributes,
+                child: ListView.separated(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    0,
+                    DesignTokens.spacing16,
+                    DesignTokens.bottomScrollPadding(context),
+                  ),
+                  itemCount: entries.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: DesignTokens.spacing8),
+                  itemBuilder: (context, index) {
+                    final entry = entries[index];
+                    return Container(
+                      padding: EdgeInsets.fromLTRB(
+                        DesignTokens.spacing16,
+                        scope.isWritableViaRest
+                            ? DesignTokens.spacing4
+                            : DesignTokens.spacing12,
+                        scope.isWritableViaRest
+                            ? DesignTokens.spacing4
+                            : DesignTokens.spacing16,
+                        scope.isWritableViaRest
+                            ? DesignTokens.spacing4
+                            : DesignTokens.spacing12,
                       ),
                       decoration: BoxDecoration(
                         color: scheme.surfaceContainerLow,
@@ -746,6 +1097,7 @@ class _AttributesSection extends ConsumerWidget {
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: DesignTokens.spacing2,
                               children: [
                                 Text(
                                   entry.key,
@@ -775,6 +1127,7 @@ class _AttributesSection extends ConsumerWidget {
                                 minWidth: DesignTokens.minTouchTarget,
                                 minHeight: DesignTokens.minTouchTarget,
                               ),
+                              padding: DesignTokens.paddingZero,
                               icon: const Icon(Icons.edit_outlined),
                               onPressed: () =>
                                   _openEditor(context, ref, existing: entry),
@@ -786,6 +1139,7 @@ class _AttributesSection extends ConsumerWidget {
                                 minWidth: DesignTokens.minTouchTarget,
                                 minHeight: DesignTokens.minTouchTarget,
                               ),
+                              padding: DesignTokens.paddingZero,
                               icon: Icon(
                                 Icons.delete_outline,
                                 color: scheme.error,
@@ -796,9 +1150,9 @@ class _AttributesSection extends ConsumerWidget {
                           ],
                         ],
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               );
             },
           ),
@@ -882,11 +1236,11 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
     final textTheme = Theme.of(context).textTheme;
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
         0,
         DesignTokens.spacing16,
-        DesignTokens.spacing24,
+        DesignTokens.bottomScrollPadding(context),
       ),
       itemCount: 3,
       itemBuilder: (context, index) {
@@ -1058,7 +1412,12 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                     for (final rpc in paged.items)
                       Container(
                         key: Key('persistent-rpc-${rpc.id}'),
-                        padding: DesignTokens.paddingSmall,
+                        padding: const EdgeInsets.fromLTRB(
+                          DesignTokens.spacing16,
+                          DesignTokens.spacing8,
+                          DesignTokens.spacing4,
+                          DesignTokens.spacing8,
+                        ),
                         decoration: BoxDecoration(
                           color: scheme.surfaceContainerLow,
                           borderRadius: DesignTokens.borderRadiusMedium,
@@ -1100,6 +1459,7 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                                 minWidth: DesignTokens.minTouchTarget,
                                 minHeight: DesignTokens.minTouchTarget,
                               ),
+                              padding: DesignTokens.paddingZero,
                               icon: Icon(
                                 Icons.delete_outline,
                                 color: scheme.error,
@@ -1140,40 +1500,56 @@ class _DeviceAlarmsSection extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
+    Future<void> refreshAlarms() =>
+        ref.read(alarmsListProvider(entityId).notifier).refresh();
+
     return alarmsAsync.when(
-      loading: () => const SingleChildScrollView(
-        padding: DesignTokens.paddingMedium,
-        child: TbShimmerList(itemCount: 3),
+      loading: () => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          DesignTokens.spacing16,
+          0,
+          DesignTokens.spacing16,
+          DesignTokens.bottomScrollPadding(context),
+        ),
+        child: const TbShimmerList(itemCount: 3),
       ),
-      error: (err, _) => TbEmptyState(
-        icon: TbIconKind.severityCritical,
-        title: 'Alarms unavailable',
-        subtitle: err is TbFailure ? err.message : err.toString(),
-        isError: true,
-        actionLabel: 'Retry',
-        onAction: () =>
-            ref.read(alarmsListProvider(entityId).notifier).refresh(),
+      error: (err, _) => _BottomSafeStatePane(
+        onRefresh: refreshAlarms,
+        child: TbEmptyState(
+          icon: TbIconKind.severityCritical,
+          title: 'Alarms unavailable',
+          subtitle: err is TbFailure ? err.message : err.toString(),
+          isError: true,
+          actionLabel: 'Retry',
+          onAction: refreshAlarms,
+        ),
       ),
       data: (paged) {
         if (paged.items.isEmpty) {
-          return const TbEmptyState(
-            icon: TbIconKind.statusCleared,
-            title: 'No device alarms',
+          return _BottomSafeStatePane(
+            onRefresh: refreshAlarms,
+            child: const TbEmptyState(
+              icon: TbIconKind.statusCleared,
+              title: 'No device alarms',
+            ),
           );
         }
-        return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(
-            DesignTokens.spacing16,
-            0,
-            DesignTokens.spacing16,
-            DesignTokens.spacing24,
-          ),
-          itemCount: paged.items.length,
-          itemBuilder: (context, index) {
-            final alarm = paged.items[index];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
-              child: Material(
+        return RefreshIndicator(
+          onRefresh: refreshAlarms,
+          child: ListView.separated(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              DesignTokens.spacing16,
+              0,
+              DesignTokens.spacing16,
+              DesignTokens.bottomScrollPadding(context),
+            ),
+            itemCount: paged.items.length,
+            separatorBuilder: (_, _) =>
+                const SizedBox(height: DesignTokens.spacing8),
+            itemBuilder: (context, index) {
+              final alarm = paged.items[index];
+              return Material(
                 color: scheme.surfaceContainerLow,
                 shape: RoundedRectangleBorder(
                   borderRadius: DesignTokens.borderRadiusLarge,
@@ -1213,6 +1589,7 @@ class _DeviceAlarmsSection extends ConsumerWidget {
                         ),
                         Wrap(
                           spacing: DesignTokens.spacing8,
+                          runSpacing: DesignTokens.spacing4,
                           children: [
                             if (!alarm.acknowledged)
                               TextButton.icon(
@@ -1256,9 +1633,9 @@ class _DeviceAlarmsSection extends ConsumerWidget {
                     ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       },
     );
@@ -1327,243 +1704,202 @@ class _DeviceInfoSection extends ConsumerWidget {
           )
         : '—';
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(
+    final combinedRelations = <({TbEntityRelationInfo rel, bool outgoing})>[
+      if (outgoingAsync.valueOrNull != null)
+        for (final r in outgoingAsync.valueOrNull!) (rel: r, outgoing: true),
+      if (incomingAsync.valueOrNull != null)
+        for (final r in incomingAsync.valueOrNull!) (rel: r, outgoing: false),
+    ];
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
         0,
         DesignTokens.spacing16,
-        DesignTokens.spacing24,
+        DesignTokens.bottomScrollPadding(context),
       ),
-      itemCount: 3,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: DesignTokens.spacing12),
-            padding: DesignTokens.cardPadding,
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
-              borderRadius: DesignTokens.borderRadiusLarge,
-              border: Border.all(color: scheme.outlineVariant),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: DesignTokens.spacing8,
-              children: [
-                Text(
-                  'Device metadata',
-                  style: textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                _InfoKvRow(label: 'Profile', value: device.type),
-                _InfoKvRow(
-                  label: 'Label',
-                  value: device.label.isNotEmpty ? device.label : '—',
-                ),
-                _InfoKvRow(
-                  label: 'Owner',
-                  value: device.ownerName.isNotEmpty ? device.ownerName : '—',
-                ),
-                _InfoKvRow(label: 'Created', value: createdStr),
-              ],
-            ),
-          );
-        }
-
-        if (index == 1) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: DesignTokens.spacing12),
-            padding: DesignTokens.cardPadding,
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
-              borderRadius: DesignTokens.borderRadiusLarge,
-              border: Border.all(color: scheme.outlineVariant),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: DesignTokens.spacing8,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Credentials',
-                        style: textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      key: const Key('toggle-credentials-button'),
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(
-                          DesignTokens.minTouchTarget,
-                          DesignTokens.minTouchTarget,
-                        ),
-                      ),
-                      onPressed: onToggleCredentials,
-                      child: Text(showCredentials ? 'Hide' : 'Show'),
-                    ),
-                  ],
-                ),
-                if (credsAsync != null)
-                  credsAsync.when(
-                    loading: () => const TbShimmer(height: 24),
-                    error: (err, _) {
-                      final isForbidden =
-                          err is TbFailure &&
-                          err.type == TbFailureType.permissionDenied;
-                      return Container(
-                        key: const Key('credentials-error-notice'),
-                        padding: DesignTokens.paddingSmall,
-                        decoration: BoxDecoration(
-                          color: scheme.errorContainer,
-                          borderRadius: DesignTokens.borderRadiusMedium,
-                        ),
-                        child: Text(
-                          isForbidden
-                              ? 'Restricted — insufficient permissions'
-                              : (err is TbFailure
-                                    ? err.message
-                                    : err.toString()),
-                          style: textTheme.bodySmall?.copyWith(
-                            color: scheme.onErrorContainer,
-                          ),
-                        ),
-                      );
-                    },
-                    data: (creds) => Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                creds.credentialsType,
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                              Text(
-                                creds.credentialsId,
-                                key: const Key('credentials-id-text'),
-                                style: TbTextStyles.tabular(
-                                  textTheme.bodyMedium ??
-                                      TbTextStyles.bodyMedium,
-                                ).copyWith(fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Copy credentials',
-                          constraints: const BoxConstraints(
-                            minWidth: DesignTokens.minTouchTarget,
-                            minHeight: DesignTokens.minTouchTarget,
-                          ),
-                          icon: const Icon(Icons.copy_outlined),
-                          onPressed: () async {
-                            await Clipboard.setData(
-                              ClipboardData(text: creds.credentialsId),
-                            );
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                const SnackBar(
-                                  content: Text('Credentials copied'),
-                                ),
-                              );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          );
-        }
-
-        final combinedRelations = <({TbEntityRelationInfo rel, bool outgoing})>[
-          if (outgoingAsync.valueOrNull != null)
-            for (final r in outgoingAsync.valueOrNull!)
-              (rel: r, outgoing: true),
-          if (incomingAsync.valueOrNull != null)
-            for (final r in incomingAsync.valueOrNull!)
-              (rel: r, outgoing: false),
-        ];
-
-        return Material(
-          color: scheme.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: DesignTokens.borderRadiusLarge,
-            side: BorderSide(color: scheme.outlineVariant),
+      children: [
+        TbSectionCard(
+          title: 'Overview',
+          trailing: TbStatusBadge.online(
+            device.active,
+            key: const Key('info-status-badge'),
+            compact: true,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: DesignTokens.cardPadding,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: DesignTokens.spacing8,
-              children: [
-                Text(
-                  'Relations',
-                  style: textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+          child: Column(
+            children: [
+              TbKvRow(
+                label: 'Profile',
+                value: device.deviceProfileName,
+                valueKey: const Key('info-profile-value'),
+              ),
+              TbKvRow(
+                label: 'Label',
+                value: device.label,
+                valueKey: const Key('info-label-value'),
+              ),
+              if (device.additionalInfo['gateway'] case true || 'true')
+                const TbKvRow(
+                  label: 'Gateway',
+                  value: 'Yes',
+                  valueKey: Key('info-gateway-value'),
+                ),
+              TbKvRow(
+                label: 'Owner',
+                value: device.ownerName,
+                valueKey: const Key('info-owner-value'),
+              ),
+              TbKvRow(
+                label: 'Created',
+                value: createdStr,
+                valueKey: const Key('info-created-value'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: DesignTokens.spacing12),
+        TbSectionCard(
+          title: 'Credentials',
+          trailing: TextButton(
+            key: const Key('toggle-credentials-button'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(
+                DesignTokens.minTouchTarget,
+                DesignTokens.minTouchTarget,
+              ),
+            ),
+            onPressed: onToggleCredentials,
+            child: Text(showCredentials ? 'Hide' : 'Show'),
+          ),
+          child: credsAsync == null
+              ? const SizedBox.shrink()
+              : credsAsync.when(
+                  loading: () => const TbShimmer(height: 24),
+                  error: (err, _) => _credentialsError(scheme, textTheme, err),
+                  data: (creds) =>
+                      _credentialsRow(context, textTheme, scheme, creds),
+                ),
+        ),
+        const SizedBox(height: DesignTokens.spacing12),
+        TbSectionCard(
+          title: 'Relations',
+          child: outgoingAsync.isLoading && incomingAsync.isLoading
+              ? const TbShimmerList(itemCount: 2)
+              : combinedRelations.isEmpty
+              ? Text(
+                  'No linked entities',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                )
+              : Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    children: [
+                      for (final item in combinedRelations)
+                        _relationTile(context, scheme, item),
+                    ],
                   ),
                 ),
-                if (outgoingAsync.isLoading && incomingAsync.isLoading)
-                  const TbShimmerList(itemCount: 2)
-                else if (combinedRelations.isEmpty)
-                  Text(
-                    'No linked entities',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  )
-                else
-                  for (final item in combinedRelations)
-                    ListTile(
-                      key: Key(
-                        'relation-${item.outgoing ? item.rel.to.id : item.rel.from.id}',
-                      ),
-                      contentPadding: EdgeInsets.zero,
-                      minTileHeight: DesignTokens.minTouchTarget,
-                      leading: TbIcon(
-                        _iconForEntity(
-                          item.outgoing
-                              ? item.rel.to.entityType
-                              : item.rel.from.entityType,
-                        ),
-                        color: scheme.primary,
-                      ),
-                      title: Text(
-                        item.outgoing
-                            ? (item.rel.toName.isNotEmpty
-                                  ? item.rel.toName
-                                  : item.rel.to.id)
-                            : (item.rel.fromName.isNotEmpty
-                                  ? item.rel.fromName
-                                  : item.rel.from.id),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        '${item.outgoing ? '→' : '←'} ${item.rel.type}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _navigateToEntity(
-                        context,
-                        item.outgoing ? item.rel.to : item.rel.from,
-                      ),
-                    ),
-              ],
-            ),
+        ),
+      ],
+    );
+  }
+
+  Widget _credentialsError(
+    ColorScheme scheme,
+    TextTheme textTheme,
+    Object err,
+  ) {
+    final isForbidden =
+        err is TbFailure && err.type == TbFailureType.permissionDenied;
+    return Container(
+      key: const Key('credentials-error-notice'),
+      padding: DesignTokens.paddingSmall,
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: DesignTokens.borderRadiusMedium,
+      ),
+      child: Text(
+        isForbidden
+            ? 'Restricted — insufficient permissions'
+            : (err is TbFailure ? err.message : err.toString()),
+        style: textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer),
+      ),
+    );
+  }
+
+  Widget _credentialsRow(
+    BuildContext context,
+    TextTheme textTheme,
+    ColorScheme scheme,
+    TbDeviceCredentials creds,
+  ) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                creds.credentialsType,
+                style: textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              Text(
+                creds.credentialsId,
+                key: const Key('credentials-id-text'),
+                style: TbTextStyles.tabular(
+                  textTheme.bodyMedium ?? TbTextStyles.bodyMedium,
+                ).copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
           ),
-        );
-      },
+        ),
+        IconButton(
+          tooltip: 'Copy credentials',
+          constraints: const BoxConstraints(
+            minWidth: DesignTokens.minTouchTarget,
+            minHeight: DesignTokens.minTouchTarget,
+          ),
+          padding: DesignTokens.paddingZero,
+          icon: const Icon(Icons.copy_outlined),
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: creds.credentialsId));
+            if (!context.mounted) return;
+            _showDeviceSnackBar(context, 'Credentials copied');
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _relationTile(
+    BuildContext context,
+    ColorScheme scheme,
+    ({TbEntityRelationInfo rel, bool outgoing}) item,
+  ) {
+    final rel = item.rel;
+    final target = item.outgoing ? rel.to : rel.from;
+    final name = item.outgoing ? rel.toName : rel.fromName;
+    return ListTile(
+      key: Key('relation-${target.id}'),
+      contentPadding: EdgeInsets.zero,
+      minTileHeight: DesignTokens.minTouchTarget,
+      leading: TbIcon(_iconForEntity(target.entityType), color: scheme.primary),
+      title: Text(
+        name.isNotEmpty ? name : target.id,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        '${item.outgoing ? '→' : '←'} ${rel.type}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _navigateToEntity(context, target),
     );
   }
 }
@@ -1608,13 +1944,14 @@ class _AttributeEditorSheetState extends State<_AttributeEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
         DesignTokens.spacing16,
         DesignTokens.spacing16,
-        bottomInset + DesignTokens.spacing16,
+        viewInsetsBottom + safeBottom + DesignTokens.spacing16,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1663,45 +2000,6 @@ class _AttributeEditorSheetState extends State<_AttributeEditorSheet> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _InfoKvRow extends StatelessWidget {
-  const _InfoKvRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    return Row(
-      children: [
-        Expanded(
-          flex: 2,
-          child: Text(
-            label,
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        const SizedBox(width: DesignTokens.spacing8),
-        Expanded(
-          flex: 3,
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TbTextStyles.tabular(
-              textTheme.bodyMedium ?? TbTextStyles.bodyMedium,
-            ).copyWith(fontWeight: FontWeight.w500),
-          ),
-        ),
-      ],
     );
   }
 }

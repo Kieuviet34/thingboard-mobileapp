@@ -11,6 +11,7 @@ import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 
@@ -81,6 +82,12 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     final isTwoPane = width >= DesignTokens.mediumMaxWidth;
     final assetsAsync = ref.watch(assetsListProvider(_query));
     final profilesAsync = ref.watch(assetProfilesProvider);
+    final hasProfileChips =
+        profilesAsync.valueOrNull != null &&
+        profilesAsync.valueOrNull!.isNotEmpty;
+    final topListPadding = hasProfileChips
+        ? DesignTokens.spacing4
+        : DesignTokens.spacing16;
 
     final appBar = _isSearching
         ? TbAppSearchBar(
@@ -113,39 +120,36 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
           );
 
     final listContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         profilesAsync.when(
           error: (_, _) => const SizedBox.shrink(),
           loading: () => const SizedBox.shrink(),
           data: (profiles) {
             if (profiles.isEmpty) return const SizedBox.shrink();
-            return Container(
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(
                 horizontal: DesignTokens.spacing16,
                 vertical: DesignTokens.spacing8,
               ),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
+              child: Row(
+                spacing: DesignTokens.spacing8,
+                children: [
+                  FilterChip(
+                    label: const Text('All'),
+                    selected: _selectedProfileId == null,
+                    onSelected: (_) =>
+                        setState(() => _selectedProfileId = null),
+                  ),
+                  for (final profile in profiles)
                     FilterChip(
-                      label: const Text('All'),
-                      selected: _selectedProfileId == null,
+                      label: Text(profile.name),
+                      selected: _selectedProfileId == profile.id,
                       onSelected: (_) =>
-                          setState(() => _selectedProfileId = null),
+                          setState(() => _selectedProfileId = profile.id),
                     ),
-                    const SizedBox(width: DesignTokens.spacing8),
-                    for (final profile in profiles) ...[
-                      FilterChip(
-                        label: Text(profile.name),
-                        selected: _selectedProfileId == profile.id,
-                        onSelected: (_) =>
-                            setState(() => _selectedProfileId = profile.id),
-                      ),
-                      const SizedBox(width: DesignTokens.spacing8),
-                    ],
-                  ],
-                ),
+                ],
               ),
             );
           },
@@ -170,9 +174,14 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                 isError: true,
               );
             },
-            loading: () => const SingleChildScrollView(
-              padding: DesignTokens.paddingMedium,
-              child: TbShimmerList(itemCount: 6),
+            loading: () => SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                DesignTokens.spacing16,
+                topListPadding,
+                DesignTokens.spacing16,
+                DesignTokens.bottomScrollPadding(context),
+              ),
+              child: const TbShimmerList(itemCount: 6),
             ),
             data: (pagedState) {
               if (pagedState.items.isEmpty) {
@@ -217,14 +226,12 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                 child: ListView.separated(
                   controller: _scrollController,
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: isTwoPane
-                      ? DesignTokens.paddingMedium
-                      : const EdgeInsets.fromLTRB(
-                          DesignTokens.spacing16,
-                          DesignTokens.spacing16,
-                          DesignTokens.spacing16,
-                          84.0,
-                        ),
+                  padding: EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    topListPadding,
+                    DesignTokens.spacing16,
+                    DesignTokens.bottomScrollPadding(context),
+                  ),
                   itemCount:
                       pagedState.items.length +
                       (pagedState.isLoadingMore ? 1 : 0),
@@ -279,6 +286,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
     return Scaffold(
       appBar: appBar,
       body: SafeArea(
+        bottom: false,
         child: isTwoPane
             ? Row(
                 children: [
@@ -343,7 +351,12 @@ class _AssetListCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    // Tonal tile per asset type: stable pick from the scheme's three accents.
+    final (tileBg, tileFg) = switch (asset.type.hashCode.abs() % 3) {
+      0 => (scheme.primaryContainer, scheme.onPrimaryContainer),
+      1 => (scheme.secondaryContainer, scheme.onSecondaryContainer),
+      _ => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
+    };
 
     return Semantics(
       button: true,
@@ -361,91 +374,32 @@ class _AssetListCard extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: TbPressScale(
-          borderRadius: DesignTokens.borderRadiusLarge,
           onTap: onTap,
-          child: Padding(
-            padding: DesignTokens.cardPadding,
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? scheme.primary
-                        : scheme.surfaceContainerHigh,
-                    borderRadius: DesignTokens.borderRadiusMedium,
-                  ),
-                  child: Center(
-                    child: TbIcon(
-                      TbIconKind.assetBuilding,
-                      size: DesignTokens.iconMedium,
-                      color: isSelected ? scheme.onPrimary : scheme.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        asset.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.titleSmall?.copyWith(
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: DesignTokens.spacing4),
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: DesignTokens.spacing8,
-                                vertical: DesignTokens.spacing2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHigh,
-                                borderRadius: DesignTokens.borderRadiusRound,
-                              ),
-                              child: Text(
-                                asset.type,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (asset.ownerName.isNotEmpty) ...[
-                            const SizedBox(width: DesignTokens.spacing8),
-                            Expanded(
-                              child: Text(
-                                asset.ownerName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: DesignTokens.spacing8),
-                Icon(
-                  Icons.chevron_right,
-                  color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-              ],
+          borderRadius: DesignTokens.borderRadiusLarge,
+          child: TbListRow(
+            title: asset.name,
+            meta: [
+              asset.type,
+              asset.ownerName,
+            ].where((s) => s.trim().isNotEmpty).join(' · '),
+            leading: Container(
+              key: Key('asset-tile-${asset.id}'),
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tileBg,
+                borderRadius: DesignTokens.borderRadiusLarge,
+              ),
+              child: TbIcon(
+                TbIconKind.assetBuilding,
+                size: DesignTokens.iconMedium,
+                color: tileFg,
+              ),
+            ),
+            trailing: Icon(
+              Icons.chevron_right,
+              color: isSelected ? scheme.primary : scheme.onSurfaceVariant,
             ),
           ),
         ),

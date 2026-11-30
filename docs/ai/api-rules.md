@@ -77,3 +77,12 @@
     2. `flutter test` (all tests pass; coverage floors in CI: lib >= 80%, `lib/core/api` >= 80%, `lib/widgets` >= 80%)
     3. `dart format --output=none --set-exit-if-changed .`
     4. `flutter build apk --debug` (for Android/manifest/plugin/release-affecting changes)
+
+
+## Sync update (2026-11-29): verified live on the default server
+- **WebSocket**: `/api/ws` upgrade is refused (401) on this server; use the legacy `/api/ws/plugins/telemetry?token=` path. Only the legacy command set above is valid on that path; `authCmd` is rejected there ("Failed to parse websocket command"). On refused upgrades never await `sink.close()`.
+- **Device counts**: use `POST /api/entitiesQuery/find` (DEVICE) and group in the client. Do not rely on `entitiesQuery/count` with `deviceType`. A 404 yields zero counts.
+- **Device active state**: `GET /api/device/info/{id}` has no `active`; read the SERVER_SCOPE attribute `active` (boolean). `deviceInfos` `active` query param is ignored by this server.
+- **Dashboards**: 400 "Invalid UUID string: dashboards|lastVisitedDashboards" means the mobile route is shadowed; fall back to `/api/tenant/dashboards` (200 for tenant admins).
+- **Password change**: `POST /api/auth/changePassword` is validated against `GET /api/noauth/userPasswordPolicy` (min length 6 on this server). After success the session tokens are re-synced and the WebSocket re-authenticates with the new JWT.
+- **Rule of thumb**: a silent 0 is a bug. When a count or list comes back empty while the total is non-zero, check the filter shape against the server first.

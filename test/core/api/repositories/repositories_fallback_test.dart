@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/asset_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/customer_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
@@ -31,7 +33,7 @@ void main() {
     );
   });
 
-  group('Rest*Repository 404-only fallbacks & 403 RBAC preservation', () {
+  group('Rest*Repository PE 4.4.x OpenAPI remap & DemoCloud 3.3.x fallbacks', () {
     test(
       'ServerConfigRepository treats 404 on mobile/whiteLabel as null',
       () async {
@@ -62,11 +64,11 @@ void main() {
     );
 
     test(
-      'DashboardRepository falls back on 404, but surfaces 403 permissionDenied',
+      'DashboardRepository falls back on 404 and /api/user/{userId} UUID 400 collision, but surfaces 403 permissionDenied',
       () async {
         final repo = RestDashboardRepository(client: client);
 
-        // 404 on /api/user/dashboards -> falls back to /api/tenant/dashboards
+        // 1) 404 on /api/user/dashboards -> falls back to /api/tenant/dashboards
         adapter.enqueue(
           'GET',
           '/api/user/dashboards',
@@ -94,7 +96,40 @@ void main() {
         );
         expect(page.data.single.title, 'Fallback Dash');
 
-        // 403 on /api/user/dashboards -> MUST throw TbFailure(permissionDenied), NOT fallback
+        // 2) TB 3.3 Spring MVC collision: 400 Invalid UUID string: dashboards -> falls back cleanly
+        adapter.enqueue(
+          'GET',
+          '/api/user/dashboards',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 400,
+            'errorCode': 31,
+            'message': 'Invalid UUID string: dashboards',
+          }, statusCode: 400),
+        );
+        final collisionPage = await repo.getDashboards(
+          const PageQuery(),
+          authority: Authority.tenantAdmin,
+        );
+        expect(collisionPage.data.single.title, 'Fallback Dash');
+
+        // 3) TB 3.3 collision on /api/user/lastVisitedDashboards & 404 on action -> empty UserDashboardsInfo
+        adapter.enqueue(
+          'GET',
+          '/api/user/lastVisitedDashboards',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 400,
+            'errorCode': 31,
+            'message': 'Invalid UUID string: lastVisitedDashboards',
+          }, statusCode: 400),
+        );
+        final visited = await repo.getLastVisitedDashboards();
+        expect(visited.last, isEmpty);
+        expect(visited.starred, isEmpty);
+
+        final actionRes = await repo.reportDashboardAction('d-1', 'VISIT');
+        expect(actionRes.last, isEmpty);
+
+        // 4) 403 on /api/user/dashboards -> MUST throw TbFailure(permissionDenied), NOT fallback
         adapter.enqueue(
           'GET',
           '/api/user/dashboards',
@@ -174,7 +209,7 @@ void main() {
     );
 
     test(
-      'TelemetryRepository falls back on 404 only for history, never 400, with useStrictDataTypes=true',
+      'TelemetryRepository discovers keys when empty, falls back on 404 only for history, never 400, with useStrictDataTypes=true',
       () async {
         final repo = RestTelemetryRepository(client: client);
         const entity = EntityId(entityType: EntityType.device, id: 'dev-1');
@@ -197,6 +232,7 @@ void main() {
           '/api/plugins/telemetry/DEVICE/dev-1/values/timeseries',
           (opts) {
             expect(opts.queryParameters['useStrictDataTypes'], true);
+            expect(opts.queryParameters['keys'], isNotEmpty);
             return MockDioAdapter.jsonResponse({
               'temperature': [
                 {'ts': 1500, 'value': 23.4},
@@ -207,6 +243,32 @@ void main() {
 
         final history = await repo.getTimeseriesHistory(query);
         expect(history['temperature']?.single.numericValue, 23.4);
+
+        // Empty keys -> discovers /keys/timeseries first so neither PE 4.4 nor 3.3 throws 400 missing keys.
+        adapter.on(
+          'GET',
+          '/api/plugins/telemetry/DEVICE/dev-1/keys/timeseries',
+          (_) => MockDioAdapter.jsonResponse(['temperature', 'humidity']),
+        );
+        adapter.enqueue(
+          'GET',
+          '/api/plugins/telemetry/DEVICE/dev-1/values/timeseries/history',
+          (opts) {
+            expect(opts.queryParameters['keys'], 'temperature,humidity');
+            return MockDioAdapter.jsonResponse({
+              'status': 404,
+            }, statusCode: 404);
+          },
+        );
+        final discoveredHistory = await repo.getTimeseriesHistory(
+          const TbTsHistoryQuery(
+            entityId: entity,
+            keys: [],
+            startTs: 1000,
+            endTs: 2000,
+          ),
+        );
+        expect(discoveredHistory['temperature']?.single.numericValue, 23.4);
 
         // 400 BAD_REQUEST_PARAMS must NOT fall back.
         adapter.enqueue(
@@ -233,7 +295,120 @@ void main() {
     );
 
     test(
-      'DeviceRepository sends exact entitiesQuery/count body for profile active/inactive counts',
+      'getDeviceProfiles counts devices per profile via entitiesQuery/find',
+      () async {
+        adapter.on(
+          'GET',
+          '/api/deviceProfileInfos',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'id': {'entityType': 'DEVICE_PROFILE', 'id': 'pa'},
+                'name': 'A',
+              },
+              {
+                'id': {'entityType': 'DEVICE_PROFILE', 'id': 'pb'},
+                'name': 'B',
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 2,
+            'hasNext': false,
+          }),
+        );
+        Map<String, dynamic> row(String type, String active) => {
+          'entityId': {'entityType': 'DEVICE', 'id': 'd-$type-$active'},
+          'latest': {
+            'ENTITY_FIELD': {
+              'type': {'value': type},
+            },
+            'SERVER_ATTRIBUTE': {
+              'active': {'value': active},
+            },
+          },
+        };
+        adapter.on(
+          'POST',
+          '/api/entitiesQuery/find',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': [
+              row('A', 'true'),
+              row('A', 'true'),
+              row('A', 'false'),
+              row('B', 'false'),
+            ],
+            'hasNext': false,
+          }),
+        );
+
+        final page = await RestDeviceRepository(
+          client: client,
+        ).getDeviceProfiles(const PageQuery());
+        expect(page.data[0].activeCount, 2);
+        expect(page.data[0].inactiveCount, 1);
+        expect(page.data[1].activeCount, 0);
+        expect(page.data[1].inactiveCount, 1);
+        expect(
+          adapter.capturedRequests.any(
+            (r) => r.path == '/api/entitiesQuery/count',
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('getDeviceProfiles sums device counts across find pages', () async {
+      adapter.on(
+        'GET',
+        '/api/deviceProfileInfos',
+        (_) => MockDioAdapter.jsonResponse({
+          'data': [
+            {
+              'id': {'entityType': 'DEVICE_PROFILE', 'id': 'pa'},
+              'name': 'A',
+            },
+          ],
+          'totalPages': 1,
+          'totalElements': 1,
+          'hasNext': false,
+        }),
+      );
+      Map<String, dynamic> row(String active) => {
+        'entityId': {'entityType': 'DEVICE', 'id': 'd-$active'},
+        'latest': {
+          'ENTITY_FIELD': {
+            'type': {'value': 'A'},
+          },
+          'SERVER_ATTRIBUTE': {
+            'active': {'value': active},
+          },
+        },
+      };
+      final pages = <int>[];
+      adapter.on('POST', '/api/entitiesQuery/find', (opts) {
+        final body = opts.data is String
+            ? jsonDecode(opts.data as String) as Map<String, dynamic>
+            : opts.data as Map<String, dynamic>;
+        final p = (body['pageLink'] as Map)['page'] as int;
+        pages.add(p);
+        return MockDioAdapter.jsonResponse({
+          'data': p == 0
+              ? [row('true'), row('false')]
+              : [row('true'), row('false'), row('false')],
+          'hasNext': p == 0,
+        });
+      });
+
+      final page = await RestDeviceRepository(
+        client: client,
+      ).getDeviceProfiles(const PageQuery());
+      expect(pages, [0, 1]);
+      expect(page.data.single.activeCount, 2);
+      expect(page.data.single.inactiveCount, 3);
+    });
+
+    test(
+      'DeviceRepository maps /api/tenant/deviceInfos params & full DeviceInfo schema accurately without conflicting type+deviceProfileId',
       () async {
         final repo = RestDeviceRepository(client: client);
 
@@ -253,37 +428,340 @@ void main() {
             'hasNext': false,
           }),
         );
-        adapter.on('POST', '/api/entitiesQuery/count', (opts) {
-          final body = opts.data is String
-              ? jsonDecode(opts.data as String) as Map<String, dynamic>
-              : opts.data as Map<String, dynamic>;
-          expect(body['entityFilter'], <String, dynamic>{
-            'type': 'deviceType',
-            'deviceTypes': ['Thermostat'],
-            'deviceNameFilter': '',
+        adapter.enqueue('POST', '/api/entitiesQuery/find', (_) {
+          Map<String, dynamic> row(String type, Object active) => {
+            'entityId': {'entityType': 'DEVICE', 'id': 'x-$type-$active'},
+            'latest': {
+              'ENTITY_FIELD': {
+                'type': {'value': type},
+              },
+              'SERVER_ATTRIBUTE': {
+                'active': {'value': active},
+              },
+            },
+          };
+          return MockDioAdapter.jsonResponse({
+            'data': [
+              row('Thermostat', 'true'),
+              row('Thermostat', true),
+              row('Thermostat', 'true'),
+              row('Thermostat', true),
+              row('Thermostat', 'false'),
+            ],
+            'totalPages': 1,
+            'totalElements': 5,
+            'hasNext': false,
           });
-          final keyFilter =
-              (body['keyFilters'] as List).first as Map<String, dynamic>;
-          expect(keyFilter['key'], {
-            'type': 'SERVER_ATTRIBUTE',
-            'key': 'active',
-          });
-          final active =
-              ((keyFilter['predicate'] as Map)['value'] as Map)['defaultValue']
-                  as bool;
-          return MockDioAdapter.jsonResponse(active ? 4 : 1);
         });
 
         final page = await repo.getDeviceProfiles(const PageQuery());
         expect(page.data.single.activeCount, 4);
         expect(page.data.single.inactiveCount, 1);
+
+        // Pre-4.x fallback: /api/deviceInfos/all returns 404 -> /api/tenant/deviceInfos
+        // Must send exact TB 3.3 params (no includeCustomers/active, deviceProfileId='' when unfiltered,
+        // and NEVER both deviceProfileId and type simultaneously!).
+        final capturedTenantParams = <Map<String, dynamic>>[];
+        adapter.on('GET', '/api/tenant/deviceInfos', (opts) {
+          capturedTenantParams.add(
+            Map<String, dynamic>.from(opts.queryParameters),
+          );
+          return MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'id': {
+                  'entityType': 'DEVICE',
+                  'id': 'c375efb0-c6c1-11f1-81ad-2ba0e9cc8ebb',
+                },
+                'createdTime': 1791867093547,
+                'additionalInfo': {
+                  'gateway': false,
+                  'overwriteActivityTime': false,
+                  'description': '',
+                },
+                'tenantId': {
+                  'entityType': 'TENANT',
+                  'id': '3c1c4990-6a2f-11f1-a5d9-33385914568a',
+                },
+                'customerId': {
+                  'entityType': 'CUSTOMER',
+                  'id': '13814000-1dd2-11b2-8080-808080808080',
+                },
+                'name': 'bringter_flood',
+                'type': 'Bringter Flood',
+                'label': '',
+                'deviceProfileId': {
+                  'entityType': 'DEVICE_PROFILE',
+                  'id': '3c24d510-6a2f-11f1-a5d9-33385914568a',
+                },
+                'deviceData': {
+                  'configuration': {'type': 'DEFAULT'},
+                  'transportConfiguration': {'type': 'DEFAULT'},
+                },
+                'firmwareId': {
+                  'entityType': 'OTA_PACKAGE',
+                  'id': 'e126ef40-d347-11f1-991a-2ba0e9cc8ebb',
+                },
+                'softwareId': null,
+                'customerTitle': null,
+                'customerIsPublic': false,
+                'deviceProfileName': 'Bringter Flood',
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 1,
+            'hasNext': false,
+          });
+        });
+        adapter.on('POST', '/api/entitiesQuery/find', (_) {
+          return MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'entityId': {
+                  'entityType': 'DEVICE',
+                  'id': 'c375efb0-c6c1-11f1-81ad-2ba0e9cc8ebb',
+                },
+                'latest': {
+                  'SERVER_ATTRIBUTE': {
+                    'active': {'ts': 1000, 'value': 'true'},
+                  },
+                },
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 1,
+            'hasNext': false,
+          });
+        });
+
+        // 1) Unfiltered query -> deviceProfileId='' and NO includeCustomers / type / active
+        final devicesPage = await repo.getDevices(
+          const PageQuery(pageSize: 10, page: 0),
+          const TbDeviceQuery(),
+        );
+        expect(capturedTenantParams.first, <String, dynamic>{
+          'pageSize': 10,
+          'page': 0,
+          'sortProperty': 'createdTime',
+          'sortOrder': 'DESC',
+          'deviceProfileId': '',
+        });
+        final parsedDev = devicesPage.data.single;
+        expect(parsedDev.active, isTrue);
+        expect(parsedDev.tenantId, '3c1c4990-6a2f-11f1-a5d9-33385914568a');
+        expect(parsedDev.customerId, isNull); // NULL UUID normalized to null
+        expect(
+          parsedDev.deviceProfileId,
+          '3c24d510-6a2f-11f1-a5d9-33385914568a',
+        );
+        expect(parsedDev.deviceProfileName, 'Bringter Flood');
+        expect(parsedDev.firmwareId, 'e126ef40-d347-11f1-991a-2ba0e9cc8ebb');
+        expect(parsedDev.customerIsPublic, isFalse);
+
+        // 2) Both deviceProfileId and deviceType provided -> sends ONLY deviceProfileId, NEVER 'type'
+        await repo.getDevices(
+          const PageQuery(pageSize: 10, page: 0),
+          const TbDeviceQuery(
+            deviceProfileId: '3c24d510-6a2f-11f1-a5d9-33385914568a',
+            deviceType: 'Bringter Flood',
+          ),
+        );
+        expect(capturedTenantParams.last.containsKey('type'), isFalse);
+        expect(
+          capturedTenantParams.last['deviceProfileId'],
+          '3c24d510-6a2f-11f1-a5d9-33385914568a',
+        );
+
+        // getDeviceInfo enriches missing 'active' from SERVER_SCOPE attributes.
+        adapter.on(
+          'GET',
+          '/api/device/info/dev-live-1',
+          (_) => MockDioAdapter.jsonResponse({
+            'id': {'entityType': 'DEVICE', 'id': 'dev-live-1'},
+            'name': 'Flood Sensor 1',
+            'type': 'Bringter Flood',
+          }),
+        );
+        adapter.on(
+          'GET',
+          '/api/plugins/telemetry/DEVICE/dev-live-1/values/attributes/SERVER_SCOPE',
+          (_) => MockDioAdapter.jsonResponse([
+            {'key': 'active', 'value': true, 'lastUpdateTs': 1234},
+          ]),
+        );
+
+        final detail = await repo.getDeviceInfo('dev-live-1');
+        expect(detail.active, isTrue);
+      },
+    );
+
+    group('DeviceRepository.getDeviceInfo', () {
+      const infoPath = '/api/device/info/dev-1';
+      const attrPath =
+          '/api/plugins/telemetry/DEVICE/dev-1/values/attributes/SERVER_SCOPE';
+      final body = <String, dynamic>{
+        'id': {'entityType': 'DEVICE', 'id': 'dev-1'},
+        'name': 'Pump-1',
+        'type': 'pump-type',
+        'deviceProfileName': 'Pump Profile',
+        'ownerName': 'Acme',
+        'createdTime': 1700000000000,
+      };
+
+      test('keeps server active value and skips the attribute call', () async {
+        adapter.on(
+          'GET',
+          infoPath,
+          (_) => MockDioAdapter.jsonResponse({...body, 'active': false}),
+        );
+        adapter.on(
+          'GET',
+          attrPath,
+          (_) => MockDioAdapter.jsonResponse([
+            {'key': 'active', 'value': true},
+          ]),
+        );
+
+        final d = await RestDeviceRepository(
+          client: client,
+        ).getDeviceInfo('dev-1');
+
+        expect(d.active, isFalse);
+        expect(d.deviceProfileName, 'Pump Profile');
+        expect(d.type, 'pump-type');
+        expect(d.ownerName, 'Acme');
+        expect(d.createdTime, 1700000000000);
+        expect(adapter.capturedRequests.map((r) => r.path), [infoPath]);
+      });
+
+      test('missing active falls back to string attribute value', () async {
+        adapter.on('GET', infoPath, (_) => MockDioAdapter.jsonResponse(body));
+        adapter.on(
+          'GET',
+          attrPath,
+          (_) => MockDioAdapter.jsonResponse([
+            {'key': 'active', 'value': 'true'},
+          ]),
+        );
+
+        final d = await RestDeviceRepository(
+          client: client,
+        ).getDeviceInfo('dev-1');
+
+        expect(d.active, isTrue);
+        expect(d.deviceProfileName, 'Pump Profile');
+        expect(d.ownerName, 'Acme');
+        expect(d.createdTime, 1700000000000);
+      });
+
+      test('attribute lookup failure keeps info with active false', () async {
+        adapter.on('GET', infoPath, (_) => MockDioAdapter.jsonResponse(body));
+        adapter.on(
+          'GET',
+          attrPath,
+          (_) => MockDioAdapter.jsonResponse({'status': 500}, statusCode: 500),
+        );
+
+        final d = await RestDeviceRepository(
+          client: client,
+        ).getDeviceInfo('dev-1');
+
+        expect(d.active, isFalse);
+        expect(d.name, 'Pump-1');
+      });
+
+      test('info endpoint failure surfaces as TbFailure', () async {
+        adapter.on(
+          'GET',
+          infoPath,
+          (_) => MockDioAdapter.jsonResponse({'status': 404}, statusCode: 404),
+        );
+
+        await expectLater(
+          RestDeviceRepository(client: client).getDeviceInfo('dev-1'),
+          throwsA(
+            isA<TbFailure>().having(
+              (f) => f.type,
+              'type',
+              TbFailureType.notFound,
+            ),
+          ),
+        );
+      });
+    });
+
+    test(
+      'AlarmRepository formats CSV lists per PE 4.4 OpenAPI and falls back to /api/alarms on 404',
+      () async {
+        final repo = RestAlarmRepository(client: client);
+
+        adapter.enqueue('GET', '/api/v2/alarms', (opts) {
+          expect(opts.queryParameters['statusList'], 'ACTIVE,UNACK');
+          expect(opts.queryParameters['severityList'], 'CRITICAL');
+          return MockDioAdapter.jsonResponse({'status': 404}, statusCode: 404);
+        });
+        adapter.on('GET', '/api/alarms', (opts) {
+          expect(opts.queryParameters['fetchOriginator'], true);
+          return MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'id': {'entityType': 'ALARM', 'id': 'a-1'},
+                'type': 'High Water',
+                'severity': 'CRITICAL',
+                'acknowledged': false,
+                'cleared': false,
+                'createdTime': 1000,
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 1,
+            'hasNext': false,
+          });
+        });
+
+        final alarms = await repo.getAlarms(
+          const PageQuery(),
+          const TbAlarmFilter(
+            statusList: {AlarmSearchStatus.active, AlarmSearchStatus.unack},
+            severityList: {AlarmSeverity.critical},
+          ),
+        );
+        expect(alarms.data.single.type, 'High Water');
       },
     );
 
     test(
-      'NotificationRepository supports settings and X-Mobile-Token session',
+      'AssetRepository falls back from PE 4.4 /api/relations/info/from/* to query-param /api/relations/info on 404',
+      () async {
+        final repo = RestAssetRepository(client: client);
+        adapter.on('GET', '/api/relations/info', (opts) {
+          expect(opts.queryParameters['fromId'], 'ast-1');
+          expect(opts.queryParameters['fromType'], 'ASSET');
+          return MockDioAdapter.jsonResponse([
+            {
+              'from': {'entityType': 'ASSET', 'id': 'ast-1'},
+              'to': {'entityType': 'DEVICE', 'id': 'dev-1'},
+              'type': 'Contains',
+              'fromName': 'Building A',
+              'toName': 'Sensor 1',
+            },
+          ]);
+        });
+
+        final rels = await repo.getRelations(
+          const EntityId(entityType: EntityType.asset, id: 'ast-1'),
+        );
+        expect(rels.single.toName, 'Sensor 1');
+      },
+    );
+
+    test(
+      'NotificationRepository supports settings, X-Mobile-Token session, and graceful 404 unread count',
       () async {
         final repo = RestNotificationRepository(client: client);
+        // Default MockDioAdapter returns 404 for /api/notifications/unread/count
+        expect(await repo.getUnreadCount(), 0);
+
         adapter.on(
           'GET',
           '/api/notification/settings/user',

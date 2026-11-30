@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
@@ -64,36 +63,6 @@ void main() {
     'totalElements': items.length,
     'hasNext': false,
   };
-
-  /// Body the app sends to `/api/entitiesQuery/count` for one profile.
-  Map<String, dynamic> countBody({required bool active}) => {
-    'entityFilter': {
-      'type': 'deviceType',
-      'deviceTypes': ['Thermostat'],
-      'deviceNameFilter': '',
-    },
-    'keyFilters': [
-      {
-        'key': {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
-        'valueType': 'BOOLEAN',
-        'predicate': {
-          'type': 'BOOLEAN',
-          'operation': 'EQUAL',
-          'value': {'defaultValue': active},
-        },
-      },
-    ],
-  };
-
-  /// Reads the active/inactive flag out of the count request the app sent.
-  bool countsActive(RequestOptions options) {
-    final body = options.data as Map<String, dynamic>;
-    final keyFilter =
-        (body['keyFilters'] as List<dynamic>).single as Map<String, dynamic>;
-    final predicate = keyFilter['predicate'] as Map<String, dynamic>;
-    final value = predicate['value'] as Map<String, dynamic>;
-    return value['defaultValue'] as bool;
-  }
 
   setUp(() {
     adapter = MockDioAdapter();
@@ -248,6 +217,20 @@ void main() {
     );
   });
 
+  // Rows of POST /api/entitiesQuery/find: one device per profile name, with
+  // the `active` server attribute as the app requests it.
+  Map<String, dynamic> findRow(String type, {required bool active}) => {
+    'entityId': {'entityType': 'DEVICE', 'id': 'd-$type-$active'},
+    'latest': {
+      'ENTITY_FIELD': {
+        'type': {'ts': 1, 'value': type},
+      },
+      'SERVER_ATTRIBUTE': {
+        'active': {'ts': 1, 'value': '$active'},
+      },
+    },
+  };
+
   test(
     'getDeviceProfiles sends spec query, parses profile and active/inactive counts',
     () async {
@@ -259,14 +242,23 @@ void main() {
         )
         ..on(
           'POST',
-          '/api/entitiesQuery/count',
-          (o) => MockDioAdapter.jsonResponse(countsActive(o) ? 3 : 1),
+          '/api/entitiesQuery/find',
+          (_) => MockDioAdapter.jsonResponse(
+            page([
+              findRow('Thermostat', active: true),
+              findRow('Thermostat', active: true),
+              findRow('Thermostat', active: true),
+              findRow('Thermostat', active: false),
+              findRow('Other', active: true),
+            ]),
+          ),
         );
 
       final result = await repo.getDeviceProfiles(
         const PageQuery(textSearch: 'Thermo'),
       );
 
+      // /api/entitiesQuery/find is a reviewed deviation (known_deviations.json).
       contract.expectAllConform(adapter);
       expect(adapter.capturedRequests.first.path, '/api/deviceProfileInfos');
       expect(adapter.capturedRequests.first.queryParameters, {
@@ -286,82 +278,45 @@ void main() {
       expect(profile.activeCount, 3);
       expect(profile.inactiveCount, 1);
 
-      final counts = adapter.capturedRequests
-          .where((r) => r.path == '/api/entitiesQuery/count')
-          .toList();
-      expect(
-        counts.map((r) => r.data),
-        unorderedEquals([countBody(active: true), countBody(active: false)]),
+      final find = adapter.capturedRequests.where(
+        (r) => r.path == '/api/entitiesQuery/find',
       );
+      expect((find.single.data as Map)['entityFilter'], {
+        'type': 'entityType',
+        'entityType': 'DEVICE',
+      });
       expect(
         contract.coveredOperations(adapter.capturedRequests),
-        containsAll(<String>[
-          'GET /api/deviceProfileInfos',
-          'POST /api/entitiesQuery/count',
-        ]),
+        contains('GET /api/deviceProfileInfos'),
       );
     },
   );
 
   test(
-    'getDeviceProfiles counts via /api/deviceInfos/all when entitiesQuery/count is 404',
+    'getDeviceProfiles keeps the profiles with zero counts when entitiesQuery/find is 404',
     () async {
       adapter
-        ..enqueue(
+        ..on(
           'POST',
-          '/api/entitiesQuery/count',
-          (_) => MockDioAdapter.jsonResponse({'status': 404}, statusCode: 404),
-        )
-        ..enqueue(
-          'POST',
-          '/api/entitiesQuery/count',
+          '/api/entitiesQuery/find',
           (_) => MockDioAdapter.jsonResponse({'status': 404}, statusCode: 404),
         )
         ..on(
           'GET',
           '/api/deviceProfileInfos',
           (_) => MockDioAdapter.jsonResponse(page([profileJson])),
-        )
-        ..on(
-          'GET',
-          '/api/deviceInfos/all',
-          (o) => MockDioAdapter.jsonResponse({
-            'data': <dynamic>[],
-            'totalPages': 1,
-            'totalElements': o.queryParameters['active'] == true ? 2 : 5,
-            'hasNext': false,
-          }),
         );
 
       final result = await repo.getDeviceProfiles(const PageQuery());
 
       contract.expectAllConform(adapter);
       final profile = result.data.single;
-      expect(profile.activeCount, 2);
-      expect(profile.inactiveCount, 5);
-
-      final fallbacks = adapter.capturedRequests
-          .where((r) => r.path == '/api/deviceInfos/all')
-          .toList();
+      expect(profile.name, 'Thermostat');
+      expect(profile.activeCount, 0);
+      expect(profile.inactiveCount, 0);
       expect(
-        fallbacks.map((r) => r.queryParameters),
-        unorderedEquals([
-          {'pageSize': 1, 'page': 0, 'deviceProfileId': 'dp-1', 'active': true},
-          {
-            'pageSize': 1,
-            'page': 0,
-            'deviceProfileId': 'dp-1',
-            'active': false,
-          },
-        ]),
-      );
-      expect(
-        contract.coveredOperations(adapter.capturedRequests),
-        containsAll(<String>[
-          'GET /api/deviceProfileInfos',
-          'GET /api/deviceInfos/all',
-          'POST /api/entitiesQuery/count',
-        ]),
+        adapter.capturedRequests.map((r) => r.path),
+        isNot(contains('/api/deviceInfos/all')),
       );
     },
   );

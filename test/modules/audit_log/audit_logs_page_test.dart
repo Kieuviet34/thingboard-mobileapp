@@ -1,4 +1,6 @@
 import 'package:dio/dio.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -13,6 +15,7 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/audit_log/audit_logs_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 import '../../helpers/fake_app_preferences.dart';
@@ -128,6 +131,30 @@ void main() {
       },
     );
 
+    testWidgets('rows use TbListRow with action and user meta', (tester) async {
+      final repo = _FakeAuditLogRepo(logs: _sampleLogs);
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      final rows = tester
+          .widgetList<TbListRow>(find.byType(TbListRow))
+          .toList();
+      expect(rows, hasLength(2));
+      expect(rows[0].title, 'Solar Inverter 01');
+      expect(rows[0].meta, startsWith('UPDATED · '));
+      expect(rows[0].meta, endsWith(' · tenant@thingsboard.org'));
+      expect(rows[1].meta, endsWith(' · admin@tb.io'));
+
+      final ok = tester.widget<TbStatusBadge>(
+        find.byKey(const ValueKey('audit-status-log-1')),
+      );
+      final failed = tester.widget<TbStatusBadge>(
+        find.byKey(const ValueKey('audit-status-log-2')),
+      );
+      expect(ok.label, 'SUCCESS');
+      expect(failed.label, 'FAILED');
+    });
+
     testWidgets('filtering by action chip updates the list', (tester) async {
       final repo = _FakeAuditLogRepo(logs: _sampleLogs);
       await tester.pumpWidget(buildApp(repo: repo));
@@ -202,5 +229,46 @@ void main() {
       expect(find.text('Audit Logs'), findsOneWidget);
       expect(find.text('Solar Inverter 01'), findsOneWidget);
     });
+
+    testWidgets(
+      'summary counts results; SUCCESS green, FAILED critical tiles',
+      (tester) async {
+        final repo = _FakeAuditLogRepo(logs: _sampleLogs);
+        await tester.pumpWidget(buildApp(repo: repo, disableAnimations: true));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .widget<TbAnimatedNumber>(
+                find.byKey(const Key('audit-summary-success')),
+              )
+              .value,
+          1,
+        );
+        expect(
+          tester
+              .widget<TbAnimatedNumber>(
+                find.byKey(const Key('audit-summary-failed')),
+              )
+              .value,
+          1,
+        );
+        final status = TbStatusColors.light();
+        final ok = tester.widget<Container>(
+          find.byKey(const ValueKey('audit-tile-log-1')),
+        );
+        final bad = tester.widget<Container>(
+          find.byKey(const ValueKey('audit-tile-log-2')),
+        );
+        expect(
+          (ok.decoration! as BoxDecoration).color,
+          status.clearedContainer,
+        );
+        expect(
+          (bad.decoration! as BoxDecoration).color,
+          status.criticalContainer,
+        );
+      },
+    );
   });
 }

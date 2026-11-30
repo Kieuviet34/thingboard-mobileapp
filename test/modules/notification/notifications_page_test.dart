@@ -1,4 +1,6 @@
 import 'package:dio/dio.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -13,6 +15,8 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/notification/notifications_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 import '../../helpers/fake_app_preferences.dart';
 import '../../helpers/fake_secure_storage.dart';
@@ -163,6 +167,38 @@ void main() {
       },
     );
 
+    testWidgets('rows use TbListRow with channel meta and unread badge', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(
+        initial: List.of(_sampleNotifications),
+      );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TbListRow), findsNWidgets(2));
+      final rows = tester.widgetList<TbListRow>(find.byType(TbListRow));
+      for (final row in rows) {
+        expect(row.meta, endsWith(' · WEB'));
+      }
+      expect(
+        find.byKey(const ValueKey('notification-unread-n-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notification-unread-n-2')),
+        findsNothing,
+      );
+      expect(find.byType(TbStatusBadge), findsOneWidget);
+
+      await tester.tap(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('notification-unread-n-1')),
+        findsNothing,
+      );
+    });
+
     testWidgets('mark all as read action triggers repository call', (
       tester,
     ) async {
@@ -262,6 +298,54 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('Notifications'), findsOneWidget);
+    });
+
+    testWidgets('summary counts unread; unread tile uses severity container', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(
+        initial: List.of(_sampleNotifications),
+      );
+      await tester.pumpWidget(buildApp(repo: repo, disableAnimations: true));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('notifications-summary-unread')),
+            )
+            .value,
+        1,
+      );
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('notifications-summary-total')),
+            )
+            .value,
+        2,
+      );
+      final tile = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('notification-tile-n-1')),
+      );
+      expect(
+        (tile.decoration as BoxDecoration).color,
+        TbStatusColors.light().criticalContainer,
+      );
+      final readTile = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('notification-tile-n-2')),
+      );
+      expect(
+        (readTile.decoration as BoxDecoration).color,
+        tbLightTheme().colorScheme.surfaceContainerHighest,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(TbListRow),
+          matching: find.byIcon(Icons.done_all_rounded),
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

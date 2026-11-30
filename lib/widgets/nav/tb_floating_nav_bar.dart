@@ -37,12 +37,16 @@ class TbFloatingNavBar extends StatefulWidget {
     required this.destinations,
     required this.selectedIndex,
     required this.onSelected,
+    this.showLabels = true,
   }) : assert(destinations.length >= 2),
        assert(selectedIndex >= 0 && selectedIndex < destinations.length);
 
   final List<TbNavDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
+
+  /// Set to false to hide destination labels entirely (icons and tooltips stay).
+  final bool showLabels;
 
   @override
   State<TbFloatingNavBar> createState() => _TbFloatingNavBarState();
@@ -249,7 +253,8 @@ class _TbFloatingNavBarState extends State<TbFloatingNavBar>
       final weight = TbNavMetrics.weight(position, i);
       // The selected tab's highlighted pill also covers its label, so the
       // label area is tappable too (re-selecting returns to the tab's root).
-      final labelHit = metrics.showLabel && i == widget.selectedIndex
+      final labelHit =
+          widget.showLabels && metrics.showLabel && i == widget.selectedIndex
           ? metrics.labelWidths[i] + metrics.labelPadEnd
           : 0.0;
       children.add(
@@ -280,7 +285,7 @@ class _TbFloatingNavBarState extends State<TbFloatingNavBar>
       );
     }
 
-    if (metrics.showLabel) {
+    if (widget.showLabels && metrics.showLabel) {
       for (var i = 0; i < widget.destinations.length; i++) {
         final weight = TbNavMetrics.weight(position, i);
         final opacity = Curves.easeOut.transform(

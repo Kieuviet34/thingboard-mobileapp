@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
@@ -12,6 +13,7 @@ import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
@@ -68,6 +70,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
 
   TbDeviceQuery get _query => TbDeviceQuery(
     deviceProfileId: _profileId,
+    deviceType: _profileTitle,
     active: _activeFilter,
     textSearch: _searchText.isEmpty ? null : _searchText,
   );
@@ -104,9 +107,13 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
     final width = MediaQuery.sizeOf(context).width;
     final useTwoPane = width >= DesignTokens.mediumMaxWidth;
     final scheme = Theme.of(context).colorScheme;
+    final bottomPadding = DesignTokens.bottomScrollPadding(context);
 
     final hasFilters =
-        _profileId != null || _activeFilter != null || _searchText.isNotEmpty;
+        _profileId != null ||
+        _profileTitle != null ||
+        _activeFilter != null ||
+        _searchText.isNotEmpty;
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
@@ -188,7 +195,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
             onSelected: (selected) =>
                 setState(() => _activeFilter = selected ? false : null),
           ),
-          if (_profileId != null)
+          if (_profileId != null || _profileTitle != null)
             InputChip(
               key: const Key('device-profile-filter-chip'),
               label: Text(_profileTitle ?? _profileId!),
@@ -201,37 +208,57 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
       ),
     );
 
-    final listBody = devicesAsync.when(
-      loading: () => const SingleChildScrollView(
-        padding: DesignTokens.paddingMedium,
-        child: TbShimmerList(itemCount: 5),
+    Widget wrapWithFilters(Widget child) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        filterBar,
+        Expanded(child: child),
+      ],
+    );
+
+    final bodyContent = devicesAsync.when(
+      loading: () => wrapWithFilters(
+        SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            DesignTokens.spacing16,
+            DesignTokens.spacing4,
+            DesignTokens.spacing16,
+            bottomPadding,
+          ),
+          child: const TbShimmerList(itemCount: 5),
+        ),
       ),
       error: (err, _) {
-        final failure = err is TbFailure ? err : null;
-        final is403 = failure?.type == TbFailureType.permissionDenied;
-        return TbEmptyState(
-          icon: TbIconKind.severityCritical,
-          title: is403 ? 'Access Restricted' : 'Failed to load devices',
-          subtitle: is403
-              ? 'You do not have permission to view devices.'
-              : (err is TbFailure ? err.message : err.toString()),
-          isError: true,
-          actionLabel: is403 ? null : 'Retry',
-          onAction: is403
-              ? null
-              : () => ref.read(devicesListProvider(query).notifier).refresh(),
+        final is403 =
+            err is TbFailure && err.type == TbFailureType.permissionDenied;
+        return wrapWithFilters(
+          TbEmptyState(
+            icon: TbIconKind.severityCritical,
+            title: is403 ? 'Access Restricted' : 'Failed to load devices',
+            subtitle: is403
+                ? 'You do not have permission to view devices.'
+                : (err is TbFailure ? err.message : err.toString()),
+            isError: true,
+            actionLabel: is403 ? null : 'Retry',
+            onAction: is403
+                ? null
+                : () => ref.read(devicesListProvider(query).notifier).refresh(),
+          ),
         );
       },
       data: (paged) {
         if (paged.items.isEmpty) {
-          return TbEmptyState(
-            icon: TbIconKind.navDevices,
-            title: 'No devices found',
-            subtitle: hasFilters ? 'Try clearing filters' : null,
-            actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
-            onAction: hasFilters
-                ? _clearFilters
-                : () => ref.read(devicesListProvider(query).notifier).refresh(),
+          return wrapWithFilters(
+            TbEmptyState(
+              icon: TbIconKind.navDevices,
+              title: 'No devices found',
+              subtitle: hasFilters ? 'Try clearing filters' : null,
+              actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
+              onAction: hasFilters
+                  ? _clearFilters
+                  : () =>
+                        ref.read(devicesListProvider(query).notifier).refresh(),
+            ),
           );
         }
 
@@ -247,11 +274,12 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
               ref.read(devicesListProvider(query).notifier).refresh(),
           child: ListView.builder(
             controller: _scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(
               DesignTokens.spacing16,
               DesignTokens.spacing4,
               DesignTokens.spacing16,
-              useTwoPane ? DesignTokens.spacing20 : 84.0,
+              bottomPadding,
             ),
             itemCount: paged.items.length + (paged.hasNext ? 1 : 0),
             itemBuilder: (context, index) {
@@ -277,6 +305,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
               return Padding(
                 padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
                 child: TbStaggeredEntry(
+                  key: ValueKey<String>(device.id),
                   index: index,
                   child: _DeviceListRow(
                     device: device,
@@ -290,11 +319,11 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
           ),
         );
 
-        if (!useTwoPane) return listView;
+        if (!useTwoPane) return wrapWithFilters(listView);
 
         return Row(
           children: [
-            Expanded(flex: 4, child: listView),
+            Expanded(flex: 4, child: wrapWithFilters(listView)),
             VerticalDivider(
               width: 1,
               thickness: 1,
@@ -320,12 +349,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
 
     return Scaffold(
       appBar: appBar,
-      body: Column(
-        children: [
-          filterBar,
-          Expanded(child: listBody),
-        ],
-      ),
+      body: SafeArea(bottom: false, child: bodyContent),
     );
   }
 }
@@ -342,6 +366,8 @@ class _DeviceListRow extends StatelessWidget {
   final bool selected;
   final bool enableHero;
   final VoidCallback onTap;
+
+  static const double _rowMinHeight = 110;
 
   String _relativeTime(int epochMs) {
     if (epochMs <= 0) return '';
@@ -365,18 +391,27 @@ class _DeviceListRow extends StatelessWidget {
       if (device.label.isEmpty && device.ownerName.isNotEmpty) device.ownerName,
     ];
 
+    final statusColors = TbStatusColors.of(context);
+    final tileBg = device.active
+        ? statusColors.onlineContainer
+        : statusColors.offlineContainer;
+    final tileFg = device.active
+        ? statusColors.onOnlineContainer
+        : statusColors.onOfflineContainer;
+
     final iconBox = Container(
-      width: 40,
-      height: 40,
+      key: Key('device-tile-${device.id}'),
+      width: 44,
+      height: 44,
       decoration: BoxDecoration(
-        color: scheme.secondaryContainer,
-        borderRadius: DesignTokens.borderRadiusMedium,
+        color: tileBg,
+        borderRadius: DesignTokens.borderRadiusLarge,
       ),
       alignment: Alignment.center,
       child: TbIcon(
         iconKind,
         size: DesignTokens.iconMedium,
-        color: scheme.onSecondaryContainer,
+        color: tileFg,
         semanticLabel: device.type,
       ),
     );
@@ -399,66 +434,66 @@ class _DeviceListRow extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: TbPressScale(
         onTap: onTap,
-        child: Padding(
-          padding: DesignTokens.cardPadding,
+        child: ConstrainedBox(
+          // Equal row heights whether or not telemetry is present.
+          constraints: const BoxConstraints(minHeight: _rowMinHeight),
           child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: DesignTokens.spacing8,
             children: [
-              // Line 1: Custom device icon + Name + 1-word status badge
-              Row(
-                children: [
-                  heroOrIcon,
-                  const SizedBox(width: DesignTokens.spacing12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: DesignTokens.spacing2,
-                      children: [
-                        Text(
-                          device.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        // Line 2: Type + label/owner
-                        Text(
-                          subtitleParts.join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
+              TbListRow(
+                title: device.name,
+                meta: subtitleParts.join(' · '),
+                leading: heroOrIcon,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: DesignTokens.spacing16,
+                  vertical: DesignTokens.spacing8,
+                ),
+                trailing: AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : DesignTokens.motionMedium,
+                  child: TbStatusBadge.online(
+                    device.active,
+                    key: ValueKey<bool>(device.active),
+                    compact: true,
                   ),
-                  const SizedBox(width: DesignTokens.spacing8),
-                  TbStatusBadge.online(device.active, compact: true),
-                ],
+                ),
               ),
-              // Line 3: Compact telemetry metric pills (max 3) or relative time
               if (telemetryEntries.isNotEmpty)
-                Wrap(
-                  spacing: DesignTokens.spacing8,
-                  runSpacing: DesignTokens.spacing8,
-                  children: [
-                    for (final entry in telemetryEntries)
-                      TbMetricPill(
-                        icon: TbIcons.kindForTelemetryKey(entry.key),
-                        value: entry.value,
-                      ),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    0,
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing12,
+                  ),
+                  child: Wrap(
+                    spacing: DesignTokens.spacing8,
+                    runSpacing: DesignTokens.spacing8,
+                    children: [
+                      for (final entry in telemetryEntries)
+                        TbMetricPill(
+                          icon: TbIcons.kindForTelemetryKey(entry.key),
+                          value: entry.value,
+                        ),
+                    ],
+                  ),
                 )
               else if (device.createdTime > 0)
-                Text(
-                  _relativeTime(device.createdTime),
-                  style: TbTextStyles.tabular(
-                    textTheme.labelSmall ?? TbTextStyles.labelSmall,
-                  ).copyWith(color: scheme.onSurfaceVariant),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spacing16,
+                    0,
+                    DesignTokens.spacing16,
+                    DesignTokens.spacing12,
+                  ),
+                  child: Text(
+                    _relativeTime(device.createdTime),
+                    style: TbTextStyles.tabular(
+                      textTheme.labelSmall ?? TbTextStyles.labelSmall,
+                    ).copyWith(color: scheme.onSurfaceVariant),
+                  ),
                 ),
             ],
           ),

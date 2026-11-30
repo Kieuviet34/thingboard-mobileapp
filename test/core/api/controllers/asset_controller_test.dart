@@ -289,10 +289,13 @@ void main() {
         );
 
         expect(loaded.items.map((a) => a.name), ['Legacy Asset']);
-        expect(adapter.capturedRequests.map((r) => r.path), [
-          _listPath,
-          _legacyListPath,
-        ]);
+        // Server-config startup probes (/api/noauth/*) run on their own.
+        expect(
+          adapter.capturedRequests
+              .map((r) => r.path)
+              .where((p) => !p.startsWith('/api/noauth/')),
+          [_listPath, _legacyListPath],
+        );
       },
     );
 

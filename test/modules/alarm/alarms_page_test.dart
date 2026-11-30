@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
@@ -14,8 +15,10 @@ import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/alarms_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
@@ -304,21 +307,57 @@ void main() {
       expect(find.text('All systems nominal'), findsOneWidget);
     });
 
-    testWidgets(
-      'renders alarm list with M3 status badges and severity glyphs',
-      (WidgetTester tester) async {
-        await tester.pumpWidget(buildTestWidget(tester));
-        await tester.pumpAndSettle();
+    testWidgets('renders alarm list with M3 status badges and severity glyphs', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
 
-        expect(find.text('High Temperature'), findsOneWidget);
-        expect(find.text('Low Battery'), findsOneWidget);
-        expect(find.text('Connection Timeout'), findsOneWidget);
-        expect(find.byType(TbStatusBadge), findsWidgets);
-        expect(find.byType(TbIcon), findsWidgets);
-        expect(find.text('Alice Smith'), findsNothing); // Initials avatar used
-        expect(find.text('Office Sensor · UNACK'), findsOneWidget);
-      },
-    );
+      expect(find.text('High Temperature'), findsOneWidget);
+      expect(find.text('Low Battery'), findsOneWidget);
+      expect(find.text('Connection Timeout'), findsOneWidget);
+      expect(find.byType(TbStatusBadge), findsWidgets);
+      expect(find.byType(TbIcon), findsWidgets);
+      expect(find.text('Alice Smith'), findsNothing); // Initials avatar used
+      // Row meta is "originator · relative time" (ack state shown by the Ack action).
+      expect(
+        find.textContaining(RegExp(r'^Office Sensor · (now|\d+[mhd] ago)$')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('rows are TbListRow with type title and originator meta', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TbListRow), findsNWidgets(3));
+      final firstRow = find.widgetWithText(TbListRow, 'High Temperature');
+      expect(firstRow, findsOneWidget);
+      final row = tester.widget<TbListRow>(firstRow);
+      expect(row.title, 'High Temperature');
+      expect(row.meta, startsWith('Office Sensor · '));
+      expect(row.meta, endsWith('ago'));
+    });
+
+    testWidgets('360dp row with assignee and both actions does not overflow', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      for (final key in const ['quick-ack-alarm-1', 'quick-clear-alarm-1']) {
+        final f = find.byKey(Key(key));
+        expect(f, findsOneWidget);
+        expect(f.hitTestable(), findsOneWidget);
+      }
+    });
 
     testWidgets('filters alarms by severity and status chips', (
       WidgetTester tester,
@@ -445,5 +484,51 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('summary strip shows animated counts per severity', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      int numberIn(Finder scope) => tester
+          .widget<TbAnimatedNumber>(
+            find.descendant(of: scope, matching: find.byType(TbAnimatedNumber)),
+          )
+          .value;
+
+      expect(find.byKey(const Key('alarm-summary-strip')), findsOneWidget);
+      expect(
+        tester
+            .widget<TbAnimatedNumber>(
+              find.byKey(const Key('alarm-summary-total')),
+            )
+            .value,
+        2,
+      ); // critical + warning are active, minor is cleared
+      expect(numberIn(find.byKey(const Key('alarm-summary-CRITICAL'))), 1);
+      expect(numberIn(find.byKey(const Key('alarm-summary-WARNING'))), 1);
+      expect(numberIn(find.byKey(const Key('alarm-summary-CLEARED'))), 1);
+      expect(find.byKey(const Key('alarm-summary-MAJOR')), findsNothing);
+    });
+
+    testWidgets('leading tile uses tonal severity container per row', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final colors = TbStatusColors.light();
+      Color tileColor(String id) {
+        final box = tester.widget<Container>(find.byKey(Key('alarm-tile-$id')));
+        final deco = box.decoration! as BoxDecoration;
+        expect(tester.getSize(find.byKey(Key('alarm-tile-$id'))).width, 44);
+        return deco.color!;
+      }
+
+      expect(tileColor('alarm-1'), colors.criticalContainer);
+      expect(tileColor('alarm-2'), colors.warningContainer);
+      expect(tileColor('alarm-3'), colors.clearedContainer); // cleared wins
+    });
   });
 }

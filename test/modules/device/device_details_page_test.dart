@@ -2,12 +2,19 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/config/routes/router.dart';
+import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/rpc_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
@@ -24,7 +31,10 @@ import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/modules/device/device_details_page.dart';
+import 'package:thingsboard_democloud_app/modules/main/navigation_page.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
@@ -41,6 +51,8 @@ class _ControlledDeviceDetailsRepo implements DeviceRepository {
         label: 'Facility Plant #2',
         active: true,
         deviceProfileId: 'prof-hvac',
+        deviceProfileName: 'Chiller Profile',
+        ownerName: 'Acme Corp',
         createdTime: 1700000000000,
         telemetry: {'temperature': '7.4', 'flowRate': '120.5'},
       );
@@ -136,6 +148,8 @@ class _ControlledTelemetryRepo implements TelemetryRepository {
 
   final List<String> deletedKeys = [];
   final Map<String, dynamic> savedAttributes = {};
+  Map<String, TbTsPoint>? customLatest;
+  Map<String, List<TbTsPoint>>? customHistory;
 
   @override
   Future<List<TbAttributeEntry>> getAttributes(
@@ -184,6 +198,7 @@ class _ControlledTelemetryRepo implements TelemetryRepository {
     EntityId entityId, {
     List<String>? keys,
   }) async {
+    if (customLatest != null) return customLatest!;
     return {
       'temperature': const TbTsPoint(
         ts: 1700000000000,
@@ -203,6 +218,7 @@ class _ControlledTelemetryRepo implements TelemetryRepository {
     TbTsHistoryQuery query, {
     CancelToken? cancelToken,
   }) async {
+    if (customHistory != null) return customHistory!;
     return {
       'temperature': [
         const TbTsPoint(ts: 1699990000000, rawValue: 8.0, numericValue: 8.0),
@@ -370,6 +386,8 @@ class _ControlledAlarmRepo implements AlarmRepository {
 }
 
 class _ControlledAssetRepo implements AssetRepository {
+  bool emptyRelations = false;
+
   @override
   Future<PageData<TbAssetProfileInfo>> getAssetProfiles(PageQuery query) async {
     return const PageData(
@@ -403,6 +421,7 @@ class _ControlledAssetRepo implements AssetRepository {
     EntityId entity, {
     bool outgoing = true,
   }) async {
+    if (emptyRelations) return const [];
     return [
       TbEntityRelationInfo(
         from: entity,
@@ -445,6 +464,7 @@ void main() {
     rpcRepositoryProvider.overrideWithValue(rpcRepo),
     alarmRepositoryProvider.overrideWithValue(alarmRepo),
     assetRepositoryProvider.overrideWithValue(assetRepo),
+    unreadNotificationsCountProvider.overrideWith((ref) => Stream.value(0)),
   ];
 
   Widget buildTestWidget(
@@ -478,7 +498,254 @@ void main() {
     );
   }
 
+  Widget buildMobileShellWidget(
+    WidgetTester tester, {
+    Size size = const Size(390, 844),
+    double textScale = 1.0,
+  }) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(top: 44, bottom: 34);
+    addTearDown(tester.view.reset);
+
+    return ProviderScope(
+      overrides: buildOverrides(),
+      child: MaterialApp(
+        theme: tbLightTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+            disableAnimations: true,
+          ),
+          child: child!,
+        ),
+        home: const NavigationPage(
+          child: DeviceDetailsPage(deviceId: 'dev-detail-1'),
+        ),
+      ),
+    );
+  }
+
   group('DeviceDetailsPage Widget Tests', () {
+    group('Info tab', () {
+      final createdText = DateFormat(
+        'yyyy-MM-dd HH:mm',
+      ).format(DateTime.fromMillisecondsSinceEpoch(1700000000000));
+
+      Future<void> openInfo(WidgetTester tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Info'));
+        await tester.tap(find.text('Info'));
+        await tester.pumpAndSettle();
+      }
+
+      String textOf(WidgetTester tester, String key) =>
+          tester.widget<Text>(find.byKey(Key(key))).data!;
+
+      testWidgets('Overview shows profile name (not type), owner, created', (
+        tester,
+      ) async {
+        await openInfo(tester);
+
+        expect(textOf(tester, 'info-profile-value'), 'Chiller Profile');
+        expect(textOf(tester, 'info-label-value'), 'Facility Plant #2');
+        expect(textOf(tester, 'info-owner-value'), 'Acme Corp');
+        expect(textOf(tester, 'info-created-value'), createdText);
+      });
+
+      testWidgets('Overview shows em dash for missing owner and created', (
+        tester,
+      ) async {
+        deviceRepo.device = const TbDeviceInfo(
+          id: 'dev-detail-1',
+          name: 'Production Chiller A',
+          type: 'HVAC Chiller',
+          active: true,
+        );
+        await openInfo(tester);
+
+        expect(textOf(tester, 'info-owner-value'), '—');
+        expect(textOf(tester, 'info-created-value'), '—');
+        expect(textOf(tester, 'info-label-value'), '—');
+        expect(textOf(tester, 'info-profile-value'), 'HVAC Chiller');
+      });
+
+      testWidgets('Gateway row shows Yes for bool or string true', (
+        tester,
+      ) async {
+        for (final flag in <Object>[true, 'true']) {
+          deviceRepo.device = TbDeviceInfo(
+            id: 'dev-detail-1',
+            name: 'Production Chiller A',
+            type: 'HVAC Chiller',
+            active: true,
+            additionalInfo: {'gateway': flag},
+          );
+          await openInfo(tester);
+
+          expect(textOf(tester, 'info-gateway-value'), 'Yes');
+          expect(find.text('Gateway'), findsOneWidget);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+
+      testWidgets('Gateway row is hidden when absent or false', (tester) async {
+        for (final info in <Map<String, dynamic>>[
+          const {},
+          const {'gateway': false},
+          const {'gateway': 'false'},
+        ]) {
+          deviceRepo.device = TbDeviceInfo(
+            id: 'dev-detail-1',
+            name: 'Production Chiller A',
+            type: 'HVAC Chiller',
+            active: true,
+            additionalInfo: info,
+          );
+          await openInfo(tester);
+
+          expect(find.text('Gateway'), findsNothing);
+          expect(find.byKey(const Key('info-gateway-value')), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+
+      testWidgets('status badge shows ONLINE when active', (tester) async {
+        await openInfo(tester);
+
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('info-status-badge')),
+            matching: find.text('ONLINE'),
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('status badge shows OFFLINE when inactive', (tester) async {
+        deviceRepo.device = deviceRepo.device.copyWith(active: false);
+        await openInfo(tester);
+
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('info-status-badge')),
+            matching: find.text('OFFLINE'),
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets(
+        'uses three TbSectionCards: Overview, Credentials, Relations',
+        (tester) async {
+          await openInfo(tester);
+
+          expect(find.byType(TbSectionCard), findsNWidgets(3));
+          for (final title in ['Overview', 'Credentials', 'Relations']) {
+            expect(find.text(title), findsOneWidget);
+          }
+        },
+      );
+
+      testWidgets('credentials Show, Copy and Hide work', (tester) async {
+        String? clipboard;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              clipboard =
+                  (call.arguments as Map<dynamic, dynamic>)['text'] as String?;
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await openInfo(tester);
+
+        expect(find.byKey(const Key('credentials-id-text')), findsNothing);
+        await tester.tap(find.byKey(const Key('toggle-credentials-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('token-chiller-xyz-987'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Copy credentials'));
+        await tester.pumpAndSettle();
+        expect(clipboard, 'token-chiller-xyz-987');
+        expect(find.text('Credentials copied'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('toggle-credentials-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Show'), findsOneWidget);
+        expect(find.byKey(const Key('credentials-id-text')), findsNothing);
+      });
+
+      testWidgets('empty relations show No linked entities', (tester) async {
+        assetRepo.emptyRelations = true;
+        await openInfo(tester);
+
+        expect(find.text('No linked entities'), findsOneWidget);
+      });
+
+      testWidgets('relation tap navigates to the linked entity', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(800, 1200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) =>
+                  const DeviceDetailsPage(deviceId: 'dev-detail-1'),
+            ),
+            GoRoute(
+              path: AppRoutes.assetDetails,
+              builder: (_, state) =>
+                  Text('asset-route-${state.pathParameters['id']}'),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: buildOverrides(),
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(800, 1200),
+                disableAnimations: true,
+              ),
+              child: MaterialApp.router(
+                theme: tbLightTheme(),
+                routerConfig: router,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Info'));
+        await tester.tap(find.text('Info'));
+        await tester.pumpAndSettle();
+
+        final tile = find.byKey(const Key('relation-asset-plant-2'));
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+
+        expect(find.text('asset-route-asset-plant-2'), findsOneWidget);
+      });
+    });
+
     testWidgets('renders shimmer loader when fetching device info', (
       WidgetTester tester,
     ) async {
@@ -507,6 +774,45 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Production Chiller A'), findsWidgets);
+    });
+
+    testWidgets('header card shows live label, metric count and tonal tiles', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('device-header-card')), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('device-header-live-label')))
+            .data,
+        'Live',
+      );
+      final count = tester.widget<TbAnimatedNumber>(
+        find.byKey(const Key('device-header-metric-count')),
+      );
+      expect(count.value, 2);
+
+      Color tileColor(String key) {
+        final box = tester.widget<Container>(
+          find
+              .descendant(
+                of: find.byKey(ValueKey<String>('metric-$key')),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        return (box.decoration! as BoxDecoration).color!;
+      }
+
+      final status = TbStatusColors.light();
+      final scheme = tbLightTheme().colorScheme;
+      expect(find.byType(TbTelemetryTile), findsNWidgets(2));
+      expect(tileColor('temperature'), status.warningContainer);
+      expect(tileColor('flowRate'), scheme.tertiaryContainer);
+      expect(find.text('7.4'), findsWidgets);
+      expect(find.text('120.5'), findsWidgets);
     });
 
     testWidgets(
@@ -796,5 +1102,223 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    group('Mobile NavigationPage shell bottom margins & paddings', () {
+      Finder verticalScrollableIn(Finder parent) => find.descendant(
+        of: parent,
+        matching: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+
+      testWidgets(
+        'Telemetry tab scrolls under floating NavigationBar and clears pill by spacing16 at maxScrollExtent',
+        (WidgetTester tester) async {
+          final keys = ['temperature', 'humidity', 'pressure', 'flowRate'];
+          telemetryRepo.customLatest = {
+            for (var i = 0; i < keys.length; i++)
+              keys[i]: TbTsPoint(
+                ts: 1700000000000,
+                rawValue: 10.0 + i,
+                numericValue: 10.0 + i,
+              ),
+          };
+          telemetryRepo.customHistory = {
+            for (var i = 0; i < keys.length; i++)
+              keys[i]: [
+                TbTsPoint(
+                  ts: 1699990000000,
+                  rawValue: 9.0 + i,
+                  numericValue: 9.0 + i,
+                ),
+                TbTsPoint(
+                  ts: 1700000000000,
+                  rawValue: 10.0 + i,
+                  numericValue: 10.0 + i,
+                ),
+              ],
+          };
+
+          await tester.pumpWidget(buildMobileShellWidget(tester));
+          await tester.pumpAndSettle();
+
+          final listFinder = find.byType(ListView);
+          expect(tester.getRect(listFinder).bottom, 844.0);
+
+          // Window chips stay on a single horizontal row on 390dp phone width
+          final chip1hY = tester
+              .getCenter(find.byKey(const Key('telemetry-window-1h')))
+              .dy;
+          final chip7dY = tester
+              .getCenter(find.byKey(const Key('telemetry-window-7d')))
+              .dy;
+          expect(chip1hY, closeTo(chip7dY, 0.5));
+
+          final scrollableState = tester.state<ScrollableState>(
+            verticalScrollableIn(listFinder),
+          );
+          scrollableState.position.jumpTo(
+            scrollableState.position.maxScrollExtent,
+          );
+          await tester.pumpAndSettle();
+
+          // TbFloatingNavBar pill (the border is part of its own rect)
+          final navPillTop = tester
+              .getRect(find.byKey(const Key('floating-nav-pill')))
+              .top;
+          final lastCardRect = tester.getRect(
+            find.byKey(const Key('sparkline-card-flowRate')),
+          );
+          expect(
+            lastCardRect.bottom,
+            closeTo(navPillTop - DesignTokens.spacing16, 0.5),
+          );
+        },
+      );
+
+      testWidgets(
+        'Telemetry tab with empty data renders a single empty state cleanly above floating NavigationBar',
+        (WidgetTester tester) async {
+          deviceRepo.device = const TbDeviceInfo(
+            id: 'dev-detail-1',
+            name: 'Production Chiller A',
+            type: 'HVAC Chiller',
+            active: true,
+          );
+          telemetryRepo.customLatest = const {};
+          telemetryRepo.customHistory = const {};
+
+          await tester.pumpWidget(
+            buildMobileShellWidget(tester, size: const Size(360, 680)),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(TbEmptyState), findsOneWidget);
+          final navPillTop = tester
+              .getRect(find.byKey(const Key('floating-nav-pill')))
+              .top;
+          final emptyRect = tester.getRect(find.byType(TbEmptyState));
+          expect(emptyRect.bottom, lessThanOrEqualTo(navPillTop));
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'Attributes tab empty state and CTA button sit cleanly above floating NavigationBar on compact mobile screen',
+        (WidgetTester tester) async {
+          telemetryRepo.attributesByScope['SERVER_SCOPE'] = [];
+
+          await tester.pumpWidget(
+            buildMobileShellWidget(tester, size: const Size(360, 680)),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Attributes'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(TbEmptyState), findsOneWidget);
+          final navPillTop = tester
+              .getRect(find.byKey(const Key('floating-nav-pill')))
+              .top;
+          final ctaRect = tester.getRect(
+            find.widgetWithText(FilledButton, 'Add attribute'),
+          );
+          expect(
+            ctaRect.bottom,
+            lessThanOrEqualTo(navPillTop - DesignTokens.spacing16),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'Attributes tab list items clear floating NavigationBar by exact spacing16 without extra trailing margin, and SnackBar clears NavigationBar',
+        (WidgetTester tester) async {
+          telemetryRepo.attributesByScope['SERVER_SCOPE'] = [
+            for (var i = 0; i < 10; i++)
+              TbAttributeEntry(
+                key: 'attr_$i',
+                value: 'val_$i',
+                lastUpdateTs: 1700000000000,
+                scope: TbAttributeScope.serverScope,
+              ),
+          ];
+
+          await tester.pumpWidget(buildMobileShellWidget(tester));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Attributes'));
+          await tester.pumpAndSettle();
+
+          final addBtnSize = tester.getSize(
+            find.byKey(const Key('attr-add-button')),
+          );
+          expect(
+            addBtnSize.height,
+            greaterThanOrEqualTo(DesignTokens.minTouchTarget),
+          );
+
+          final listFinder = find.byType(ListView);
+          expect(tester.getRect(listFinder).bottom, 844.0);
+
+          final scrollableState = tester.state<ScrollableState>(
+            verticalScrollableIn(listFinder),
+          );
+          scrollableState.position.jumpTo(
+            scrollableState.position.maxScrollExtent,
+          );
+          await tester.pumpAndSettle();
+
+          final navPillTop = tester
+              .getRect(find.byKey(const Key('floating-nav-pill')))
+              .top;
+          final lastCardFinder = find.ancestor(
+            of: find.text('attr_9'),
+            matching: find.byType(Container),
+          );
+          final lastCardRect = tester.getRect(lastCardFinder.first);
+          expect(
+            lastCardRect.bottom,
+            closeTo(navPillTop - DesignTokens.spacing16, 0.5),
+          );
+
+          // Deleting an attribute shows a floating SnackBar surface above the NavigationBar
+          await tester.tap(find.byKey(const Key('attr-delete-attr_9')));
+          await tester.pumpAndSettle();
+
+          final snackSurfaceFinder = find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.byType(Material),
+          );
+          final snackSurfaceRect = tester.getRect(snackSurfaceFinder.first);
+          expect(
+            snackSurfaceRect.bottom,
+            lessThanOrEqualTo(navPillTop - DesignTokens.spacing8),
+          );
+        },
+      );
+
+      testWidgets(
+        'Attribute editor modal bottom sheet respects bottom safe area when keyboard is closed',
+        (WidgetTester tester) async {
+          await tester.pumpWidget(buildMobileShellWidget(tester));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Attributes'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(const Key('attr-add-button')));
+          await tester.pumpAndSettle();
+
+          final saveRect = tester.getRect(
+            find.byKey(const Key('attr-save-button')),
+          );
+          expect(
+            saveRect.bottom,
+            lessThanOrEqualTo(844.0 - 34.0 - DesignTokens.spacing16),
+          );
+        },
+      );
+    });
   });
 }

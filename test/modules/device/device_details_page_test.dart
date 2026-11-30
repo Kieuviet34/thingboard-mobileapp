@@ -37,6 +37,7 @@ import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_trend_chart.dart';
 
 import '../../helpers/fake_app_preferences.dart';
 import '../../helpers/fake_secure_storage.dart';
@@ -555,11 +556,37 @@ void main() {
           find.byKey(const Key('history-table-temperature')),
           findsOneWidget,
         );
-        expect(
-          find.text('Min 10  ·  Avg 20  ·  Max 30  ·  2 points'),
-          findsOneWidget,
-        );
+        expect(find.byType(TbTrendChart), findsOneWidget);
+        expect(find.text('Min'), findsWidgets);
+        expect(find.text('Avg'), findsWidgets);
+        expect(find.text('Max'), findsWidgets);
+        expect(find.text('2 points'), findsOneWidget);
       });
+
+      testWidgets(
+        'View table opens a sheet that closes with its close button',
+        (tester) async {
+          telemetryRepo.customHistory = {
+            'temperature': [
+              TbTsPoint.fromJson({'ts': 1, 'value': 10}),
+              TbTsPoint.fromJson({'ts': 2, 'value': 30}),
+            ],
+          };
+          await tester.pumpWidget(buildTestWidget(tester));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('History'));
+          await tester.tap(find.text('History'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(const Key('history-table-temperature')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('history-table-close')), findsOneWidget);
+
+          await tester.tap(find.byKey(const Key('history-table-close')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('history-table-close')), findsNothing);
+        },
+      );
     });
 
     group('Device details formatting and detail views', () {
@@ -969,30 +996,44 @@ void main() {
     );
 
     testWidgets(
-      'renders telemetry section with metric cards, sparkline charts, and switches time windows',
+      'telemetry tab shows current values only, with no trend cards or window chips',
       (WidgetTester tester) async {
         await tester.pumpWidget(buildTestWidget(tester));
         await tester.pumpAndSettle();
 
         expect(
           find.byKey(const Key('sparkline-card-temperature')),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(
-          find.byKey(const Key('sparkline-card-flowRate')),
-          findsOneWidget,
-        );
-
-        expect(find.byKey(const Key('telemetry-window-1h')), findsOneWidget);
-        expect(find.byKey(const Key('telemetry-window-24h')), findsOneWidget);
-        expect(find.byKey(const Key('telemetry-window-7d')), findsOneWidget);
-
-        await tester.tap(find.byKey(const Key('telemetry-window-7d')));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Production Chiller A'), findsWidgets);
+        expect(find.byKey(const Key('telemetry-window-24h')), findsNothing);
+        expect(find.textContaining('values now'), findsOneWidget);
       },
     );
+
+    testWidgets('history tab shows trend cards and switches time windows', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('History'));
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('sparkline-card-temperature')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('sparkline-card-flowRate')), findsOneWidget);
+
+      expect(find.byKey(const Key('telemetry-window-1h')), findsOneWidget);
+      expect(find.byKey(const Key('telemetry-window-24h')), findsOneWidget);
+      expect(find.byKey(const Key('telemetry-window-7d')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('telemetry-window-7d')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Production Chiller A'), findsWidgets);
+    });
 
     testWidgets(
       'renders attributes section, filters scope, and adds a new attribute via bottom sheet',
@@ -1243,7 +1284,7 @@ void main() {
       );
 
       testWidgets(
-        'Telemetry tab scrolls under floating NavigationBar and clears pill by spacing16 at maxScrollExtent',
+        'History tab scrolls under floating NavigationBar and clears pill by spacing16 at maxScrollExtent',
         (WidgetTester tester) async {
           final keys = ['temperature', 'humidity', 'pressure', 'flowRate'];
           telemetryRepo.customLatest = {
@@ -1273,6 +1314,10 @@ void main() {
           await tester.pumpWidget(buildMobileShellWidget(tester));
           await tester.pumpAndSettle();
 
+          await tester.ensureVisible(find.text('History'));
+          await tester.tap(find.text('History'));
+          await tester.pumpAndSettle();
+
           final listFinder = find.byType(ListView);
           expect(tester.getRect(listFinder).bottom, 844.0);
 
@@ -1298,7 +1343,7 @@ void main() {
               .getRect(find.byKey(const Key('floating-nav-pill')))
               .top;
           final lastCardRect = tester.getRect(
-            find.byKey(const Key('sparkline-card-flowRate')),
+            find.byKey(const Key('sparkline-card-temperature')),
           );
           expect(
             lastCardRect.bottom,

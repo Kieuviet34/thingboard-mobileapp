@@ -206,6 +206,17 @@ void main() {
         ),
         'true|rows:a',
       );
+      // A list narrowed by type or search has no comparable total: only the
+      // loaded rows count, and they agree with live state here.
+      expect(
+        filteredListRefetchKey(
+          live,
+          rows: [device('a', active: true)],
+          totalElements: null,
+          activeFilter: true,
+        ),
+        isNull,
+      );
       // No filter means no refetch.
       expect(
         filteredListRefetchKey(

@@ -125,6 +125,7 @@ class TenantProfilesNotifier
         PageQuery(page: page, pageSize: 20, textSearch: arg),
         cancelToken: cancelToken,
       );
+
   Future<void> setDefault(String profileId) async {
     await ref.read(tenantRepositoryProvider).setDefaultTenantProfile(profileId);
     await refresh();

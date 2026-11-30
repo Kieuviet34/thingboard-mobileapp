@@ -33,6 +33,7 @@ class HomePage extends ConsumerWidget {
     ref.invalidate(userDashboardsInfoProvider);
     ref.invalidate(alarmsListProvider(null));
     ref.invalidate(deviceProfilesListProvider);
+    ref.invalidate(deviceProfileCountsProvider);
     await ref.read(dashboardsListProvider(null).notifier).refresh();
   }
 
@@ -159,7 +160,9 @@ class HomePage extends ConsumerWidget {
                               onlineDevices: onlineDevices,
                               offlineDevices: offlineDevices,
                               isLoadingAlarms: alarmsAsync.isLoading,
-                              isLoadingDevices: profilesAsync.isLoading,
+                              isLoadingDevices:
+                                  profilesAsync.isLoading ||
+                                  profilesAsync.hasError,
                             ),
                           ),
                           const SizedBox(height: DesignTokens.spacing12),
@@ -170,7 +173,9 @@ class HomePage extends ConsumerWidget {
                               onlineDevices: onlineDevices,
                               offlineDevices: offlineDevices,
                               isLoadingAlarms: alarmsAsync.isLoading,
-                              isLoadingDevices: profilesAsync.isLoading,
+                              isLoadingDevices:
+                                  profilesAsync.isLoading ||
+                                  profilesAsync.hasError,
                             ),
                           ),
                           const SizedBox(height: DesignTokens.spacing16),

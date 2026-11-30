@@ -646,7 +646,6 @@ final class DemoDeviceRepository implements DeviceRepository {
   };
 
   @override
-  @override
   Future<Map<String, ({int active, int inactive})>> countDevicesByProfileName({
     CancelToken? cancelToken,
   }) async {

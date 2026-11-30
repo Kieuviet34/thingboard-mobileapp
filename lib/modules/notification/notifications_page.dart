@@ -202,11 +202,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                       final is403 =
                           failure?.type == TbFailureType.permissionDenied;
                       final isMissing = failure?.type == TbFailureType.notFound;
-                      final unread =
-                          ref
-                              .read(unreadNotificationsCountProvider)
-                              .valueOrNull ??
-                          0;
+                      final unread = unreadTotal;
                       if (isMissing) {
                         return TbEmptyState(
                           icon: TbIconKind.notificationInbox,

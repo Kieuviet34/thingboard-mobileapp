@@ -130,10 +130,13 @@ List<String> mismatchedDeviceIds(
 /// only when the answer changes; null when the list is current. Loaded rows that
 /// disagree with live state, or a live count that differs from the server total,
 /// both count. The caller refetches once per key.
+///
+/// The live count covers every device, so it only compares when [totalElements]
+/// is given: pass null for a list narrowed by type or search.
 String? filteredListRefetchKey(
   DeviceLiveSnapshot live, {
   required Iterable<TbDeviceInfo> rows,
-  required int totalElements,
+  required int? totalElements,
   required bool? activeFilter,
 }) {
   if (activeFilter == null) return null;
@@ -141,7 +144,7 @@ String? filteredListRefetchKey(
   if (mismatched.isNotEmpty) {
     return '$activeFilter|rows:${mismatched.join(',')}';
   }
-  if (live.complete) {
+  if (live.complete && totalElements != null) {
     final matching = live.devices.values
         .where((d) => d.active == activeFilter)
         .length;

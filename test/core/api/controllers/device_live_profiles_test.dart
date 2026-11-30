@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
@@ -53,6 +55,61 @@ Future<PagedListState<TbDeviceProfileSummary>> profilesWith(
 }
 
 void main() {
+  test(
+    'profile list waits for REST counts while no live snapshot covers them',
+    () async {
+      final pending = Completer<Map<String, ({int active, int inactive})>>();
+      final container = ProviderContainer(
+        overrides: [
+          deviceProfilesListProvider.overrideWith(_FakeProfiles.new),
+          deviceProfileCountsProvider.overrideWith((ref) => pending.future),
+          deviceLiveStatusProvider.overrideWith(
+            (ref) => Stream.value(const DeviceLiveSnapshot()),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(liveDeviceProfilesProvider, (previous, next) {});
+      await container.read(deviceProfilesListProvider.future);
+      await container.read(deviceLiveStatusProvider.future);
+      expect(container.read(liveDeviceProfilesProvider).isLoading, isTrue);
+
+      pending.complete({'Flood': (active: 3, inactive: 1)});
+      await container.read(deviceProfileCountsProvider.future);
+      final page = container.read(liveDeviceProfilesProvider).requireValue;
+      expect(page.items.single.activeCount, 3);
+      expect(page.items.single.inactiveCount, 1);
+    },
+  );
+
+  test(
+    'profile list shows the error when REST counts fail without live counts',
+    () async {
+      final container = ProviderContainer(
+        overrides: [
+          deviceProfilesListProvider.overrideWith(_FakeProfiles.new),
+          deviceProfileCountsProvider.overrideWith(
+            (ref) => Future<Map<String, ({int active, int inactive})>>.error(
+              StateError('scan failed'),
+            ),
+          ),
+          deviceLiveStatusProvider.overrideWith(
+            (ref) => Stream.value(const DeviceLiveSnapshot()),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(liveDeviceProfilesProvider, (previous, next) {});
+      await container.read(deviceProfilesListProvider.future);
+      await container.read(deviceLiveStatusProvider.future);
+      await expectLater(
+        container.read(deviceProfileCountsProvider.future),
+        throwsA(isA<StateError>()),
+      );
+      expect(container.read(liveDeviceProfilesProvider).hasError, isTrue);
+    },
+  );
+
   test('complete live snapshot replaces the REST counts per profile', () async {
     final snapshot = applyDeviceLiveFrame(const DeviceLiveSnapshot(), {
       'data': {

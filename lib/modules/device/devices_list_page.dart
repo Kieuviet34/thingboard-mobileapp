@@ -117,10 +117,14 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
       final loaded = ref.read(devicesListProvider(query)).valueOrNull;
       if (snapshot == null || loaded == null) return;
       if (ref.read(devicesListProvider(query)).isLoading) return;
+      // The live count covers every device, so it only compares with a list that
+      // is not narrowed by profile, type or search.
+      final unnarrowed =
+          _profileId == null && _profileTitle == null && _searchText.isEmpty;
       final key = filteredListRefetchKey(
         snapshot,
         rows: loaded.items,
-        totalElements: loaded.totalElements,
+        totalElements: unnarrowed ? loaded.totalElements : null,
         activeFilter: _activeFilter,
       );
       if (key == null || key == _lastMismatchSignature) return;

@@ -95,7 +95,12 @@ final deviceProfileCountsProvider =
     FutureProvider.autoDispose<Map<String, ({int active, int inactive})>>((
       ref,
     ) {
-      return ref.watch(deviceRepositoryProvider).countDevicesByProfileName();
+      // Stop the scan when the live snapshot takes over or the provider is replaced.
+      final cancel = CancelToken();
+      ref.onDispose(() => cancel.cancel('Disposed'));
+      return ref
+          .watch(deviceRepositoryProvider)
+          .countDevicesByProfileName(cancelToken: cancel);
     });
 
 final deviceProfilesListProvider =

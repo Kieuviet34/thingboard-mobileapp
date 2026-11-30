@@ -51,19 +51,24 @@ final liveDeviceProfilesProvider =
     ) {
       final base = ref.watch(deviceProfilesListProvider);
       final snapshot = ref.watch(deviceLiveStatusProvider).valueOrNull;
-      final Map<String, ({int active, int inactive})>? counts;
+      final Map<String, ({int active, int inactive})> counts;
       if (snapshot != null && snapshot.complete && !snapshot.isEmpty) {
         counts = snapshot.countsByType();
       } else {
-        counts = ref.watch(deviceProfileCountsProvider).valueOrNull;
+        // Without live counts the profile list waits for the REST counts, so a
+        // pending or failed scan never shows as zero online and zero offline.
+        final rest = ref.watch(deviceProfileCountsProvider);
+        if (rest.hasError) return AsyncError(rest.error!, rest.stackTrace!);
+        if (!rest.hasValue) return const AsyncLoading();
+        counts = rest.requireValue;
       }
       return base.whenData(
         (page) => page.copyWith(
           items: [
             for (final p in page.items)
               p.copyWith(
-                activeCount: counts?[p.name]?.active ?? 0,
-                inactiveCount: counts?[p.name]?.inactive ?? 0,
+                activeCount: counts[p.name]?.active ?? 0,
+                inactiveCount: counts[p.name]?.inactive ?? 0,
               ),
           ],
         ),

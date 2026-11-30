@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
@@ -59,8 +60,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
   }
 
   void _handleSearch(String query) {
-    final trimmed = query.trim();
-    final newSearch = trimmed.isEmpty ? null : trimmed;
+    final newSearch = normalizeSearchQuery(query);
     if (newSearch != _searchQuery) {
       setState(() {
         _searchQuery = newSearch;

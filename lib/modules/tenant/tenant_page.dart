@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
@@ -54,8 +55,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
   String? _searchQuery;
 
   void _handleSearch(String query) {
-    final trimmed = query.trim();
-    final next = trimmed.isEmpty ? null : trimmed;
+    final next = normalizeSearchQuery(query);
     if (next != _searchQuery) {
       setState(() => _searchQuery = next);
     }

@@ -40,6 +40,12 @@ class NavigationPage extends ConsumerWidget {
       path: '/devices',
     ),
     TbMainNavigationItem(
+      title: 'OTA',
+      icon: Icons.system_update_alt_outlined,
+      tbIconKind: TbIconKind.navOta,
+      path: '/ota',
+    ),
+    TbMainNavigationItem(
       title: 'More',
       icon: Icons.grid_view_outlined,
       tbIconKind: TbIconKind.navMore,
@@ -50,6 +56,7 @@ class NavigationPage extends ConsumerWidget {
   int _indexForLocation(String location) {
     if (location.startsWith('/alarms')) return 1;
     if (location.startsWith('/devices')) return 2;
+    if (location.startsWith('/ota')) return 3;
     if (location.startsWith('/more') ||
         location.startsWith('/tenant') ||
         location.startsWith('/customers') ||
@@ -57,7 +64,7 @@ class NavigationPage extends ConsumerWidget {
         location.startsWith('/auditLogs') ||
         location.startsWith('/notifications') ||
         location.startsWith('/profile')) {
-      return 3;
+      return 4;
     }
     return 0;
   }
@@ -121,7 +128,7 @@ class NavigationPage extends ConsumerWidget {
               0)
         : (ref.watch(unreadNotificationsCountProvider).valueOrNull ?? 0);
 
-    final badgeCounts = <int>[0, activeAlarmCount, 0, unreadNotifications];
+    final badgeCounts = <int>[0, activeAlarmCount, 0, 0, unreadNotifications];
     final bodyWidget = navigationShell ?? child ?? const SizedBox.shrink();
     final width = MediaQuery.sizeOf(context).width;
     final useRail = width >= DesignTokens.compactMaxWidth;

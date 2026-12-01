@@ -5,14 +5,18 @@ import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/alarm_notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_critical_alarm_banner.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_map_section.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -23,6 +27,20 @@ import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
+bool _isMetadataMetricKey(String rawKey) {
+  final k = rawKey.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+  return k.startsWith('fw') ||
+      k.startsWith('sw') ||
+      k.startsWith('currentfw') ||
+      k.startsWith('currentsw') ||
+      k.contains('firmware') ||
+      k == 'latitude' ||
+      k == 'longitude' ||
+      k == 'lat' ||
+      k == 'lon' ||
+      k == 'lng';
+}
+
 /// Minimal-text Material 3 IoT command center for Shell Branch 0 (`/home`).
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
@@ -32,6 +50,8 @@ class HomePage extends ConsumerWidget {
     ref.invalidate(userDashboardsInfoProvider);
     ref.invalidate(alarmsListProvider(null));
     ref.invalidate(deviceProfilesListProvider);
+    ref.invalidate(sensorMapControllerProvider);
+    ref.invalidate(alarmNotificationControllerProvider);
     await ref.read(dashboardsListProvider(null).notifier).refresh();
   }
 
@@ -44,6 +64,16 @@ class HomePage extends ConsumerWidget {
     final userDashInfo = ref.watch(userDashboardsInfoProvider).valueOrNull;
     final alarmsAsync = ref.watch(alarmsListProvider(null));
     final profilesAsync = ref.watch(deviceProfilesListProvider);
+    final hasTopAlarm = ref.watch(
+      alarmNotificationControllerProvider.select(
+        (s) => s.valueOrNull?.topAlarm != null,
+      ),
+    );
+    final hasMapNodes = ref.watch(
+      sensorMapControllerProvider.select(
+        (s) => s.valueOrNull?.nodes.isNotEmpty ?? false,
+      ),
+    );
 
     final isDemo = mode == SessionMode.demo;
     final isWsOnline = wsState == WsConnectionState.authenticated;
@@ -76,6 +106,7 @@ class HomePage extends ConsumerWidget {
                     ),
             ),
           ),
+          const TbAlarmAuthorityIconButton(),
           IconButton(
             tooltip: 'All dashboards',
             constraints: const BoxConstraints(
@@ -151,6 +182,14 @@ class HomePage extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (hasTopAlarm) ...[
+                            const TbCriticalAlarmBanner(),
+                            const SizedBox(height: DesignTokens.spacing12),
+                          ],
+                          if (hasMapNodes) ...[
+                            const TbSensorMapSection(),
+                            const SizedBox(height: DesignTokens.spacing16),
+                          ],
                           TbStaggeredEntry(
                             index: 0,
                             child: _HomeHero(
@@ -677,7 +716,13 @@ class _HomeSpotlight extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final metrics = dashboard.metrics.entries.take(4).toList(growable: false);
+    final filtered = dashboard.metrics.entries
+        .where((e) => !_isMetadataMetricKey(e.key))
+        .take(4)
+        .toList(growable: false);
+    final metrics = filtered.isNotEmpty
+        ? filtered
+        : dashboard.metrics.entries.take(4).toList(growable: false);
 
     return Semantics(
       button: true,
@@ -758,7 +803,11 @@ class _DashboardRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final firstMetric = dashboard.metrics.entries.firstOrNull;
+    final firstMetric =
+        dashboard.metrics.entries
+            .where((e) => !_isMetadataMetricKey(e.key))
+            .firstOrNull ??
+        dashboard.metrics.entries.firstOrNull;
 
     return TbListRow(
       key: Key('home-card-${dashboard.id}'),

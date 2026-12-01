@@ -4,7 +4,9 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/alarm_notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
@@ -13,16 +15,20 @@ import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/dashboard/dashboard_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_critical_alarm_banner.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_map_section.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
-/// Material 3 dashboards gallery with search, All/Starred filters, pagination,
-/// and adaptive 2-pane master-detail on `width >= 840dp`.
+enum _DashboardsFilterMode { all, starred, sensorMap }
+
+/// Material 3 dashboards gallery with search, All/Starred/Sensor Map modes,
+/// pagination, and adaptive 2-pane master-detail on `width >= 840dp`.
 class DashboardsPage extends ConsumerStatefulWidget {
   const DashboardsPage({super.key});
 
@@ -33,9 +39,12 @@ class DashboardsPage extends ConsumerStatefulWidget {
 class _DashboardsPageState extends ConsumerState<DashboardsPage> {
   final ScrollController _scrollController = ScrollController();
   bool _isSearching = false;
-  bool _starredOnly = false;
+  _DashboardsFilterMode _mode = _DashboardsFilterMode.all;
   String? _searchQuery;
   String? _selectedDashboardId;
+
+  bool get _starredOnly => _mode == _DashboardsFilterMode.starred;
+  bool get _showSensorMap => _mode == _DashboardsFilterMode.sensorMap;
 
   @override
   void initState() {
@@ -44,7 +53,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients) return;
+    if (_showSensorMap || !_scrollController.hasClients) return;
     final pos = _scrollController.position;
     if (pos.pixels >= pos.maxScrollExtent - 200) {
       ref.read(dashboardsListProvider(_searchQuery).notifier).loadNextPage();
@@ -60,7 +69,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
 
   void _clearFilters() {
     setState(() {
-      _starredOnly = false;
+      _mode = _DashboardsFilterMode.all;
       _searchQuery = null;
       _isSearching = false;
     });
@@ -109,6 +118,11 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
         isDemo ||
         (ref.watch(wsConnectionStateProvider).valueOrNull ==
             WsConnectionState.authenticated);
+    final hasTopAlarm = ref.watch(
+      alarmNotificationControllerProvider.select(
+        (s) => s.valueOrNull?.topAlarm != null,
+      ),
+    );
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
@@ -137,6 +151,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
         : TbAppBar(
             title: const Text('Dashboards'),
             actions: [
+              const TbAlarmAuthorityIconButton(),
               IconButton(
                 tooltip: 'Search dashboards',
                 constraints: const BoxConstraints(
@@ -150,9 +165,29 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
           );
 
     final filterBar = _FilterChipBar(
-      starredOnly: _starredOnly,
-      onChanged: (starred) => setState(() => _starredOnly = starred),
+      mode: _mode,
+      onChanged: (nextMode) => setState(() => _mode = nextMode),
     );
+
+    Widget buildSensorMapBody() {
+      return RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(sensorMapControllerProvider);
+          ref.invalidate(alarmNotificationControllerProvider);
+          await ref.read(sensorMapControllerProvider.future);
+        },
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+            DesignTokens.spacing16,
+            DesignTokens.spacing4,
+            DesignTokens.spacing16,
+            DesignTokens.bottomScrollPadding(context),
+          ),
+          child: const TbSensorMapSection(),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: appBar,
@@ -164,15 +199,17 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
             children: [
               filterBar,
               Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    DesignTokens.spacing16,
-                    DesignTokens.spacing4,
-                    DesignTokens.spacing16,
-                    DesignTokens.bottomScrollPadding(context),
-                  ),
-                  child: const TbShimmerList(itemCount: 4),
-                ),
+                child: _showSensorMap
+                    ? buildSensorMapBody()
+                    : SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          DesignTokens.spacing16,
+                          DesignTokens.spacing4,
+                          DesignTokens.spacing16,
+                          DesignTokens.bottomScrollPadding(context),
+                        ),
+                        child: const TbShimmerList(itemCount: 4),
+                      ),
               ),
             ],
           ),
@@ -181,16 +218,18 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
             children: [
               filterBar,
               Expanded(
-                child: TbEmptyState(
-                  icon: TbIconKind.dashboardTile,
-                  title: 'Failed to load',
-                  subtitle: error is TbFailure ? error.message : null,
-                  actionLabel: 'Retry',
-                  isError: true,
-                  onAction: () => ref
-                      .read(dashboardsListProvider(_searchQuery).notifier)
-                      .refresh(),
-                ),
+                child: _showSensorMap
+                    ? buildSensorMapBody()
+                    : TbEmptyState(
+                        icon: TbIconKind.dashboardTile,
+                        title: 'Failed to load',
+                        subtitle: error is TbFailure ? error.message : null,
+                        actionLabel: 'Retry',
+                        isError: true,
+                        onAction: () => ref
+                            .read(dashboardsListProvider(_searchQuery).notifier)
+                            .refresh(),
+                      ),
               ),
             ],
           ),
@@ -205,6 +244,16 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (hasTopAlarm)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      DesignTokens.spacing16,
+                      DesignTokens.spacing8,
+                      DesignTokens.spacing16,
+                      0,
+                    ),
+                    child: TbCriticalAlarmBanner(),
+                  ),
                 _DashboardsSummary(
                   total: paged.items.length,
                   starred: paged.items.where((d) => d.isStarred).length,
@@ -214,6 +263,16 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
                 filterBar,
               ],
             );
+
+            if (_showSensorMap) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  summaryAndFilters,
+                  Expanded(child: buildSensorMapBody()),
+                ],
+              );
+            }
 
             Widget buildEmptyState() {
               if (_starredOnly &&
@@ -526,10 +585,10 @@ class _DashboardsSummary extends StatelessWidget {
 }
 
 class _FilterChipBar extends StatelessWidget {
-  const _FilterChipBar({required this.starredOnly, required this.onChanged});
+  const _FilterChipBar({required this.mode, required this.onChanged});
 
-  final bool starredOnly;
-  final ValueChanged<bool> onChanged;
+  final _DashboardsFilterMode mode;
+  final ValueChanged<_DashboardsFilterMode> onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -545,14 +604,29 @@ class _FilterChipBar extends StatelessWidget {
           FilterChip(
             materialTapTargetSize: MaterialTapTargetSize.padded,
             label: const Text('All'),
-            selected: !starredOnly,
-            onSelected: (_) => onChanged(false),
+            selected: mode == _DashboardsFilterMode.all,
+            onSelected: (_) => onChanged(_DashboardsFilterMode.all),
           ),
           FilterChip(
             materialTapTargetSize: MaterialTapTargetSize.padded,
             label: const Text('Starred'),
-            selected: starredOnly,
-            onSelected: (_) => onChanged(true),
+            selected: mode == _DashboardsFilterMode.starred,
+            onSelected: (_) => onChanged(_DashboardsFilterMode.starred),
+          ),
+          FilterChip(
+            key: const Key('dashboards-mode-map'),
+            materialTapTargetSize: MaterialTapTargetSize.padded,
+            avatar: const TbIcon(
+              TbIconKind.gpsTracker,
+              size: DesignTokens.iconXs,
+            ),
+            label: const Text('Sensor Map'),
+            selected: mode == _DashboardsFilterMode.sensorMap,
+            onSelected: (_) => onChanged(
+              mode == _DashboardsFilterMode.sensorMap
+                  ? _DashboardsFilterMode.all
+                  : _DashboardsFilterMode.sensorMap,
+            ),
           ),
         ],
       ),
@@ -579,9 +653,30 @@ class _DashboardGalleryCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onToggleStar;
 
-  /// Single meta line: first two metric values, else first assigned customer.
+  static bool _isCleanPreviewKey(String rawKey) {
+    final k = rawKey.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+    return !k.startsWith('fw') &&
+        !k.startsWith('sw') &&
+        !k.startsWith('currentfw') &&
+        !k.contains('firmware') &&
+        k != 'latitude' &&
+        k != 'longitude' &&
+        k != 'lat' &&
+        k != 'lon' &&
+        k != 'lng';
+  }
+
+  /// Single meta line: first two clean metric values, else first assigned customer.
   String? get _meta {
     if (dashboard.metrics.isNotEmpty) {
+      final clean = dashboard.metrics.entries
+          .where((e) => _isCleanPreviewKey(e.key))
+          .map((e) => e.value)
+          .take(2)
+          .toList(growable: false);
+      if (clean.isNotEmpty) {
+        return clean.join(' · ');
+      }
       return dashboard.metrics.values.take(2).join(' · ');
     }
     return dashboard.assignedCustomers.firstOrNull;

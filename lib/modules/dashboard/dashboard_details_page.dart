@@ -15,19 +15,21 @@ import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
+import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_simplified_telemetry_view.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// Supported time-window presets for dashboard telemetry history sparklines.
+/// Supported time-window presets for dashboard telemetry trend charts.
 enum DashboardTimeWindow {
   h1('1h', Duration(hours: 1)),
+  h4('4h', Duration(hours: 4)),
   h24('24h', Duration(hours: 24)),
   d7('7d', Duration(days: 7));
 
@@ -37,7 +39,8 @@ enum DashboardTimeWindow {
   final Duration duration;
 }
 
-/// Live ThingsBoard dashboard viewer with telemetry pills, sparklines,
+/// Live ThingsBoard dashboard viewer with simplified telemetry gauges,
+/// single readable trend chart, battery usage %, concise firmware state,
 /// time-window switching, fullscreen mode, and external browser handoff.
 class DashboardDetailsPage extends ConsumerStatefulWidget {
   const DashboardDetailsPage({
@@ -62,6 +65,8 @@ class DashboardDetailsPage extends ConsumerStatefulWidget {
 }
 
 class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
+  static final RegExp _numPattern = RegExp(r'-?\d+(?:\.\d+)?');
+
   bool _isFullscreen = false;
   DashboardTimeWindow _timeWindow = DashboardTimeWindow.h24;
   String? _lastVisitedId;
@@ -278,6 +283,33 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
             final history =
                 historyAsync.valueOrNull ?? const <String, List<TbTsPoint>>{};
 
+            final serverAttrs = entityId.entityType == EntityType.device
+                ? (ref
+                          .watch(
+                            entityAttributesProvider((
+                              id: entityId,
+                              scope: TbAttributeScope.serverScope,
+                            )),
+                          )
+                          .valueOrNull ??
+                      const <TbAttributeEntry>[])
+                : const <TbAttributeEntry>[];
+            final sharedAttrs = entityId.entityType == EntityType.device
+                ? (ref
+                          .watch(
+                            entityAttributesProvider((
+                              id: entityId,
+                              scope: TbAttributeScope.sharedScope,
+                            )),
+                          )
+                          .valueOrNull ??
+                      const <TbAttributeEntry>[])
+                : const <TbAttributeEntry>[];
+            final mergedAttributes = <String, Object?>{
+              for (final a in sharedAttrs) a.key: a.value,
+              for (final a in serverAttrs) a.key: a.value,
+            };
+
             _syncStableKeys(<String>{
               ...?latestTelemetry?.keys,
               ...history.keys,
@@ -294,12 +326,28 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                       .valueOrNull
                 : null;
 
-            final metricCards = _buildMetricEntries(
+            final (mergedLatest, alignedHistory) = _buildMergedTelemetry(
               dashboard: dashboard,
               latestTelemetry: latestTelemetry,
               liveTelemetry: liveTelemetry,
               history: history,
             );
+
+            final snapshot = SensorTelemetryInterpreter.interpret(
+              latest: mergedLatest,
+              history: alignedHistory,
+              attributes: mergedAttributes,
+            );
+
+            final metricCount =
+                (snapshot.waterLevel != null ? 1 : 0) +
+                snapshot.kpiItems.length;
+            final hasRenderableTelemetry =
+                snapshot.waterLevel != null ||
+                snapshot.kpiItems.isNotEmpty ||
+                snapshot.primaryTrends.isNotEmpty ||
+                snapshot.batteryUsageTrend != null ||
+                snapshot.firmware != null;
 
             return CustomScrollView(
               slivers: [
@@ -309,6 +357,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                     delegate: SliverChildListDelegate([
                       _DashboardSummaryCard(
                         title: dashboard.info.title,
+                        locationSubtitle: snapshot.geoPoint?.address,
                         targetName: isDemo
                             ? null
                             : ref.watch(
@@ -316,7 +365,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                               ),
                         isDemo: isDemo,
                         isLiveActive: isLiveActive,
-                        metricCount: metricCards.length,
+                        metricCount: metricCount,
                         lastUpdateTs: _lastUpdateTs(<TbTsPoint>[
                           ...?latestTelemetry?.values,
                           ...?liveTelemetry?.values,
@@ -328,9 +377,9 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                             : const <Widget>[],
                       ),
                       const SizedBox(height: DesignTokens.spacing16),
-                      if (metricCards.isEmpty && latestAsync.isLoading)
+                      if (!hasRenderableTelemetry && latestAsync.isLoading)
                         const TbShimmerList(itemCount: 2)
-                      else if (metricCards.isEmpty)
+                      else if (!hasRenderableTelemetry)
                         TbEmptyState(
                           icon: TbIconKind.dashboardTile,
                           title: 'Web dashboard',
@@ -338,33 +387,9 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                           onAction: _openInBrowser,
                         )
                       else
-                        LayoutBuilder(
-                          builder: (context, constraints) {
-                            final cols = constraints.maxWidth >= 520 ? 2 : 1;
-                            final gap = DesignTokens.spacing12;
-                            final cardWidth =
-                                (constraints.maxWidth - gap * (cols - 1)) /
-                                cols;
-
-                            return Wrap(
-                              spacing: gap,
-                              runSpacing: gap,
-                              children: [
-                                for (var i = 0; i < metricCards.length; i++)
-                                  SizedBox(
-                                    width: cardWidth,
-                                    child: TbStaggeredEntry(
-                                      index: i,
-                                      child: _TelemetryMetricCard(
-                                        entry: metricCards[i],
-                                        isLoadingHistory:
-                                            historyAsync.isLoading,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            );
-                          },
+                        TbSimplifiedTelemetryView(
+                          snapshot: snapshot,
+                          windowLabel: _timeWindow.label,
                         ),
                     ]),
                   ),
@@ -377,94 +402,84 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
     );
   }
 
-  List<_DashboardMetricVm> _buildMetricEntries({
+  static String _normKey(String key) =>
+      key.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+
+  (Map<String, TbTsPoint>, Map<String, List<TbTsPoint>>) _buildMergedTelemetry({
     required TbDashboard dashboard,
     required Map<String, TbTsPoint>? latestTelemetry,
     required Map<String, TbTsPoint>? liveTelemetry,
     required Map<String, List<TbTsPoint>> history,
   }) {
-    final result = <_DashboardMetricVm>[];
-    final seenKeys = <String>{};
+    final merged = <String, TbTsPoint>{};
+    final canonicalByNorm = <String, String>{};
 
-    // Include dashboard summary metrics first (Demo or metadata metrics).
+    // 1. Seed with static dashboard summary metrics in declared order.
     for (final entry in dashboard.info.metrics.entries) {
-      final normalizedKey = entry.key.toLowerCase();
-      seenKeys.add(normalizedKey);
-      final series = _findMatchingSeries(normalizedKey, history);
-      result.add(
-        _DashboardMetricVm(
-          key: entry.key,
-          label: entry.key,
-          value: entry.value,
-          series: series,
-        ),
+      final match = _numPattern.firstMatch(entry.value);
+      final numVal = match != null ? double.tryParse(match.group(0)!) : null;
+      merged[entry.key] = TbTsPoint(
+        ts: 0,
+        rawValue: entry.value,
+        numericValue: numVal,
       );
+      canonicalByNorm[_normKey(entry.key)] = entry.key;
     }
 
-    // Merge REST latest telemetry overridden by live WebSocket telemetry points.
-    final combinedTelemetry = <String, TbTsPoint>{
-      ...?latestTelemetry,
-      ...?liveTelemetry,
-    };
-    for (final entry in combinedTelemetry.entries) {
-      final norm = entry.key.toLowerCase();
-      if (seenKeys.any((k) => k.contains(norm) || norm.contains(k))) {
-        continue;
+    String? findExistingCanonical(String incomingKey) {
+      final norm = _normKey(incomingKey);
+      final exact = canonicalByNorm[norm];
+      if (exact != null) return exact;
+      for (final existing in canonicalByNorm.entries) {
+        if (existing.key.contains(norm) || norm.contains(existing.key)) {
+          return existing.value;
+        }
       }
-      seenKeys.add(norm);
-      result.add(
-        _DashboardMetricVm(
-          key: entry.key,
-          label: entry.key,
-          value: entry.value.displayValue,
-          series: _findMatchingSeries(norm, history),
-        ),
-      );
+      return null;
     }
 
-    // Fallback: surface history keys directly if live/static metrics are empty.
-    if (result.isEmpty && history.isNotEmpty) {
-      for (final entry in history.entries) {
-        final lastPoint = entry.value.lastOrNull;
-        final nums = entry.value
-            .map((p) => p.numericValue)
-            .whereType<double>()
-            .toList(growable: false);
-        result.add(
-          _DashboardMetricVm(
-            key: entry.key,
-            label: entry.key,
-            value: lastPoint?.displayValue ?? '—',
-            series: nums,
-          ),
-        );
+    void mergeMap(Map<String, TbTsPoint>? source) {
+      if (source == null || source.isEmpty) return;
+      final sortedEntries = source.entries.toList()
+        ..sort((a, b) => a.key.compareTo(b.key));
+      for (final entry in sortedEntries) {
+        final existingKey = findExistingCanonical(entry.key);
+        if (existingKey != null) {
+          merged[existingKey] = entry.value;
+        } else {
+          merged[entry.key] = entry.value;
+          canonicalByNorm[_normKey(entry.key)] = entry.key;
+        }
       }
     }
 
-    return result;
-  }
+    // 2. Layer REST latest telemetry, then live WebSocket updates while keeping stable key order.
+    mergeMap(latestTelemetry);
+    mergeMap(liveTelemetry);
 
-  List<double> _findMatchingSeries(
-    String normalizedKey,
-    Map<String, List<TbTsPoint>> history,
-  ) {
+    // 3. Fallback to history endpoints if latest/static maps are empty.
+    if (merged.isEmpty && history.isNotEmpty) {
+      final sortedHist = history.entries.toList()
+        ..sort((a, b) => a.key.compareTo(b.key));
+      for (final entry in sortedHist) {
+        final lastPt = entry.value.lastOrNull;
+        if (lastPt != null) {
+          merged[entry.key] = lastPt;
+          canonicalByNorm[_normKey(entry.key)] = entry.key;
+        }
+      }
+    }
+
+    // 4. Align history keys with canonical merged keys so trend curves resolve cleanly.
+    final alignedHistory = <String, List<TbTsPoint>>{...history};
     for (final entry in history.entries) {
-      final hKey = entry.key.toLowerCase();
-      if (hKey == normalizedKey ||
-          normalizedKey.contains(hKey) ||
-          hKey.contains(normalizedKey)) {
-        return entry.value
-            .map((p) => p.numericValue)
-            .whereType<double>()
-            .toList(growable: false);
+      final canonical = findExistingCanonical(entry.key);
+      if (canonical != null && !alignedHistory.containsKey(canonical)) {
+        alignedHistory[canonical] = entry.value;
       }
     }
-    final firstSeries = history.values.firstOrNull;
-    if (firstSeries == null) return const [];
-    return firstSeries
-        .map((p) => p.numericValue)
-        .whereType<double>()
-        .toList(growable: false);
+
+    return (merged, alignedHistory);
   }
 }
 
@@ -476,6 +491,7 @@ int? _lastUpdateTs(Iterable<TbTsPoint> points) {
 class _DashboardSummaryCard extends StatelessWidget {
   const _DashboardSummaryCard({
     required this.title,
+    this.locationSubtitle,
     required this.targetName,
     required this.isDemo,
     required this.isLiveActive,
@@ -489,6 +505,7 @@ class _DashboardSummaryCard extends StatelessWidget {
   static final DateFormat _timeFormat = DateFormat('yyyy-MM-dd HH:mm');
 
   final String title;
+  final String? locationSubtitle;
   final String? targetName;
   final bool isDemo;
   final bool isLiveActive;
@@ -542,14 +559,30 @@ class _DashboardSummaryCard extends StatelessWidget {
                 ),
                 const SizedBox(width: DesignTokens.spacing12),
                 Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.titleMedium?.copyWith(
-                      color: scheme.onSurface,
-                      fontWeight: FontWeight.w700,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleMedium?.copyWith(
+                          color: scheme.onSurface,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (locationSubtitle != null &&
+                          locationSubtitle!.isNotEmpty)
+                        Text(
+                          locationSubtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 ...actions,
@@ -619,79 +652,27 @@ class _DashboardSummaryCard extends StatelessWidget {
                 valueKey: const Key('dashboard-summary-updated'),
               ),
             const SizedBox(height: DesignTokens.spacing8),
-            SegmentedButton<DashboardTimeWindow>(
-              showSelectedIcon: false,
-              selected: {timeWindow},
-              onSelectionChanged: (selection) {
-                if (selection.isNotEmpty) {
-                  onSelectWindow(selection.first);
-                }
-              },
-              segments: [
-                for (final preset in DashboardTimeWindow.values)
-                  ButtonSegment<DashboardTimeWindow>(
-                    value: preset,
-                    label: Text(preset.label),
-                  ),
-              ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<DashboardTimeWindow>(
+                showSelectedIcon: false,
+                selected: {timeWindow},
+                onSelectionChanged: (selection) {
+                  if (selection.isNotEmpty) {
+                    onSelectWindow(selection.first);
+                  }
+                },
+                segments: [
+                  for (final preset in DashboardTimeWindow.values)
+                    ButtonSegment<DashboardTimeWindow>(
+                      value: preset,
+                      label: Text(preset.label),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _DashboardMetricVm {
-  const _DashboardMetricVm({
-    required this.key,
-    required this.label,
-    required this.value,
-    required this.series,
-  });
-
-  final String key;
-  final String label;
-  final String value;
-  final List<double> series;
-}
-
-class _TelemetryMetricCard extends StatelessWidget {
-  const _TelemetryMetricCard({
-    required this.entry,
-    required this.isLoadingHistory,
-  });
-
-  final _DashboardMetricVm entry;
-  final bool isLoadingHistory;
-
-  @override
-  Widget build(BuildContext context) {
-    return TbSectionCard(
-      title: entry.label,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TbMetricPill(
-            icon: TbIcons.kindForTelemetryKey(entry.key),
-            value: entry.value,
-          ),
-          if (isLoadingHistory) ...[
-            const SizedBox(height: DesignTokens.spacing12),
-            const TbShimmer(height: 52),
-          ] else ...[
-            const SizedBox(height: DesignTokens.spacing12),
-            // Always reserve the chart slot so grid cards share one height.
-            if (entry.series.isNotEmpty)
-              TbSparklineChart(
-                values: entry.series,
-                height: 52,
-                semanticLabel: '${entry.label} trend',
-              )
-            else
-              const SizedBox(height: 52),
-          ],
-        ],
       ),
     );
   }

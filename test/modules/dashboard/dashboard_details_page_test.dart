@@ -11,9 +11,9 @@ import 'package:thingsboard_democloud_app/core/api/controllers/device_controller
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
-import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
@@ -22,9 +22,9 @@ import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/modules/dashboard/dashboard_details_page.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_water_level_gauge_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_metric_pill.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 
@@ -103,12 +103,18 @@ class _SpyTelemetryRepo implements TelemetryRepository {
     this.notFoundEntityIds = const <String>{},
     this.emptyEntityIds = const <String>{},
     this.latestTs,
+    this.customLatest,
+    this.customHistory,
+    this.customAttributes = const <TbAttributeEntry>[],
   });
 
   /// Fixed timestamp for latest points; 0 simulates an absent timestamp.
   final int? latestTs;
   final Set<String> notFoundEntityIds;
   final Set<String> emptyEntityIds;
+  final Map<String, TbTsPoint>? customLatest;
+  final Map<String, List<TbTsPoint>>? customHistory;
+  final List<TbAttributeEntry> customAttributes;
   final List<TbTsHistoryQuery> historyQueries = [];
   final List<EntityId> latestQueries = [];
 
@@ -116,7 +122,7 @@ class _SpyTelemetryRepo implements TelemetryRepository {
   Future<List<TbAttributeEntry>> getAttributes(
     EntityId entityId,
     TbAttributeScope scope,
-  ) async => const [];
+  ) async => customAttributes.where((a) => a.scope == scope).toList();
 
   @override
   Future<void> saveAttributes(
@@ -147,6 +153,7 @@ class _SpyTelemetryRepo implements TelemetryRepository {
     if (emptyEntityIds.contains(entityId.id)) {
       return const <String, TbTsPoint>{};
     }
+    if (customLatest != null) return customLatest!;
     final now = latestTs ?? DateTime.now().millisecondsSinceEpoch;
     return {
       'temperature': TbTsPoint(
@@ -168,6 +175,7 @@ class _SpyTelemetryRepo implements TelemetryRepository {
         emptyEntityIds.contains(query.entityId.id)) {
       return const <String, List<TbTsPoint>>{};
     }
+    if (customHistory != null) return customHistory!;
     return {
       'temperature': [
         TbTsPoint(ts: query.startTs, rawValue: 21.0, numericValue: 21.0),
@@ -240,6 +248,12 @@ class _StubDeviceRepo implements DeviceRepository {
     String deviceName, {
     String? secretKey,
   }) async => const TbClaimResult(response: 'SUCCESS');
+
+  @override
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  }) async => getDeviceInfo(deviceId);
 }
 
 class _DemoConfigController extends ServerConfigController {
@@ -336,7 +350,7 @@ void main() {
     });
 
     testWidgets(
-      'records VISIT, shows Hero, metrics, sparklines, switches time window, toggles fullscreen & opens browser',
+      'records VISIT, shows Hero, simplified KPIs & trend chart, switches time window, toggles fullscreen & opens browser',
       (tester) async {
         final repo = _DetailDashboardRepo();
         final telRepo = _SpyTelemetryRepo();
@@ -363,8 +377,11 @@ void main() {
           findsOneWidget,
         );
         expect(find.byType(LivePulseDot), findsOneWidget);
-        expect(find.byType(TbMetricPill), findsWidgets);
-        expect(find.byType(TbSparklineChart), findsWidgets);
+        expect(find.byKey(const Key('primary-trend-card')), findsOneWidget);
+        expect(find.byKey(const Key('simplified-kpi-grid')), findsOneWidget);
+        expect(find.text('22.4 °C'), findsOneWidget);
+        expect(find.text('48%'), findsOneWidget);
+        expect(find.text('412 ppm'), findsOneWidget);
 
         // Switch time window to 7d -> reloads history with 7-day range.
         final initialCount = telRepo.historyQueries.length;
@@ -411,7 +428,140 @@ void main() {
     );
 
     testWidgets(
-      'resolves dynamic deviceType alias in Live mode and renders REST latest telemetry pills',
+      'renders flood sensor cylinder water gauge, rate-of-rise, battery % + usage graph, signal quality, and compact firmware version+state without firmware graph',
+      (tester) async {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final repo = _DetailDashboardRepo(
+          customDashboard: const TbDashboard(
+            info: TbDashboardInfo(
+              id: 'dash-flood',
+              title: 'Trung Hoa Underpass',
+            ),
+            configuration: {
+              'entityAliases': {
+                'a1': {
+                  'alias': 'Flood Sensor',
+                  'filter': {
+                    'type': 'singleEntity',
+                    'singleEntity': {
+                      'entityType': 'DEVICE',
+                      'id': 'resolved-dev-99',
+                    },
+                  },
+                },
+              },
+            },
+          ),
+        );
+        final telRepo = _SpyTelemetryRepo(
+          customAttributes: const [
+            TbAttributeEntry(
+              key: 'latitude',
+              value: 21.0074,
+              lastUpdateTs: 1,
+              scope: TbAttributeScope.serverScope,
+            ),
+            TbAttributeEntry(
+              key: 'longitude',
+              value: 105.7942,
+              lastUpdateTs: 1,
+              scope: TbAttributeScope.serverScope,
+            ),
+            TbAttributeEntry(
+              key: 'address',
+              value: 'Tran Duy Hung - Pham Hung',
+              lastUpdateTs: 1,
+              scope: TbAttributeScope.serverScope,
+            ),
+            TbAttributeEntry(
+              key: 'watchThreshold',
+              value: 20,
+              lastUpdateTs: 1,
+              scope: TbAttributeScope.serverScope,
+            ),
+            TbAttributeEntry(
+              key: 'dangerThreshold',
+              value: 40,
+              lastUpdateTs: 1,
+              scope: TbAttributeScope.serverScope,
+            ),
+          ],
+          customLatest: {
+            'waterLevel': TbTsPoint(ts: now, rawValue: 74, numericValue: 74),
+            'risingRate': TbTsPoint(ts: now, rawValue: 18, numericValue: 18),
+            'rainfall': TbTsPoint(ts: now, rawValue: 42, numericValue: 42),
+            'flowRate': TbTsPoint(ts: now, rawValue: 1.2, numericValue: 1.2),
+            'vbat': TbTsPoint(ts: now, rawValue: 3.92, numericValue: 3.92),
+            'rssi': TbTsPoint(ts: now, rawValue: -65, numericValue: -65),
+            'current_fw_version': TbTsPoint(ts: now, rawValue: '1.9'),
+            'fw_state': TbTsPoint(ts: now, rawValue: 'UPDATED'),
+            'fw_progress': TbTsPoint(ts: now, rawValue: 100, numericValue: 100),
+          },
+          customHistory: {
+            'waterLevel': [
+              TbTsPoint(ts: now - 3600000, rawValue: 56, numericValue: 56),
+              TbTsPoint(ts: now, rawValue: 74, numericValue: 74),
+            ],
+            'vbat': [
+              TbTsPoint(ts: now - 3600000, rawValue: 3.98, numericValue: 3.98),
+              TbTsPoint(ts: now, rawValue: 3.92, numericValue: 3.92),
+            ],
+            'fw_progress': [
+              TbTsPoint(ts: now - 3600000, rawValue: 50, numericValue: 50),
+              TbTsPoint(ts: now, rawValue: 100, numericValue: 100),
+            ],
+          },
+        );
+
+        await tester.pumpWidget(
+          buildApp(
+            dashboardRepo: repo,
+            telemetryRepo: telRepo,
+            deviceRepo: _StubDeviceRepo(),
+            mode: SessionMode.live,
+            dashboardId: 'dash-flood',
+            disableAnimations: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Location subtitle from SERVER_SCOPE address attribute
+        expect(find.text('Tran Duy Hung - Pham Hung'), findsOneWidget);
+
+        // Visual cylinder water gauge + rate of rise
+        expect(find.byType(TbWaterLevelGaugeCard), findsOneWidget);
+        expect(find.text('74 cm'), findsWidgets);
+        expect(find.text('+18 cm/1h'), findsOneWidget);
+
+        // Simplified KPIs: Rainfall, Flow Rate, Battery %, Signal quality
+        expect(find.text('42 mm'), findsOneWidget);
+        expect(find.text('1.2 m/s'), findsOneWidget);
+        expect(find.text('77%'), findsWidgets);
+        expect(find.text('Good'), findsOneWidget);
+
+        // Dedicated Battery Usage (%) graph
+        expect(
+          find.byKey(const Key('battery-usage-chart-card')),
+          findsOneWidget,
+        );
+
+        // Compact Firmware version + state card ONLY — never a firmware chart!
+        expect(
+          find.byKey(const Key('simplified-firmware-card')),
+          findsOneWidget,
+        );
+        expect(find.text('Current Firmware'), findsOneWidget);
+        expect(find.text('v1.9'), findsOneWidget);
+        expect(find.text('UPDATED'), findsOneWidget);
+        expect(
+          find.byKey(const Key('trend-selector-fw_progress')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'resolves dynamic deviceType alias in Live mode and renders REST latest telemetry KPIs',
       (tester) async {
         final repo = _DetailDashboardRepo(
           customDashboard: const TbDashboard(
@@ -554,7 +704,6 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Orphaned alias must never be queried when widgets reference valid aliases!
         expect(
           telRepo.latestQueries,
           isNot(
@@ -566,7 +715,6 @@ void main() {
             ),
           ),
         );
-        // Active widget-referenced device 003 with non-empty telemetry is selected and rendered!
         expect(find.text('22.4 °C'), findsOneWidget);
       },
     );
@@ -671,11 +819,17 @@ void main() {
         value.style?.fontFeatures,
         contains(const FontFeature.tabularFigures()),
       );
-      final ys = [
-        for (final label in ['Temperature', 'Humidity', 'CO2 Level'])
-          tester.getTopLeft(find.text(label)).dy,
+
+      double rowMajor(String key) {
+        final o = tester.getTopLeft(find.byKey(Key('kpi-tile-$key')));
+        return o.dy * 10000 + o.dx;
+      }
+
+      final pos = [
+        for (final key in ['Temperature', 'Humidity', 'CO2 Level'])
+          rowMajor(key),
       ];
-      expect(ys, orderedEquals([...ys]..sort()));
+      expect(pos, orderedEquals([...pos]..sort()));
     });
 
     testWidgets(
@@ -697,9 +851,6 @@ void main() {
       },
     );
 
-    // Live fixture: dashboard title ('Flood Monitoring') differs from the
-    // resolved device name; stream state is faked by overriding
-    // wsConnectionStateProvider with an authenticated stream.
     final liveStreamOverride = wsConnectionStateProvider.overrideWith(
       (ref) => Stream.value(WsConnectionState.authenticated),
     );
@@ -754,8 +905,6 @@ void main() {
           find.descendant(of: header, matching: find.text('Flood Monitoring')),
           findsOneWidget,
         );
-        // Target name comes from the already-loaded device list: no extra
-        // getDeviceInfo request, and the dashboard title stays the card title.
         expect(devRepo.infoCalls, 0);
         expect(
           find.descendant(
@@ -779,7 +928,6 @@ void main() {
           find.descendant(of: header, matching: find.text(badge)),
           findsOneWidget,
         );
-        // The badge describes the stream, never the device.
         for (final label in ['ONLINE', other, 'DEMO']) {
           expect(
             find.descendant(of: header, matching: find.text(label)),
@@ -830,31 +978,32 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Row-major position: cards may share a row on wide surfaces.
-        double y(String label) {
-          final o = tester.getTopLeft(find.text(label));
+        double rowMajor(String key) {
+          final o = tester.getTopLeft(find.byKey(Key('kpi-tile-$key')));
           return o.dy * 10000 + o.dx;
         }
 
-        expect(y('temperature'), lessThan(y('humidity')));
+        // Sorted key order: humidity < temperature, preserved across reordered WS updates
+        expect(rowMajor('humidity'), lessThan(rowMajor('temperature')));
         expect(find.text('22.4 °C'), findsOneWidget);
+        expect(find.text('48%'), findsOneWidget);
 
         final ts = DateTime.now().millisecondsSinceEpoch;
         updates.add({
-          'humidity': TbTsPoint(ts: ts, rawValue: '51 %', numericValue: 51.0),
           'temperature': TbTsPoint(
             ts: ts,
             rawValue: '23.1 °C',
             numericValue: 23.1,
           ),
+          'humidity': TbTsPoint(ts: ts, rawValue: '51 %', numericValue: 51.0),
         });
         await tester.pumpAndSettle();
 
-        expect(y('temperature'), lessThan(y('humidity')));
+        expect(rowMajor('humidity'), lessThan(rowMajor('temperature')));
         expect(find.text('23.1 °C'), findsOneWidget);
-        expect(find.text('51 %'), findsOneWidget);
+        expect(find.text('51%'), findsOneWidget);
         expect(find.text('22.4 °C'), findsNothing);
-        expect(find.text('48 %'), findsNothing);
+        expect(find.text('48%'), findsNothing);
       },
     );
 

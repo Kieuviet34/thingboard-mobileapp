@@ -7,22 +7,27 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
+import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/notification_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
+import 'package:thingsboard_democloud_app/core/notifications/alarm_notification_service.dart';
 import 'package:thingsboard_democloud_app/modules/home/home_page.dart';
-import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -174,6 +179,7 @@ void main() {
     bool disableAnimations = false,
     Size size = const Size(390, 844),
     List<String>? navigatedLocations,
+    MemoryAlarmNotificationGateway? notificationGateway,
   }) {
     final router = GoRouter(
       initialLocation: AppRoutes.home,
@@ -205,6 +211,16 @@ void main() {
             navigatedLocations?.add(AppRoutes.alarms);
             return const Scaffold(body: Text('ALARMS_ROUTE'));
           },
+          routes: [
+            GoRoute(
+              path: 'alarmDetails/:id',
+              builder: (_, state) {
+                final id = state.pathParameters['id'] ?? '';
+                navigatedLocations?.add('/alarms/alarmDetails/$id');
+                return Scaffold(body: Text('ALARM_DETAIL:$id'));
+              },
+            ),
+          ],
         ),
         GoRoute(
           path: AppRoutes.devices,
@@ -212,6 +228,16 @@ void main() {
             navigatedLocations?.add(AppRoutes.devices);
             return const Scaffold(body: Text('DEVICES_ROUTE'));
           },
+          routes: [
+            GoRoute(
+              path: 'deviceDetails/:id',
+              builder: (_, state) {
+                final id = state.pathParameters['id'] ?? '';
+                navigatedLocations?.add('/devices/deviceDetails/$id');
+                return Scaffold(body: Text('DEVICE_DETAIL:$id'));
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -219,6 +245,7 @@ void main() {
     final container = ProviderContainer();
     final mockAlarms = container.read(alarmsProvider);
     final mockDevices = container.read(devicesProvider);
+    final mockNotifications = container.read(notificationsProvider);
     container.dispose();
 
     return ProviderScope(
@@ -237,6 +264,16 @@ void main() {
         ),
         deviceRepositoryProvider.overrideWithValue(
           DemoDeviceRepository(mockDevices),
+        ),
+        telemetryRepositoryProvider.overrideWithValue(
+          DemoTelemetryRepository(mockDevices),
+        ),
+        notificationRepositoryProvider.overrideWithValue(
+          DemoNotificationRepository(mockNotifications),
+        ),
+        alarmNotificationGatewayProvider.overrideWithValue(
+          notificationGateway ??
+              MemoryAlarmNotificationGateway(osPermissionGranted: false),
         ),
       ],
       child: MediaQuery(
@@ -304,6 +341,8 @@ void main() {
         // Star toggle on Energy Metering calls STAR action.
         final starBtn = find.byKey(const Key('home-star-dash-2'));
         expect(starBtn, findsOneWidget);
+        await tester.ensureVisible(starBtn);
+        await tester.pumpAndSettle();
         final starSize = tester.getSize(starBtn);
         expect(
           starSize.width,
@@ -319,57 +358,57 @@ void main() {
         expect(repo.actions, contains(('dash-2', 'STAR')));
 
         // Tap Alarms KPI tile -> navigates to /alarms.
-        await tester.tap(find.byKey(const Key('home-kpi-alarms')));
+        final alarmsKpi = find.byKey(const Key('home-kpi-alarms'));
+        await tester.ensureVisible(alarmsKpi);
+        await tester.pumpAndSettle();
+        await tester.tap(alarmsKpi);
         await tester.pumpAndSettle();
         expect(find.text('ALARMS_ROUTE'), findsOneWidget);
         expect(visited, contains(AppRoutes.alarms));
       },
     );
 
-    testWidgets(
-      'groups content in TbSectionCard sections with TbListRow rows',
-      (tester) async {
-        await tester.pumpWidget(
-          buildApp(
-            dashboardRepo: _ControlledDashboardRepo(),
-            disableAnimations: true,
-          ),
-        );
-        await tester.pumpAndSettle();
+    testWidgets('groups content in TbSectionCard sections with TbListRow rows', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildApp(
+          dashboardRepo: _ControlledDashboardRepo(),
+          disableAnimations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        expect(find.byType(TbSectionCard), findsNWidgets(3));
-        for (final title in [
-          'Overview',
-          'Home dashboard',
-          'Starred & recent',
-        ]) {
-          expect(
-            find.descendant(
-              of: find.byType(TbSectionCard),
-              matching: find.text(title),
-            ),
-            findsOneWidget,
-            reason: title,
-          );
-        }
+      // Action required (sensor map priority) + Overview + Home dashboard + Starred & recent
+      expect(find.byType(TbSectionCard), findsNWidgets(4));
+      expect(find.byKey(const Key('sensor-priority-section')), findsOneWidget);
+      for (final title in ['Overview', 'Home dashboard', 'Starred & recent']) {
         expect(
           find.descendant(
-            of: find.byKey(const Key('home-kpi-alarms')),
-            matching: find.byType(TbMetricPill),
+            of: find.byType(TbSectionCard),
+            matching: find.text(title),
           ),
           findsOneWidget,
+          reason: title,
         );
-        expect(
-          find.descendant(
-            of: find.byKey(const Key('home-card-dash-2')),
-            matching: find.byType(TbListRow),
-          ),
-          findsNothing,
-        );
-        expect(find.byKey(const Key('home-card-dash-2')), findsOneWidget);
-        expect(find.byType(TbListRow), findsOneWidget);
-      },
-    );
+      }
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('home-kpi-alarms')),
+          matching: find.byType(TbMetricPill),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('home-card-dash-2')),
+          matching: find.byType(TbListRow),
+        ),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('home-card-dash-2')), findsOneWidget);
+      expect(find.byType(TbListRow), findsOneWidget);
+    });
 
     testWidgets('navigates to Devices KPI and Dashboard detail', (
       tester,
@@ -380,10 +419,78 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('home-spotlight-dash-1')));
+      final spotlight = find.byKey(const Key('home-spotlight-dash-1'));
+      await tester.ensureVisible(spotlight);
+      await tester.pumpAndSettle();
+      await tester.tap(spotlight);
       await tester.pumpAndSettle();
       expect(find.text('DASHBOARD_DETAIL:dash-1'), findsOneWidget);
     });
+
+    testWidgets(
+      'renders Sensor Map Command Center, Critical Alarm Banner, and grants Alarm Notification Authority',
+      (tester) async {
+        usePhoneSurface(tester);
+        final gateway = MemoryAlarmNotificationGateway(
+          osPermissionGranted: false,
+        );
+        final visited = <String>[];
+
+        await tester.pumpWidget(
+          buildApp(
+            dashboardRepo: _ControlledDashboardRepo(),
+            disableAnimations: true,
+            navigatedLocations: visited,
+            notificationGateway: gateway,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Critical Alarm Banner is shown at top with Acknowledge action.
+        expect(find.byKey(const Key('critical-alarm-banner')), findsOneWidget);
+        expect(find.byKey(const Key('critical-alarm-ack-btn')), findsOneWidget);
+
+        // 2. Sensor Map Command Center shows 4 status counters, map canvas, pins, and priority list.
+        expect(
+          find.byKey(const Key('sensor-map-command-center')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('sensor-counter-active')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-counter-alarm')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-counter-watch')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-counter-offline')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-map-canvas')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
+
+        // 3. Granting Alarm Notification Authority via app-bar icon sheet requests OS permission
+        // and dispatches system-tray notifications for unacknowledged alarms!
+        final authBtn = find.byKey(const Key('alarm-authority-button'));
+        expect(authBtn, findsOneWidget);
+        await tester.tap(authBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Alarm Notification Authority'), findsOneWidget);
+        final grantBtn = find.byKey(const Key('grant-alarm-authority-btn'));
+        expect(grantBtn, findsOneWidget);
+        await tester.tap(grantBtn);
+        await tester.pumpAndSettle();
+
+        expect(gateway.requestCount, 1);
+        expect(gateway.dispatchedAlarms.isNotEmpty, isTrue);
+
+        // 4. Acknowledge top alarm from banner.
+        await tester.tap(find.byKey(const Key('critical-alarm-ack-btn')));
+        await tester.pumpAndSettle();
+
+        // 5. Tapping a priority sensor navigates to DeviceDetailsPage.
+        final priorityRow = find.byKey(const Key('priority-sensor-dev-7'));
+        await tester.ensureVisible(priorityRow);
+        await tester.pumpAndSettle();
+        await tester.tap(priorityRow);
+        await tester.pumpAndSettle();
+        expect(find.text('DEVICE_DETAIL:dev-7'), findsOneWidget);
+      },
+    );
 
     testWidgets('shows empty state when no dashboards exist', (tester) async {
       final repo = _ControlledDashboardRepo(empty: true);
@@ -490,7 +597,10 @@ void main() {
       expect(tileColor('home-spotlight-tile-dash-1'), scheme.primaryContainer);
       expect(tileColor('home-tile-dash-2'), scheme.secondaryContainer);
 
-      await tester.tap(find.byKey(const Key('home-star-dash-2')));
+      final starBtn = find.byKey(const Key('home-star-dash-2'));
+      await tester.ensureVisible(starBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(starBtn);
       await tester.pumpAndSettle();
       expect(tileColor('home-tile-dash-2'), scheme.tertiaryContainer);
     });

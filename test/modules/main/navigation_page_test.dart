@@ -77,6 +77,7 @@ void main() {
         expect(find.byType(NavigationBar), findsOneWidget);
         expect(find.byType(NavigationRail), findsNothing);
         expect(find.byType(TbIcon), findsWidgets);
+        expect(NavigationPage.destinations, hasLength(5));
 
         await tester.pumpWidget(
           ProviderScope(
@@ -99,7 +100,7 @@ void main() {
     );
 
     testWidgets(
-      'StatefulShellRoute switches tabs, keeps More selected on /tenant, and returns to Home on back',
+      'StatefulShellRoute switches Home, Alarms, Devices, OTA, and More tabs, keeps More selected on /tenant, and returns to Home on back',
       (WidgetTester tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1.0;
@@ -130,6 +131,7 @@ void main() {
           NavigationDestinationLabelBehavior.alwaysHide,
         );
         expect(find.byTooltip('Home'), findsOneWidget);
+        expect(find.byTooltip('OTA'), findsOneWidget);
 
         await tester.tap(find.byTooltip('Alarms'));
         await tester.pumpAndSettle();
@@ -139,18 +141,28 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Devices'), findsWidgets);
 
+        await tester.tap(find.byTooltip('OTA'));
+        await tester.pumpAndSettle();
+        expect(find.text('OTA Packages'), findsOneWidget);
+        expect(
+          tester
+              .widget<NavigationBar>(find.byType(NavigationBar))
+              .selectedIndex,
+          3,
+        );
+
         await tester.tap(find.byTooltip('More'));
         await tester.pumpAndSettle();
         expect(find.text('More'), findsWidgets);
 
-        // Navigating to /tenant from More keeps tab 3 (More) highlighted.
+        // Navigating to /tenant from More keeps tab 4 (More) highlighted.
         await tester.tap(find.text('Tenant'));
         await tester.pumpAndSettle();
         expect(
           tester
               .widget<NavigationBar>(find.byType(NavigationBar))
               .selectedIndex,
-          3,
+          4,
         );
         await tester.pageBack();
         await tester.pumpAndSettle();

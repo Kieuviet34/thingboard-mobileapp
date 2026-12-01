@@ -9,28 +9,31 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
-import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/ota_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/rpc_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/asset_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/ota_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/rpc_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/asset_models.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
+import 'package:thingsboard_democloud_app/core/models/ota_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/modules/device/device_details_page.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_water_level_gauge_card.dart';
 import 'package:thingsboard_democloud_app/modules/main/navigation_page.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -59,8 +62,10 @@ class _ControlledDeviceDetailsRepo implements DeviceRepository {
 
   Completer<TbDeviceInfo>? completer;
   bool shouldThrow = false;
+  bool shouldThrowFirmwareUpdate = false;
   bool forbiddenCredentials = false;
   TbDeviceInfo device;
+  final List<String?> firmwareUpdates = [];
 
   @override
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
@@ -123,6 +128,123 @@ class _ControlledDeviceDetailsRepo implements DeviceRepository {
     String? secretKey,
   }) async {
     return const TbClaimResult(response: 'SUCCESS');
+  }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  }) async {
+    if (shouldThrowFirmwareUpdate) {
+      throw const TbFailure(
+        type: TbFailureType.permissionDenied,
+        message: 'You do not have permission to assign firmware',
+      );
+    }
+    firmwareUpdates.add(firmwareId);
+    device = device.copyWith(
+      firmwareId: firmwareId,
+      clearFirmwareId: firmwareId == null,
+    );
+    return device;
+  }
+}
+
+class _ControlledOtaDetailsRepo implements OtaRepository {
+  _ControlledOtaDetailsRepo()
+    : packages = [
+        const TbOtaPackageInfo(
+          id: 'fw-hvac-19',
+          createdTime: 1796021589272,
+          deviceProfileId: 'prof-hvac',
+          type: OtaPackageType.firmware,
+          title: 'Test',
+          version: '1.9',
+          tag: 'Test 1.9',
+          hasData: true,
+          fileName: 'zephyr.signed.bin',
+          contentType: 'application/octet-stream',
+          checksumAlgorithm: 'SHA256',
+          checksum:
+              'c6ae3435e3c8a8bc8629037254f51b3ee2ff8a2317abbfdc043c54ba20579ef6',
+          dataSize: 106736,
+        ),
+        const TbOtaPackageInfo(
+          id: 'fw-hvac-18',
+          createdTime: 1794993821002,
+          deviceProfileId: 'prof-hvac',
+          type: OtaPackageType.firmware,
+          title: 'Test',
+          version: '1.8',
+          tag: 'Test 1.8',
+          hasData: true,
+          fileName: 'zephyr.signed.bin',
+          contentType: 'application/octet-stream',
+          checksumAlgorithm: 'SHA256',
+          checksum:
+              'a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0',
+          dataSize: 104192,
+        ),
+        const TbOtaPackageInfo(
+          id: 'fw-draft-unuploaded',
+          createdTime: 1793000000000,
+          deviceProfileId: 'prof-hvac',
+          type: OtaPackageType.firmware,
+          title: 'Draft Firmware',
+          version: '2.0-rc1',
+          hasData: false,
+        ),
+      ];
+
+  final List<TbOtaPackageInfo> packages;
+
+  @override
+  Future<PageData<TbOtaPackageInfo>> getOtaPackages(
+    PageQuery query, {
+    CancelToken? cancelToken,
+  }) async {
+    return PageData(
+      data: packages,
+      totalPages: 1,
+      totalElements: packages.length,
+      hasNext: false,
+    );
+  }
+
+  @override
+  Future<List<TbOtaPackageInfo>> getCompatibleOtaPackages({
+    required String deviceProfileId,
+    required OtaPackageType type,
+    String? textSearch,
+    CancelToken? cancelToken,
+  }) async {
+    return packages
+        .where(
+          (p) =>
+              p.deviceProfileId == deviceProfileId &&
+              p.type == type &&
+              p.isUploaded,
+        )
+        .toList();
+  }
+
+  @override
+  Future<TbOtaPackageInfo> getOtaPackageInfo(
+    String otaPackageId, {
+    CancelToken? cancelToken,
+  }) async {
+    return packages.firstWhere(
+      (p) => p.id == otaPackageId,
+      orElse: () => throw const TbFailure(
+        type: TbFailureType.notFound,
+        message: 'OTA package not found',
+      ),
+    );
+  }
+
+  @override
+  Future<void> deleteOtaPackage(String otaPackageId) async {
+    packages.removeWhere((p) => p.id == otaPackageId);
   }
 }
 
@@ -437,6 +559,7 @@ void main() {
   late FakeAppPreferences prefs;
   late FakeSecureStorage storage;
   late _ControlledDeviceDetailsRepo deviceRepo;
+  late _ControlledOtaDetailsRepo otaRepo;
   late _ControlledTelemetryRepo telemetryRepo;
   late _ControlledRpcRepo rpcRepo;
   late _ControlledAlarmRepo alarmRepo;
@@ -446,6 +569,7 @@ void main() {
     prefs = FakeAppPreferences();
     storage = FakeSecureStorage();
     deviceRepo = _ControlledDeviceDetailsRepo();
+    otaRepo = _ControlledOtaDetailsRepo();
     telemetryRepo = _ControlledTelemetryRepo();
     rpcRepo = _ControlledRpcRepo();
     alarmRepo = _ControlledAlarmRepo();
@@ -457,6 +581,7 @@ void main() {
     tbStorageProvider.overrideWithValue(storage),
     wsChannelFactoryProvider.overrideWithValue((_) => FakeWebSocketChannel()),
     deviceRepositoryProvider.overrideWithValue(deviceRepo),
+    otaRepositoryProvider.overrideWithValue(otaRepo),
     telemetryRepositoryProvider.overrideWithValue(telemetryRepo),
     liveEntityTelemetryProvider.overrideWith(
       (ref, arg) => Stream.value(const <String, TbTsPoint>{}),
@@ -746,6 +871,230 @@ void main() {
       });
     });
 
+    group('Firmware tab', () {
+      Future<void> openFirmware(WidgetTester tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+        final fwTab = find.text('Firmware');
+        await tester.ensureVisible(fwTab);
+        await tester.tap(fwTab);
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets(
+        'shows unassigned state and lists compatible uploaded firmware packages for device profile',
+        (tester) async {
+          await openFirmware(tester);
+
+          expect(find.text('Assigned Firmware'), findsOneWidget);
+          expect(find.text('No target firmware assigned'), findsOneWidget);
+          expect(find.text('Available Firmware'), findsOneWidget);
+
+          // Uploaded compatible packages for prof-hvac are listed
+          expect(
+            find.byKey(const Key('ota-pkg-row-fw-hvac-19')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('ota-pkg-row-fw-hvac-18')),
+            findsOneWidget,
+          );
+          expect(find.text('v1.9'), findsOneWidget);
+          expect(find.text('v1.8'), findsOneWidget);
+          expect(find.text('zephyr.signed.bin · 104.2 KB'), findsOneWidget);
+
+          // Draft package without uploaded binary (hasData: false) is not offered
+          expect(
+            find.byKey(const Key('ota-pkg-row-fw-draft-unuploaded')),
+            findsNothing,
+          );
+          expect(find.text('Draft Firmware'), findsNothing);
+        },
+      );
+
+      testWidgets(
+        'assigns selected uploaded firmware via confirmation dialog and clears it cleanly',
+        (tester) async {
+          await openFirmware(tester);
+
+          final selectBtn = find.byKey(const Key('assign-fw-fw-hvac-19'));
+          expect(selectBtn, findsOneWidget);
+          await tester.tap(selectBtn);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Assign firmware?'), findsOneWidget);
+          await tester.tap(find.widgetWithText(FilledButton, 'Assign'));
+          await tester.pumpAndSettle();
+
+          expect(deviceRepo.firmwareUpdates, ['fw-hvac-19']);
+          expect(find.text('Assigned Test 1.9'), findsOneWidget);
+          expect(find.text('No target firmware assigned'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('ota-pkg-row-fw-hvac-19')),
+              matching: find.text('ASSIGNED'),
+            ),
+            findsOneWidget,
+          );
+
+          // Clear target firmware
+          final clearBtn = find.byKey(
+            const Key('clear-device-firmware-button'),
+          );
+          expect(clearBtn, findsOneWidget);
+          await tester.tap(clearBtn);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Clear target firmware?'), findsOneWidget);
+          await tester.tap(find.widgetWithText(FilledButton, 'Clear'));
+          await tester.pumpAndSettle();
+
+          expect(deviceRepo.firmwareUpdates.last, isNull);
+          expect(find.text('No target firmware assigned'), findsOneWidget);
+          expect(find.text('Firmware cleared'), findsOneWidget);
+        },
+      );
+
+      testWidgets(
+        'displays live OTA telemetry state, progress bar, and error notice when reported',
+        (tester) async {
+          deviceRepo.device = deviceRepo.device.copyWith(
+            firmwareId: 'fw-hvac-19',
+          );
+          telemetryRepo.customLatest = {
+            'fw_state': const TbTsPoint(
+              ts: 1700000001000,
+              rawValue: 'DOWNLOADING',
+            ),
+            'fw_progress': const TbTsPoint(
+              ts: 1700000001000,
+              rawValue: 65,
+              numericValue: 65,
+            ),
+            'current_fw_title': const TbTsPoint(
+              ts: 1700000001000,
+              rawValue: 'Test',
+            ),
+            'current_fw_version': const TbTsPoint(
+              ts: 1700000001000,
+              rawValue: '1.8',
+            ),
+            'fw_error': const TbTsPoint(
+              ts: 1700000001000,
+              rawValue: 'Checksum mismatch',
+            ),
+          };
+
+          await openFirmware(tester);
+
+          expect(find.text('DOWNLOADING'), findsOneWidget);
+          expect(find.byType(LinearProgressIndicator), findsOneWidget);
+          expect(find.text('65%'), findsOneWidget);
+          expect(find.text('Test v1.8'), findsOneWidget);
+          expect(find.text('Checksum mismatch'), findsOneWidget);
+        },
+      );
+
+      testWidgets(
+        'shows snackbar error when firmware assignment fails with permission error',
+        (tester) async {
+          deviceRepo.shouldThrowFirmwareUpdate = true;
+          await openFirmware(tester);
+
+          await tester.tap(find.byKey(const Key('assign-fw-fw-hvac-19')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(FilledButton, 'Assign'));
+          await tester.pumpAndSettle();
+
+          expect(
+            find.text('You do not have permission to assign firmware'),
+            findsOneWidget,
+          );
+        },
+      );
+
+      testWidgets(
+        'Firmware tab in mobile shell clears floating NavigationBar by spacing16 and meets >= 48dp touch targets',
+        (tester) async {
+          deviceRepo.device = deviceRepo.device.copyWith(
+            firmwareId: 'fw-hvac-19',
+          );
+          for (var i = 0; i < 6; i++) {
+            otaRepo.packages.add(
+              TbOtaPackageInfo(
+                id: 'fw-extra-$i',
+                createdTime: 1790000000000 - i * 1000,
+                deviceProfileId: 'prof-hvac',
+                type: OtaPackageType.firmware,
+                title: 'Test',
+                version: '1.$i',
+                tag: 'Test 1.$i',
+                hasData: true,
+                fileName: 'zephyr.signed.bin',
+                dataSize: 102400,
+              ),
+            );
+          }
+
+          await tester.pumpWidget(buildMobileShellWidget(tester));
+          await tester.pumpAndSettle();
+
+          final fwSegment = find.descendant(
+            of: find.byKey(const Key('device-section-segmented')),
+            matching: find.text('Firmware'),
+          );
+          await tester.ensureVisible(fwSegment);
+          await tester.tap(fwSegment);
+          await tester.pumpAndSettle();
+
+          final clearSize = tester.getSize(
+            find.byKey(const Key('clear-device-firmware-button')),
+          );
+          expect(
+            clearSize.height,
+            greaterThanOrEqualTo(DesignTokens.minTouchTarget),
+          );
+
+          final selectSize = tester.getSize(
+            find.byKey(const Key('assign-fw-fw-hvac-18')),
+          );
+          expect(
+            selectSize.height,
+            greaterThanOrEqualTo(DesignTokens.minTouchTarget),
+          );
+
+          final listFinder = find.byType(ListView);
+          expect(tester.getRect(listFinder).bottom, 844.0);
+
+          final scrollableState = tester.state<ScrollableState>(
+            find.descendant(
+              of: listFinder,
+              matching: find.byWidgetPredicate(
+                (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+              ),
+            ),
+          );
+          scrollableState.position.jumpTo(
+            scrollableState.position.maxScrollExtent,
+          );
+          await tester.pumpAndSettle();
+
+          final navPillTop = tester.getRect(find.byType(NavigationBar)).top - 1;
+          final availableCardRect = tester.getRect(
+            find.ancestor(
+              of: find.text('Available Firmware'),
+              matching: find.byType(TbSectionCard),
+            ),
+          );
+          expect(
+            availableCardRect.bottom,
+            closeTo(navPillTop - DesignTokens.spacing16, 0.5),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    });
+
     testWidgets('renders shimmer loader when fetching device info', (
       WidgetTester tester,
     ) async {
@@ -794,25 +1143,14 @@ void main() {
       );
       expect(count.value, 2);
 
-      Color tileColor(String key) {
-        final box = tester.widget<Container>(
-          find
-              .descendant(
-                of: find.byKey(ValueKey<String>('metric-$key')),
-                matching: find.byType(Container),
-              )
-              .first,
-        );
-        return (box.decoration! as BoxDecoration).color!;
-      }
-
-      final status = TbStatusColors.light();
-      final scheme = tbLightTheme().colorScheme;
-      expect(find.byType(TbTelemetryTile), findsNWidgets(2));
-      expect(tileColor('temperature'), status.warningContainer);
-      expect(tileColor('flowRate'), scheme.tertiaryContainer);
-      expect(find.text('7.4'), findsWidgets);
-      expect(find.text('120.5'), findsWidgets);
+      expect(
+        find.byKey(const Key('device-simplified-telemetry')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('kpi-tile-temperature')), findsOneWidget);
+      expect(find.byKey(const Key('kpi-tile-flowRate')), findsOneWidget);
+      expect(find.text('7.4 °C'), findsOneWidget);
+      expect(find.text('120.5 m/s'), findsOneWidget);
     });
 
     testWidgets(
@@ -832,6 +1170,7 @@ void main() {
         );
         expect(find.text('Telemetry'), findsOneWidget);
         expect(find.text('Attributes'), findsOneWidget);
+        expect(find.text('Firmware'), findsOneWidget);
         expect(find.text('RPC'), findsOneWidget);
         expect(find.text('Alarms'), findsOneWidget);
         expect(find.text('Info'), findsOneWidget);
@@ -839,28 +1178,145 @@ void main() {
     );
 
     testWidgets(
-      'renders telemetry section with metric cards, sparkline charts, and switches time windows',
+      'renders simplified telemetry section with single readable trend chart, metric selector, and time windows',
       (WidgetTester tester) async {
         await tester.pumpWidget(buildTestWidget(tester));
         await tester.pumpAndSettle();
 
+        expect(find.byKey(const Key('primary-trend-card')), findsOneWidget);
         expect(
-          find.byKey(const Key('sparkline-card-temperature')),
+          find.byKey(const Key('trend-selector-temperature')),
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('sparkline-card-flowRate')),
+          find.byKey(const Key('trend-selector-flowRate')),
           findsOneWidget,
         );
 
         expect(find.byKey(const Key('telemetry-window-1h')), findsOneWidget);
+        expect(find.byKey(const Key('telemetry-window-4h')), findsOneWidget);
         expect(find.byKey(const Key('telemetry-window-24h')), findsOneWidget);
         expect(find.byKey(const Key('telemetry-window-7d')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('trend-selector-flowRate')));
+        await tester.pumpAndSettle();
+        expect(find.text('Flow Rate (24h)'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('telemetry-window-7d')));
         await tester.pumpAndSettle();
 
         expect(find.text('Production Chiller A'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'saves sensor map coordinates via location sheet and simplifies water level, battery % usage chart, signal, and firmware state without firmware graph',
+      (WidgetTester tester) async {
+        telemetryRepo.customLatest = {
+          'waterLevel': const TbTsPoint(
+            ts: 1700000000000,
+            rawValue: 74,
+            numericValue: 74,
+          ),
+          'risingRate': const TbTsPoint(
+            ts: 1700000000000,
+            rawValue: 18,
+            numericValue: 18,
+          ),
+          'battery': const TbTsPoint(
+            ts: 1700000000000,
+            rawValue: 84,
+            numericValue: 84,
+          ),
+          'rssi': const TbTsPoint(
+            ts: 1700000000000,
+            rawValue: -65,
+            numericValue: -65,
+          ),
+          'current_fw_version': const TbTsPoint(
+            ts: 1700000000000,
+            rawValue: '1.9',
+          ),
+          'fw_state': const TbTsPoint(ts: 1700000000000, rawValue: 'UPDATED'),
+          'fw_progress': const TbTsPoint(
+            ts: 1700000000000,
+            rawValue: 100,
+            numericValue: 100,
+          ),
+        };
+        telemetryRepo.customHistory = {
+          'waterLevel': const [
+            TbTsPoint(ts: 1699990000000, rawValue: 56, numericValue: 56),
+            TbTsPoint(ts: 1700000000000, rawValue: 74, numericValue: 74),
+          ],
+          'battery': const [
+            TbTsPoint(ts: 1699990000000, rawValue: 88, numericValue: 88),
+            TbTsPoint(ts: 1700000000000, rawValue: 84, numericValue: 84),
+          ],
+          'fw_progress': const [
+            TbTsPoint(ts: 1699990000000, rawValue: 50, numericValue: 50),
+            TbTsPoint(ts: 1700000000000, rawValue: 100, numericValue: 100),
+          ],
+        };
+
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        // Cylinder water gauge + rate-of-rise
+        expect(find.byType(TbWaterLevelGaugeCard), findsOneWidget);
+        expect(find.text('74 cm'), findsWidgets);
+        expect(find.text('+18 cm/1h'), findsOneWidget);
+
+        // Battery % KPI + dedicated Battery Usage (%) chart
+        expect(find.text('84%'), findsWidgets);
+        expect(
+          find.byKey(const Key('battery-usage-chart-card')),
+          findsOneWidget,
+        );
+        expect(find.text('Good'), findsOneWidget);
+
+        // Firmware shown ONLY as compact version + state — never as a chart!
+        expect(
+          find.byKey(const Key('simplified-firmware-card')),
+          findsOneWidget,
+        );
+        expect(find.text('Current Firmware'), findsOneWidget);
+        expect(find.text('v1.9'), findsOneWidget);
+        expect(find.text('UPDATED'), findsOneWidget);
+        expect(
+          find.byKey(const Key('trend-selector-fw_progress')),
+          findsNothing,
+        );
+
+        // Open sensor map location sheet and save coordinates to SERVER_SCOPE
+        await tester.tap(find.byKey(const Key('device-sensor-location-bar')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('sensor-lat-input')),
+          '21.0074',
+        );
+        await tester.enterText(
+          find.byKey(const Key('sensor-lon-input')),
+          '105.7942',
+        );
+        await tester.enterText(
+          find.byKey(const Key('sensor-address-input')),
+          'Tran Duy Hung - Pham Hung',
+        );
+        await tester.tap(find.byKey(const Key('sensor-location-save-btn')));
+        await tester.pumpAndSettle();
+
+        expect(telemetryRepo.savedAttributes['latitude'], 21.0074);
+        expect(telemetryRepo.savedAttributes['longitude'], 105.7942);
+        expect(
+          telemetryRepo.savedAttributes['address'],
+          'Tran Duy Hung - Pham Hung',
+        );
+        expect(
+          find.textContaining('Tran Duy Hung - Pham Hung'),
+          findsOneWidget,
+        );
       },
     );
 
@@ -1165,7 +1621,7 @@ void main() {
           // NavigationBar is inside a 1px-bordered floating pill container
           final navPillTop = tester.getRect(find.byType(NavigationBar)).top - 1;
           final lastCardRect = tester.getRect(
-            find.byKey(const Key('sparkline-card-flowRate')),
+            find.byKey(const Key('device-simplified-telemetry')),
           );
           expect(
             lastCardRect.bottom,

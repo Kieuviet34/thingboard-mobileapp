@@ -133,6 +133,7 @@ class MockDevice {
     required this.createdTime,
     required this.customerName,
     required this.telemetry,
+    this.firmwareId,
   });
 
   final String id;
@@ -143,6 +144,7 @@ class MockDevice {
   final DateTime createdTime;
   final String customerName;
   final Map<String, String> telemetry;
+  final String? firmwareId;
 }
 
 class MockCustomer {
@@ -317,6 +319,10 @@ final dashboardsProvider = Provider<List<MockDashboard>>((ref) {
         'Humidity': '48 %',
         'CO2 Level': '412 ppm',
         'Power Consumption': '3.8 kW',
+        'Battery': '92 %',
+        'rssi': '-58 dBm',
+        'current_fw_version': '1.9',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDashboard(
@@ -328,6 +334,8 @@ final dashboardsProvider = Provider<List<MockDashboard>>((ref) {
         'Current': '16.5 A',
         'Active Power': '3.81 kW',
         'Daily Energy': '68.4 kWh',
+        'current_fw_version': '2.1',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDashboard(
@@ -335,21 +343,27 @@ final dashboardsProvider = Provider<List<MockDashboard>>((ref) {
       title: 'Fleet Tracking',
       description: 'Live vehicle GPS coordinates, fuel levels, and speed',
       metrics: {
-        'Active Vehicles': '14 / 16',
         'Avg Speed': '62 km/h',
         'Avg Fuel Level': '74 %',
-        'Active Alerts': '1',
+        'batteryLevel': '68 %',
+        'rssi': '-72 dBm',
+        'current_fw_version': '3.0',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDashboard(
       id: 'dash-4',
       title: 'Water Quality & Pumps',
-      description: 'Flow rate, pressure, pH, and turbidity sensors',
+      description: 'Water level, rising rate, rainfall, and flow rate sensors',
       metrics: {
-        'Flow Rate': '124 L/min',
-        'Pipe Pressure': '4.2 bar',
-        'Water pH': '7.2',
-        'Turbidity': '0.8 NTU',
+        'waterLevel': '74 cm',
+        'risingRate': '18 cm/h',
+        'rainfall': '42 mm',
+        'flowRate': '1.2 m/s',
+        'batteryLevel': '84 %',
+        'rssi': '-61 dBm',
+        'current_fw_version': '1.4',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDashboard(
@@ -580,11 +594,15 @@ final devicesProvider = Provider<List<MockDevice>>((ref) {
       active: true,
       createdTime: DateTime(2026, 10, 12),
       customerName: 'Acme Smart Buildings',
+      firmwareId: 'ota-fw-2',
       telemetry: {
         'temperature': '21.8 °C',
         'humidity': '46 %',
         'targetTemp': '22.0 °C',
+        'batteryLevel': '92 %',
         'rssi': '-58 dBm',
+        'current_fw_version': '1.8',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDevice(
@@ -599,7 +617,10 @@ final devicesProvider = Provider<List<MockDevice>>((ref) {
         'temperature': '31.2 °C',
         'humidity': '52 %',
         'targetTemp': '21.0 °C',
+        'batteryLevel': '78 %',
         'rssi': '-64 dBm',
+        'current_fw_version': '1.9',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDevice(
@@ -625,11 +646,14 @@ final devicesProvider = Provider<List<MockDevice>>((ref) {
       active: true,
       createdTime: DateTime(2026, 10, 1),
       customerName: 'Metro Energy Grid',
+      firmwareId: 'ota-fw-3',
       telemetry: {
         'voltage': '231.2 V',
         'current': '18.4 A',
         'power': '4.25 kW',
         'energy': '1428.5 kWh',
+        'current_fw_version': '2.1',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDevice(
@@ -640,11 +664,15 @@ final devicesProvider = Provider<List<MockDevice>>((ref) {
       active: true,
       createdTime: DateTime(2026, 10, 22),
       customerName: 'Global Cold Logistics',
+      firmwareId: 'ota-fw-4',
       telemetry: {
-        'latitude': '37.7749',
-        'longitude': '-122.4194',
+        'latitude': '21.0168',
+        'longitude': '105.7842',
         'speed': '58 km/h',
         'batteryLevel': '14 %',
+        'rssi': '-76 dBm',
+        'current_fw_version': '3.0',
+        'fw_state': 'UPDATED',
       },
     ),
     MockDevice(
@@ -655,11 +683,36 @@ final devicesProvider = Provider<List<MockDevice>>((ref) {
       active: false,
       createdTime: DateTime(2026, 8, 19),
       customerName: 'City Water Works',
+      firmwareId: 'ota-fw-5',
       telemetry: {
-        'flowRate': '0.0 L/min',
-        'pressure': '1.1 bar',
-        'ph': '7.1',
-        'status': 'Standby',
+        'waterLevel': '54 cm',
+        'risingRate': '12 cm/h',
+        'rainfall': '28 mm',
+        'flowRate': '0.9 m/s',
+        'batteryLevel': '64 %',
+        'rssi': '-84 dBm',
+        'current_fw_version': '1.4',
+        'fw_state': 'UPDATED',
+      },
+    ),
+    MockDevice(
+      id: 'dev-7',
+      name: 'Flood-Sensor-Underpass-01',
+      label: 'Trung Hoa Underpass',
+      type: 'Water Sensor',
+      active: true,
+      createdTime: DateTime(2026, 11, 2),
+      customerName: 'City Water Works',
+      firmwareId: 'ota-fw-5',
+      telemetry: {
+        'waterLevel': '74 cm',
+        'risingRate': '18 cm/h',
+        'rainfall': '42 mm',
+        'flowRate': '1.2 m/s',
+        'batteryLevel': '84 %',
+        'rssi': '-61 dBm',
+        'current_fw_version': '1.4',
+        'fw_state': 'UPDATED',
       },
     ),
   ];
@@ -960,9 +1013,16 @@ final List<TbEntityRelationInfo> demoEntityRelations = [
     fromName: 'Reservoir Pumping Zone 1',
     toName: 'Water-Pump-Station-2',
   ),
+  const TbEntityRelationInfo(
+    from: EntityId(entityType: EntityType.asset, id: 'asset-4'),
+    to: EntityId(entityType: EntityType.device, id: 'dev-7'),
+    type: 'Contains',
+    fromName: 'Reservoir Pumping Zone 1',
+    toName: 'Flood-Sensor-Underpass-01',
+  ),
 ];
 
-/// Seeded device attributes per scope for Demo Mode.
+/// Seeded device attributes per scope for Demo Mode (including sensor map coordinates).
 final Map<String, Map<TbAttributeScope, List<TbAttributeEntry>>>
 demoDeviceAttributes = {
   'dev-1': {
@@ -976,6 +1036,24 @@ demoDeviceAttributes = {
       TbAttributeEntry(
         key: 'floor',
         value: '1',
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'latitude',
+        value: 21.0285,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'longitude',
+        value: 105.8048,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'address',
+        value: 'Kim Ma - Lieu Giai',
         lastUpdateTs: 1731840000000,
         scope: TbAttributeScope.serverScope,
       ),
@@ -997,7 +1075,7 @@ demoDeviceAttributes = {
     TbAttributeScope.clientScope: const [
       TbAttributeEntry(
         key: 'firmwareVersion',
-        value: '2.4.1',
+        value: '1.8',
         lastUpdateTs: 1731840000000,
         scope: TbAttributeScope.clientScope,
       ),
@@ -1008,6 +1086,24 @@ demoDeviceAttributes = {
       TbAttributeEntry(
         key: 'inactivityTimeout',
         value: 600,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'latitude',
+        value: 21.0124,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'longitude',
+        value: 105.8012,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'address',
+        value: 'Lang Ha - Thai Ha',
         lastUpdateTs: 1731840000000,
         scope: TbAttributeScope.serverScope,
       ),
@@ -1023,9 +1119,99 @@ demoDeviceAttributes = {
     TbAttributeScope.clientScope: const [
       TbAttributeEntry(
         key: 'firmwareVersion',
-        value: '2.4.1',
+        value: '1.9',
         lastUpdateTs: 1731840000000,
         scope: TbAttributeScope.clientScope,
+      ),
+    ],
+  },
+  'dev-4': {
+    TbAttributeScope.serverScope: const [
+      TbAttributeEntry(
+        key: 'latitude',
+        value: 21.0352,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'longitude',
+        value: 105.7938,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'address',
+        value: 'Cau Giay - Xuan Thuy',
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+    ],
+  },
+  'dev-6': {
+    TbAttributeScope.serverScope: const [
+      TbAttributeEntry(
+        key: 'latitude',
+        value: 20.9968,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'longitude',
+        value: 105.8041,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'address',
+        value: 'Nguyen Trai - Khuat Duy Tien',
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'watchThreshold',
+        value: 20,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'dangerThreshold',
+        value: 40,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+    ],
+  },
+  'dev-7': {
+    TbAttributeScope.serverScope: const [
+      TbAttributeEntry(
+        key: 'latitude',
+        value: 21.0069,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'longitude',
+        value: 105.7924,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'address',
+        value: 'Tran Duy Hung - Pham Hung',
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'watchThreshold',
+        value: 20,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'dangerThreshold',
+        value: 40,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
       ),
     ],
   },
@@ -1059,6 +1245,110 @@ final Map<String, List<TbPersistentRpc>> demoPersistentRpcs = {
     ),
   ],
 };
+
+/// Seeded OTA packages (`FIRMWARE` & `SOFTWARE`) for Demo Mode.
+final List<TbOtaPackageInfo> demoOtaPackages = [
+  TbOtaPackageInfo(
+    id: 'ota-fw-1',
+    type: OtaPackageType.firmware,
+    title: 'Zephyr HVAC',
+    version: '1.9',
+    tag: 'Zephyr HVAC 1.9',
+    deviceProfileId: 'dp-1',
+    createdTime: DateTime(2026, 11, 18, 9, 30).millisecondsSinceEpoch,
+    hasData: true,
+    fileName: 'zephyr.signed.bin',
+    contentType: 'application/octet-stream',
+    checksumAlgorithm: 'SHA256',
+    checksum:
+        'c6ae3435e3c8a8bc8629037254f51b3ee2ff8a2317abbfdc043c54ba20579ef6',
+    dataSize: 106736,
+    additionalInfo: const {
+      'description': 'PID loop tuning and MQTT TLS reconnect fix.',
+    },
+  ),
+  TbOtaPackageInfo(
+    id: 'ota-fw-2',
+    type: OtaPackageType.firmware,
+    title: 'Zephyr HVAC',
+    version: '1.8',
+    tag: 'Zephyr HVAC 1.8',
+    deviceProfileId: 'dp-1',
+    createdTime: DateTime(2026, 11, 10, 14, 15).millisecondsSinceEpoch,
+    hasData: true,
+    fileName: 'zephyr.signed.bin',
+    contentType: 'application/octet-stream',
+    checksumAlgorithm: 'SHA256',
+    checksum:
+        '8a41b9e2d105c72e49f036a1cc418e7b1102a59d72ce01ab84f5129dd3e4c019',
+    dataSize: 104192,
+    additionalInfo: const {'description': 'Baseline production HVAC build.'},
+  ),
+  TbOtaPackageInfo(
+    id: 'ota-fw-3',
+    type: OtaPackageType.firmware,
+    title: 'Modbus Grid',
+    version: '2.1',
+    tag: 'Modbus Grid 2.1',
+    deviceProfileId: 'dp-2',
+    createdTime: DateTime(2026, 11, 15, 11, 0).millisecondsSinceEpoch,
+    hasData: true,
+    fileName: 'em-modbus-2.1.bin',
+    contentType: 'application/octet-stream',
+    checksumAlgorithm: 'SHA256',
+    checksum:
+        '3f92d170b5c4481e90dd612f7e81ba0c54d21873a9b0e4c11284f07d5c62a840',
+    dataSize: 198656,
+  ),
+  TbOtaPackageInfo(
+    id: 'ota-fw-4',
+    type: OtaPackageType.firmware,
+    title: 'GNSS Fleet',
+    version: '3.0',
+    tag: 'GNSS Fleet 3.0',
+    deviceProfileId: 'dp-3',
+    createdTime: DateTime(2026, 11, 12, 16, 40).millisecondsSinceEpoch,
+    hasData: true,
+    fileName: 'gnss-tracker-3.0.bin',
+    contentType: 'application/octet-stream',
+    checksumAlgorithm: 'SHA256',
+    checksum:
+        '7d14c082a91b33e45f6019d8b2e74a1c0893f4612cb0e7d5a34918b7e62c5f11',
+    dataSize: 152400,
+  ),
+  TbOtaPackageInfo(
+    id: 'ota-fw-5',
+    type: OtaPackageType.firmware,
+    title: 'HydroNode',
+    version: '1.4',
+    tag: 'HydroNode 1.4',
+    deviceProfileId: 'dp-4',
+    createdTime: DateTime(2026, 11, 8, 8, 20).millisecondsSinceEpoch,
+    hasData: true,
+    fileName: 'water-node-1.4.bin',
+    contentType: 'application/octet-stream',
+    checksumAlgorithm: 'SHA256',
+    checksum:
+        '1b68e4209c71d53f82a04b69e1c73d84f2905a16c3e8b740d912f56a3c84e702',
+    dataSize: 88320,
+  ),
+  TbOtaPackageInfo(
+    id: 'ota-sw-1',
+    type: OtaPackageType.software,
+    title: 'Edge Telemetry Agent',
+    version: '1.2.0',
+    tag: 'Edge Telemetry Agent 1.2.0',
+    deviceProfileId: 'dp-1',
+    createdTime: DateTime(2026, 11, 16, 17, 5).millisecondsSinceEpoch,
+    hasData: true,
+    fileName: 'edge-agent-1.2.0.tar.gz',
+    contentType: 'application/gzip',
+    checksumAlgorithm: 'SHA256',
+    checksum:
+        '5e09a314f782b6c0d419e83a7b52c9104f68d23e1a97b45c8036f12d9e48a633',
+    dataSize: 412672,
+  ),
+];
 
 /// Seeded assignee candidates for Demo Mode alarms.
 const List<TbUserEmailInfo> demoAssignees = [
@@ -1094,22 +1384,59 @@ Map<String, List<TbTsPoint>> buildDemoTelemetryHistory({
   final result = <String, List<TbTsPoint>>{};
 
   for (final key in keys) {
-    final base = switch (key.toLowerCase()) {
+    final norm = key.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+    if (norm.contains('waterlevel') || norm == 'level') {
+      result[key] = [
+        for (var i = 0; i < safeCount; i++)
+          () {
+            final v = double.parse(
+              (22.0 + (52.0 * (i / (safeCount - 1)))).toStringAsFixed(1),
+            );
+            return TbTsPoint(
+              ts: startTs + step * i,
+              rawValue: v,
+              numericValue: v,
+            );
+          }(),
+      ];
+      continue;
+    }
+
+    if (norm.contains('batt') || norm == 'soc' || norm == 'vbat') {
+      result[key] = [
+        for (var i = 0; i < safeCount; i++)
+          () {
+            final v = double.parse(
+              (96.0 - (12.0 * (i / (safeCount - 1)))).toStringAsFixed(0),
+            );
+            return TbTsPoint(
+              ts: startTs + step * i,
+              rawValue: v,
+              numericValue: v,
+            );
+          }(),
+      ];
+      continue;
+    }
+
+    final base = switch (norm) {
       'temperature' => 22.0,
       'humidity' => 48.0,
       'voltage' => 230.0,
-      'power' => 3.8,
-      'speed' => 55.0,
-      'batterylevel' => 65.0,
-      'flowrate' => 120.0,
-      'pressure' => 4.1,
+      'power' || 'activepower' || 'powerconsumption' => 3.8,
+      'speed' || 'avgspeed' => 55.0,
+      'flowrate' => 1.2,
+      'rainfall' => 36.0,
+      'pressure' || 'pipepressure' => 4.1,
       _ => 20.0,
     };
-    final amplitude = switch (key.toLowerCase()) {
+    final amplitude = switch (norm) {
       'temperature' => 3.5,
       'humidity' => 6.0,
       'voltage' => 2.5,
-      'power' => 0.9,
+      'power' || 'activepower' || 'powerconsumption' => 0.9,
+      'flowrate' => 0.3,
+      'rainfall' => 8.0,
       _ => 4.0,
     };
 

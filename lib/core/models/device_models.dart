@@ -180,7 +180,13 @@ class TbDeviceInfo {
   String get deviceProfileName =>
       _deviceProfileName.isNotEmpty ? _deviceProfileName : type;
 
-  TbDeviceInfo copyWith({bool? active}) {
+  TbDeviceInfo copyWith({
+    bool? active,
+    String? firmwareId,
+    bool clearFirmwareId = false,
+    String? softwareId,
+    bool clearSoftwareId = false,
+  }) {
     return TbDeviceInfo(
       id: id,
       name: name,
@@ -193,8 +199,8 @@ class TbDeviceInfo {
       customerId: customerId,
       ownerName: ownerName,
       customerIsPublic: customerIsPublic,
-      firmwareId: firmwareId,
-      softwareId: softwareId,
+      firmwareId: clearFirmwareId ? null : (firmwareId ?? this.firmwareId),
+      softwareId: clearSoftwareId ? null : (softwareId ?? this.softwareId),
       deviceData: deviceData,
       createdTime: createdTime,
       additionalInfo: additionalInfo,
@@ -211,10 +217,13 @@ class TbDeviceInfo {
           name == other.name &&
           type == other.type &&
           label == other.label &&
+          deviceProfileId == other.deviceProfileId &&
           deviceProfileName == other.deviceProfileName &&
           active == other.active &&
           ownerName == other.ownerName &&
           customerId == other.customerId &&
+          firmwareId == other.firmwareId &&
+          softwareId == other.softwareId &&
           createdTime == other.createdTime;
 
   @override
@@ -223,10 +232,13 @@ class TbDeviceInfo {
     name,
     type,
     label,
+    deviceProfileId,
     deviceProfileName,
     active,
     ownerName,
     customerId,
+    firmwareId,
+    softwareId,
     createdTime,
   );
 }

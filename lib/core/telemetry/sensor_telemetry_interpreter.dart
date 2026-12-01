@@ -1,0 +1,1070 @@
+import 'package:flutter/foundation.dart';
+import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
+import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+
+/// Semantic operational tone for sensor readings & map pins (paired with icons + labels).
+enum SensorReadingTone { normal, watch, critical, offline }
+
+/// Geographic coordinate + human-readable street/site subtitle for a sensor.
+@immutable
+class SensorGeoPoint {
+  const SensorGeoPoint({
+    required this.latitude,
+    required this.longitude,
+    this.address,
+  });
+
+  final double latitude;
+  final double longitude;
+  final String? address;
+
+  String get formattedCoordinates =>
+      '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
+}
+
+/// Simplified water/flood level + rate-of-rise model for the visual cylinder gauge.
+@immutable
+class WaterLevelSummary {
+  const WaterLevelSummary({
+    required this.key,
+    required this.levelValue,
+    required this.unit,
+    required this.watchThreshold,
+    required this.dangerThreshold,
+    required this.tone,
+    this.rateOfRisePerHour,
+  });
+
+  final String key;
+  final double levelValue;
+  final String unit;
+  final double watchThreshold;
+  final double dangerThreshold;
+  final SensorReadingTone tone;
+  final double? rateOfRisePerHour;
+
+  String get formattedLevel =>
+      '${_formatCleanNumber(levelValue, maxDecimals: unit == 'm' ? 2 : 0)} $unit'
+          .trim();
+
+  String? get formattedRisingRate {
+    final rate = rateOfRisePerHour;
+    if (rate == null) return null;
+    final rounded = _formatCleanNumber(
+      rate.abs(),
+      maxDecimals: unit == 'm' ? 2 : 0,
+    );
+    final sign = rate > 0.05
+        ? '+'
+        : rate < -0.05
+        ? '-'
+        : '';
+    return '$sign$rounded $unit/1h';
+  }
+}
+
+/// Battery percentage + normalized `0..100%` historical usage points.
+@immutable
+class BatterySummary {
+  const BatterySummary({
+    required this.key,
+    required this.percent,
+    this.rawVoltage,
+    this.usageSeries = const <TbTsPoint>[],
+  });
+
+  final String key;
+  final int percent;
+  final double? rawVoltage;
+  final List<TbTsPoint> usageSeries;
+
+  String get formattedPercent => '$percent%';
+
+  SensorReadingTone get tone {
+    if (percent <= 15) return SensorReadingTone.critical;
+    if (percent <= 30) return SensorReadingTone.watch;
+    return SensorReadingTone.normal;
+  }
+}
+
+/// Simplified wireless signal quality (`Good` / `Fair` / `Weak` / `Offline`).
+@immutable
+class SignalSummary {
+  const SignalSummary({
+    required this.key,
+    required this.qualityLabel,
+    required this.tone,
+    this.rawDbm,
+  });
+
+  final String key;
+  final String qualityLabel;
+  final SensorReadingTone tone;
+  final int? rawDbm;
+}
+
+/// Concise firmware version + OTA state summary (never rendered as a chart).
+@immutable
+class FirmwareSummary {
+  const FirmwareSummary({
+    required this.version,
+    this.title,
+    this.state,
+    this.error,
+  });
+
+  final String version;
+  final String? title;
+  final String? state;
+  final String? error;
+
+  String get displayVersion =>
+      version.startsWith('v') || version.startsWith('V')
+      ? version
+      : 'v$version';
+
+  String get normalizedState {
+    final raw = (state ?? '').trim().toUpperCase();
+    if (raw.isEmpty) return 'ACTIVE';
+    return raw;
+  }
+
+  SensorReadingTone get tone {
+    final s = normalizedState;
+    if (s == 'FAILED' || (error != null && error!.trim().isNotEmpty)) {
+      return SensorReadingTone.critical;
+    }
+    if (s == 'DOWNLOADING' ||
+        s == 'DOWNLOADED' ||
+        s == 'VERIFIED' ||
+        s == 'UPDATING') {
+      return SensorReadingTone.watch;
+    }
+    return SensorReadingTone.normal;
+  }
+}
+
+/// Single simplified, human-readable KPI card item.
+@immutable
+class SimplifiedKpiItem {
+  const SimplifiedKpiItem({
+    required this.key,
+    required this.label,
+    required this.value,
+    required this.iconKind,
+    this.tone = SensorReadingTone.normal,
+    this.subtitle,
+  });
+
+  final String key;
+  final String label;
+  final String value;
+  final TbIconKind iconKind;
+  final SensorReadingTone tone;
+  final String? subtitle;
+}
+
+/// Curated time-series curve with clean title & unit for readable charting.
+@immutable
+class CuratedTrendSeries {
+  const CuratedTrendSeries({
+    required this.key,
+    required this.title,
+    required this.unit,
+    required this.points,
+    this.watchThreshold,
+    this.dangerThreshold,
+  });
+
+  final String key;
+  final String title;
+  final String unit;
+  final List<TbTsPoint> points;
+  final double? watchThreshold;
+  final double? dangerThreshold;
+}
+
+/// Complete simplified telemetry interpretation for a sensor or dashboard.
+@immutable
+class SimplifiedTelemetrySnapshot {
+  const SimplifiedTelemetrySnapshot({
+    this.geoPoint,
+    this.waterLevel,
+    this.battery,
+    this.signal,
+    this.firmware,
+    this.kpiItems = const <SimplifiedKpiItem>[],
+    this.primaryTrends = const <CuratedTrendSeries>[],
+    this.batteryUsageTrend,
+    this.primaryHeadlineBadge,
+    this.overallTone = SensorReadingTone.normal,
+  });
+
+  final SensorGeoPoint? geoPoint;
+  final WaterLevelSummary? waterLevel;
+  final BatterySummary? battery;
+  final SignalSummary? signal;
+  final FirmwareSummary? firmware;
+  final List<SimplifiedKpiItem> kpiItems;
+  final List<CuratedTrendSeries> primaryTrends;
+  final CuratedTrendSeries? batteryUsageTrend;
+  final String? primaryHeadlineBadge;
+  final SensorReadingTone overallTone;
+}
+
+String _formatCleanNumber(double value, {int maxDecimals = 1}) {
+  if (maxDecimals <= 0 || (value - value.roundToDouble()).abs() < 0.05) {
+    return value.round().toString();
+  }
+  final fixed = value.toStringAsFixed(maxDecimals);
+  return fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
+/// Domain interpreter converting noisy ThingsBoard telemetry/attributes into
+/// simplified, human-readable gauges, KPIs, battery %, firmware state, and curated trends.
+abstract final class SensorTelemetryInterpreter {
+  static const Set<String> _latKeys = {'latitude', 'lat', 'ypos', 'y_pos'};
+  static const Set<String> _lonKeys = {
+    'longitude',
+    'lon',
+    'lng',
+    'xpos',
+    'x_pos',
+  };
+  static const Set<String> _addressKeys = {
+    'address',
+    'street',
+    'location',
+    'site',
+    'intersection',
+  };
+
+  /// Extracts sensor coordinates from attributes (preferred) or telemetry.
+  static SensorGeoPoint? extractGeoPoint({
+    Map<String, Object?> attributes = const {},
+    Map<String, TbTsPoint> latestTelemetry = const {},
+    String? fallbackLabel,
+  }) {
+    double? findCoord(Set<String> candidates) {
+      for (final entry in attributes.entries) {
+        if (candidates.contains(entry.key.toLowerCase())) {
+          final parsed = _parseDouble(entry.value);
+          if (parsed != null) return parsed;
+        }
+      }
+      for (final entry in latestTelemetry.entries) {
+        if (candidates.contains(entry.key.toLowerCase())) {
+          final parsed =
+              entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
+          if (parsed != null) return parsed;
+        }
+      }
+      return null;
+    }
+
+    final lat = findCoord(_latKeys);
+    final lon = findCoord(_lonKeys);
+    if (lat == null || lon == null) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    if (lat == 0 && lon == 0) return null;
+
+    String? address;
+    for (final entry in attributes.entries) {
+      if (_addressKeys.contains(entry.key.toLowerCase())) {
+        final str = entry.value?.toString().trim();
+        if (str != null && str.isNotEmpty) {
+          address = str;
+          break;
+        }
+      }
+    }
+    if ((address == null || address.isEmpty) &&
+        fallbackLabel != null &&
+        fallbackLabel.trim().isNotEmpty) {
+      address = fallbackLabel.trim();
+    }
+
+    return SensorGeoPoint(latitude: lat, longitude: lon, address: address);
+  }
+
+  /// Interprets latest telemetry, historical series, and attributes into a clean UI model.
+  static SimplifiedTelemetrySnapshot interpret({
+    required Map<String, TbTsPoint> latest,
+    Map<String, List<TbTsPoint>> history = const {},
+    Map<String, Object?> attributes = const {},
+    String? fallbackLabel,
+    String? assignedFirmwareVersion,
+    String? assignedFirmwareTitle,
+  }) {
+    final geoPoint = extractGeoPoint(
+      attributes: attributes,
+      latestTelemetry: latest,
+      fallbackLabel: fallbackLabel,
+    );
+
+    final firmware = _extractFirmware(
+      latest: latest,
+      attributes: attributes,
+      assignedVersion: assignedFirmwareVersion,
+      assignedTitle: assignedFirmwareTitle,
+    );
+
+    final waterLevel = _extractWaterLevel(
+      latest: latest,
+      history: history,
+      attributes: attributes,
+    );
+
+    final battery = _extractBattery(latest: latest, history: history);
+    final signal = _extractSignal(latest: latest);
+
+    final kpis = <SimplifiedKpiItem>[];
+
+    for (final entry in latest.entries) {
+      final rawKey = entry.key;
+      final normKey = _normalizeKey(rawKey);
+
+      // Skip coordinates, firmware/software metadata, and primary water level (shown in gauge).
+      if (_isCoordinateKey(normKey) || _isFirmwareKey(normKey)) {
+        continue;
+      }
+      if (waterLevel != null && rawKey == waterLevel.key) {
+        continue;
+      }
+      // If waterLevel gauge already displays Rising Rate, skip duplicate KPI tile.
+      if (waterLevel != null &&
+          waterLevel.rateOfRisePerHour != null &&
+          _isRisingRateKey(normKey)) {
+        continue;
+      }
+      // Battery and Signal are added via their normalized summaries below so multiple
+      // raw keys (`vbat` + `batteryLevel`) don't duplicate.
+      if (_isBatteryKey(normKey, entry.value) || _isSignalKey(normKey)) {
+        continue;
+      }
+
+      final formatted = _formatProcessKpi(rawKey, normKey, entry.value);
+      if (formatted != null) {
+        kpis.add(formatted);
+      }
+    }
+
+    if (battery != null) {
+      kpis.add(
+        SimplifiedKpiItem(
+          key: battery.key,
+          label: 'Battery',
+          value: battery.formattedPercent,
+          iconKind: TbIconKind.battery,
+          tone: battery.tone,
+        ),
+      );
+    }
+
+    if (signal != null) {
+      kpis.add(
+        SimplifiedKpiItem(
+          key: signal.key,
+          label: 'Signal',
+          value: signal.qualityLabel,
+          iconKind: TbIconKind.signalRssi,
+          tone: signal.tone,
+          subtitle: signal.rawDbm != null ? '${signal.rawDbm} dBm' : null,
+        ),
+      );
+    }
+
+    // Build curated primary trend series (excluding fw_*, coordinates, signal, battery, booleans).
+    final primaryTrends = <CuratedTrendSeries>[];
+    final candidateKeys = <String>{...history.keys, ...latest.keys};
+
+    for (final key in candidateKeys) {
+      final norm = _normalizeKey(key);
+      if (_isCoordinateKey(norm) ||
+          _isFirmwareKey(norm) ||
+          _isSignalKey(norm) ||
+          _isRisingRateKey(norm)) {
+        continue;
+      }
+      final latestPt = latest[key];
+      if (_isBatteryKey(norm, latestPt)) {
+        continue;
+      }
+
+      final rawPts = history[key] ?? const <TbTsPoint>[];
+      final numericPts = rawPts
+          .where((p) => p.numericValue != null)
+          .toList(growable: false);
+      if (numericPts.length < 2) continue;
+
+      final meta = _seriesLabelAndUnit(key, norm, latestPt);
+      final isWaterKey = waterLevel != null && key == waterLevel.key;
+      primaryTrends.add(
+        CuratedTrendSeries(
+          key: key,
+          title: meta.label,
+          unit: meta.unit,
+          points: numericPts,
+          watchThreshold: isWaterKey ? waterLevel.watchThreshold : null,
+          dangerThreshold: isWaterKey ? waterLevel.dangerThreshold : null,
+        ),
+      );
+    }
+
+    primaryTrends.sort(
+      (a, b) => _trendPriority(
+        _normalizeKey(a.key),
+      ).compareTo(_trendPriority(_normalizeKey(b.key))),
+    );
+
+    final batteryTrend = (battery != null && battery.usageSeries.length >= 2)
+        ? CuratedTrendSeries(
+            key: battery.key,
+            title: 'Battery Usage',
+            unit: '%',
+            points: battery.usageSeries,
+            watchThreshold: 30,
+            dangerThreshold: 15,
+          )
+        : null;
+
+    final headlineBadge = _pickHeadlineBadge(
+      waterLevel: waterLevel,
+      kpis: kpis,
+      battery: battery,
+    );
+
+    final overallTone = _maxTone([
+      if (waterLevel != null) waterLevel.tone,
+      for (final item in kpis) item.tone,
+      if (battery != null) battery.tone,
+    ]);
+
+    return SimplifiedTelemetrySnapshot(
+      geoPoint: geoPoint,
+      waterLevel: waterLevel,
+      battery: battery,
+      signal: signal,
+      firmware: firmware,
+      kpiItems: kpis,
+      primaryTrends: primaryTrends,
+      batteryUsageTrend: batteryTrend,
+      primaryHeadlineBadge: headlineBadge,
+      overallTone: overallTone,
+    );
+  }
+
+  /// Converts a telemetry value to battery percentage (`0..100`).
+  static int normalizeBatteryPercent(
+    String key,
+    double numericValue, {
+    String? rawText,
+  }) {
+    final norm = _normalizeKey(key);
+    final text = (rawText ?? '').toLowerCase();
+
+    // Voltage-based battery reading (`vbat`, `battery_voltage`, e.g. 3.0V..4.2V or 10.8V..12.8V).
+    if (norm.contains('volt') ||
+        norm.contains('vbat') ||
+        (text.contains('v') && !text.contains('%') && numericValue <= 16.0)) {
+      if (numericValue >= 1.8 && numericValue <= 4.5) {
+        final pct = ((numericValue - 3.0) / 1.2) * 100.0;
+        return pct.round().clamp(0, 100);
+      }
+      if (numericValue > 9.0 && numericValue <= 15.5) {
+        final pct = ((numericValue - 10.8) / 2.0) * 100.0;
+        return pct.round().clamp(0, 100);
+      }
+    }
+
+    // Fractional SoC (`0.0 .. 1.0` without `%` suffix when strictly < 1.0 or decimal).
+    if (!text.contains('%') &&
+        numericValue > 0.0 &&
+        numericValue <= 1.0 &&
+        (text.contains('.') || norm.contains('fraction'))) {
+      return (numericValue * 100.0).round().clamp(0, 100);
+    }
+
+    return numericValue.round().clamp(0, 100);
+  }
+
+  static WaterLevelSummary? _extractWaterLevel({
+    required Map<String, TbTsPoint> latest,
+    required Map<String, List<TbTsPoint>> history,
+    required Map<String, Object?> attributes,
+  }) {
+    String? levelKey;
+    TbTsPoint? levelPt;
+
+    for (final entry in latest.entries) {
+      final norm = _normalizeKey(entry.key);
+      if (_isWaterLevelKey(norm)) {
+        final val =
+            entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
+        if (val != null) {
+          levelKey = entry.key;
+          levelPt = entry.value;
+          break;
+        }
+      }
+    }
+    if (levelKey == null || levelPt == null) return null;
+
+    final val = levelPt.numericValue ?? _parseDouble(levelPt.rawValue)!;
+    final rawStr = levelPt.displayValue;
+    final unit = _extractUnit(rawStr, fallback: 'cm');
+
+    final defaultWatch = unit == 'm' ? 0.2 : 20.0;
+    final defaultDanger = unit == 'm' ? 0.4 : 40.0;
+
+    final watch =
+        _findAttrDouble(attributes, const {
+          'watchthreshold',
+          'watch_threshold',
+          'warninglevel',
+          'warning_level',
+          'watchlevel',
+        }) ??
+        defaultWatch;
+    final danger =
+        _findAttrDouble(attributes, const {
+          'dangerthreshold',
+          'danger_threshold',
+          'criticallevel',
+          'critical_level',
+          'dangerlevel',
+        }) ??
+        defaultDanger;
+
+    double? risingRate;
+    for (final entry in latest.entries) {
+      if (_isRisingRateKey(_normalizeKey(entry.key))) {
+        risingRate =
+            entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
+        break;
+      }
+    }
+
+    if (risingRate == null) {
+      final pts = (history[levelKey] ?? const <TbTsPoint>[])
+          .where((p) => p.numericValue != null)
+          .toList(growable: false);
+      if (pts.length >= 2) {
+        final first = pts.first;
+        final last = pts.last;
+        final elapsedHours = (last.ts - first.ts) / 3600000.0;
+        if (elapsedHours >= 0.05) {
+          risingRate =
+              (last.numericValue! - first.numericValue!) / elapsedHours;
+        }
+      }
+    }
+
+    final tone = val >= danger
+        ? SensorReadingTone.critical
+        : val >= watch
+        ? SensorReadingTone.watch
+        : SensorReadingTone.normal;
+
+    return WaterLevelSummary(
+      key: levelKey,
+      levelValue: val,
+      unit: unit,
+      watchThreshold: watch,
+      dangerThreshold: danger,
+      tone: tone,
+      rateOfRisePerHour: risingRate,
+    );
+  }
+
+  static BatterySummary? _extractBattery({
+    required Map<String, TbTsPoint> latest,
+    required Map<String, List<TbTsPoint>> history,
+  }) {
+    String? battKey;
+    TbTsPoint? battPt;
+
+    // Prefer direct percentage keys over `vbat` if both exist.
+    for (final entry in latest.entries) {
+      final norm = _normalizeKey(entry.key);
+      if (_isBatteryKey(norm, entry.value) && !norm.contains('volt')) {
+        battKey = entry.key;
+        battPt = entry.value;
+        break;
+      }
+    }
+    if (battKey == null) {
+      for (final entry in latest.entries) {
+        final norm = _normalizeKey(entry.key);
+        if (_isBatteryKey(norm, entry.value)) {
+          battKey = entry.key;
+          battPt = entry.value;
+          break;
+        }
+      }
+    }
+
+    if (battKey == null || battPt == null) return null;
+    final numVal = battPt.numericValue ?? _parseDouble(battPt.rawValue);
+    if (numVal == null) return null;
+
+    final rawStr = battPt.displayValue;
+    final pct = normalizeBatteryPercent(battKey, numVal, rawText: rawStr);
+
+    final rawHistory = history[battKey] ?? const <TbTsPoint>[];
+    final usagePts = <TbTsPoint>[
+      for (final pt in rawHistory)
+        if (pt.numericValue != null)
+          TbTsPoint(
+            ts: pt.ts,
+            rawValue: normalizeBatteryPercent(
+              battKey,
+              pt.numericValue!,
+              rawText: pt.displayValue,
+            ),
+            numericValue: normalizeBatteryPercent(
+              battKey,
+              pt.numericValue!,
+              rawText: pt.displayValue,
+            ).toDouble(),
+          ),
+    ];
+
+    return BatterySummary(
+      key: battKey,
+      percent: pct,
+      rawVoltage: _normalizeKey(battKey).contains('volt') ? numVal : null,
+      usageSeries: usagePts,
+    );
+  }
+
+  static SignalSummary? _extractSignal({
+    required Map<String, TbTsPoint> latest,
+  }) {
+    for (final entry in latest.entries) {
+      final norm = _normalizeKey(entry.key);
+      if (!_isSignalKey(norm)) continue;
+
+      final rawText = entry.value.displayValue.trim();
+      if (rawText.toLowerCase() == 'offline' ||
+          rawText.toLowerCase() == 'disconnected') {
+        return SignalSummary(
+          key: entry.key,
+          qualityLabel: 'Offline',
+          tone: SensorReadingTone.offline,
+        );
+      }
+
+      final val =
+          entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
+      if (val == null) {
+        return SignalSummary(
+          key: entry.key,
+          qualityLabel: rawText,
+          tone: SensorReadingTone.normal,
+        );
+      }
+
+      if (val < 0) {
+        final dbm = val.round();
+        if (dbm >= -67) {
+          return SignalSummary(
+            key: entry.key,
+            qualityLabel: 'Good',
+            tone: SensorReadingTone.normal,
+            rawDbm: dbm,
+          );
+        }
+        if (dbm >= -82) {
+          return SignalSummary(
+            key: entry.key,
+            qualityLabel: 'Fair',
+            tone: SensorReadingTone.watch,
+            rawDbm: dbm,
+          );
+        }
+        return SignalSummary(
+          key: entry.key,
+          qualityLabel: 'Weak',
+          tone: SensorReadingTone.critical,
+          rawDbm: dbm,
+        );
+      }
+
+      // 0..100 signal quality or CSQ 0..31
+      final pct = val <= 31 && norm == 'csq' ? (val / 31.0) * 100.0 : val;
+      if (pct >= 70) {
+        return SignalSummary(
+          key: entry.key,
+          qualityLabel: 'Good',
+          tone: SensorReadingTone.normal,
+        );
+      }
+      if (pct >= 40) {
+        return SignalSummary(
+          key: entry.key,
+          qualityLabel: 'Fair',
+          tone: SensorReadingTone.watch,
+        );
+      }
+      return SignalSummary(
+        key: entry.key,
+        qualityLabel: 'Weak',
+        tone: SensorReadingTone.critical,
+      );
+    }
+    return null;
+  }
+
+  static FirmwareSummary? _extractFirmware({
+    required Map<String, TbTsPoint> latest,
+    required Map<String, Object?> attributes,
+    String? assignedVersion,
+    String? assignedTitle,
+  }) {
+    String? lookup(List<String> keys) {
+      for (final candidate in keys) {
+        for (final e in latest.entries) {
+          if (_normalizeKey(e.key) == candidate) {
+            final v = e.value.displayValue.trim();
+            if (v.isNotEmpty && v != '—' && v != 'null') return v;
+          }
+        }
+        for (final e in attributes.entries) {
+          if (_normalizeKey(e.key) == candidate) {
+            final v = e.value?.toString().trim();
+            if (v != null && v.isNotEmpty && v != 'null') return v;
+          }
+        }
+      }
+      return null;
+    }
+
+    final version =
+        lookup(const [
+          'currentfwversion',
+          'fwversion',
+          'firmwareversion',
+          'fw',
+          'firmware',
+        ]) ??
+        assignedVersion;
+    final state = lookup(const ['fwstate', 'firmwarestate', 'otastate']);
+    final title =
+        lookup(const ['currentfwtitle', 'fwtitle', 'firmwaretitle']) ??
+        assignedTitle;
+    final error = lookup(const ['fwerror', 'firmwareerror']);
+
+    if ((version == null || version.trim().isEmpty) &&
+        (state == null || state.trim().isEmpty)) {
+      return null;
+    }
+
+    return FirmwareSummary(
+      version: (version == null || version.trim().isEmpty) ? '—' : version,
+      title: title,
+      state: state ?? 'UPDATED',
+      error: error,
+    );
+  }
+
+  static SimplifiedKpiItem? _formatProcessKpi(
+    String rawKey,
+    String normKey,
+    TbTsPoint pt,
+  ) {
+    final rawStr = pt.displayValue.trim();
+    if (rawStr.isEmpty) return null;
+
+    final numVal = pt.numericValue ?? _parseDouble(pt.rawValue);
+    final meta = _seriesLabelAndUnit(rawKey, normKey, pt);
+
+    if (numVal == null) {
+      return SimplifiedKpiItem(
+        key: rawKey,
+        label: meta.label,
+        value: rawStr,
+        iconKind: TbIcons.kindForTelemetryKey(rawKey),
+      );
+    }
+
+    // Rising rate standalone formatting
+    if (_isRisingRateKey(normKey)) {
+      final sign = numVal > 0.05 ? '+' : '';
+      final unit = meta.unit.isEmpty ? 'cm/h' : meta.unit;
+      return SimplifiedKpiItem(
+        key: rawKey,
+        label: 'Rising Rate',
+        value: '$sign${_formatCleanNumber(numVal, maxDecimals: 1)} $unit',
+        iconKind: TbIconKind.waterSensor,
+        tone: numVal >= 15
+            ? SensorReadingTone.critical
+            : numVal >= 5
+            ? SensorReadingTone.watch
+            : SensorReadingTone.normal,
+      );
+    }
+
+    final decimals = switch (normKey) {
+      _
+          when normKey.contains('co2') ||
+              normKey.contains('humid') ||
+              normKey.contains('rain') ||
+              normKey.contains('speed') =>
+        0,
+      _ => 1,
+    };
+    final formattedNum = _formatCleanNumber(numVal, maxDecimals: decimals);
+    final formattedValue = meta.unit.isEmpty
+        ? formattedNum
+        : meta.unit == '%'
+        ? '$formattedNum%'
+        : '$formattedNum ${meta.unit}';
+
+    var tone = SensorReadingTone.normal;
+    if (normKey.contains('temp') && numVal >= 35) {
+      tone = SensorReadingTone.critical;
+    } else if (normKey.contains('temp') && numVal >= 30) {
+      tone = SensorReadingTone.watch;
+    }
+
+    return SimplifiedKpiItem(
+      key: rawKey,
+      label: meta.label,
+      value: formattedValue,
+      iconKind: TbIcons.kindForTelemetryKey(rawKey),
+      tone: tone,
+    );
+  }
+
+  static ({String label, String unit}) _seriesLabelAndUnit(
+    String rawKey,
+    String normKey,
+    TbTsPoint? pt,
+  ) {
+    final rawText = pt?.displayValue ?? '';
+    if (_isWaterLevelKey(normKey)) {
+      return (
+        label: 'Water Level',
+        unit: _extractUnit(rawText, fallback: 'cm'),
+      );
+    }
+    if (_isRisingRateKey(normKey)) {
+      return (
+        label: 'Rising Rate',
+        unit: _extractUnit(rawText, fallback: 'cm/h'),
+      );
+    }
+    if (normKey.contains('flow')) {
+      return (label: 'Flow Rate', unit: _extractUnit(rawText, fallback: 'm/s'));
+    }
+    if (normKey.contains('rain') || normKey.contains('precip')) {
+      return (label: 'Rainfall', unit: _extractUnit(rawText, fallback: 'mm'));
+    }
+    if (normKey == 'targettemp' || normKey == 'setpoint') {
+      return (
+        label: 'Target Temp',
+        unit: _extractUnit(rawText, fallback: '°C'),
+      );
+    }
+    if (normKey.contains('temp')) {
+      return (
+        label: 'Temperature',
+        unit: _extractUnit(rawText, fallback: '°C'),
+      );
+    }
+    if (normKey.contains('humid')) {
+      return (label: 'Humidity', unit: '%');
+    }
+    if (normKey.contains('co2')) {
+      return (label: 'CO₂', unit: _extractUnit(rawText, fallback: 'ppm'));
+    }
+    if (normKey.contains('press')) {
+      return (label: 'Pressure', unit: _extractUnit(rawText, fallback: 'bar'));
+    }
+    if (normKey.contains('power') || normKey.contains('pvgen')) {
+      return (label: 'Power', unit: _extractUnit(rawText, fallback: 'kW'));
+    }
+    if (normKey.contains('volt')) {
+      return (label: 'Voltage', unit: _extractUnit(rawText, fallback: 'V'));
+    }
+    if (normKey.contains('current')) {
+      return (label: 'Current', unit: _extractUnit(rawText, fallback: 'A'));
+    }
+    if (normKey.contains('energy')) {
+      return (label: 'Energy', unit: _extractUnit(rawText, fallback: 'kWh'));
+    }
+    if (normKey == 'ph' || normKey == 'waterph') {
+      return (label: 'Water pH', unit: '');
+    }
+    if (normKey.contains('turbid')) {
+      return (label: 'Turbidity', unit: _extractUnit(rawText, fallback: 'NTU'));
+    }
+    if (normKey.contains('speed')) {
+      return (label: 'Speed', unit: _extractUnit(rawText, fallback: 'km/h'));
+    }
+    if (normKey.contains('fuel')) {
+      return (label: 'Fuel', unit: '%');
+    }
+
+    return (label: _humanizeKey(rawKey), unit: _extractUnit(rawText));
+  }
+
+  static String? _pickHeadlineBadge({
+    required WaterLevelSummary? waterLevel,
+    required List<SimplifiedKpiItem> kpis,
+    required BatterySummary? battery,
+  }) {
+    if (waterLevel != null) return waterLevel.formattedLevel;
+    for (final kpi in kpis) {
+      final norm = _normalizeKey(kpi.key);
+      if (norm.contains('temp') && norm != 'targettemp') return kpi.value;
+    }
+    for (final kpi in kpis) {
+      final norm = _normalizeKey(kpi.key);
+      if (norm.contains('flow') ||
+          norm.contains('power') ||
+          norm.contains('speed')) {
+        return kpi.value;
+      }
+    }
+    if (kpis.isNotEmpty) return kpis.first.value;
+    if (battery != null) return battery.formattedPercent;
+    return null;
+  }
+
+  static int _trendPriority(String normKey) {
+    if (_isWaterLevelKey(normKey)) return 0;
+    if (normKey.contains('temp') && normKey != 'targettemp') return 1;
+    if (normKey.contains('flow')) return 2;
+    if (normKey.contains('power')) return 3;
+    if (normKey.contains('rain')) return 4;
+    if (normKey.contains('humid')) return 5;
+    if (normKey.contains('press')) return 6;
+    if (normKey.contains('volt')) return 7;
+    if (normKey.contains('speed')) return 8;
+    return 20;
+  }
+
+  static SensorReadingTone _maxTone(List<SensorReadingTone> tones) {
+    if (tones.contains(SensorReadingTone.critical)) {
+      return SensorReadingTone.critical;
+    }
+    if (tones.contains(SensorReadingTone.watch)) {
+      return SensorReadingTone.watch;
+    }
+    return SensorReadingTone.normal;
+  }
+
+  static String _normalizeKey(String key) =>
+      key.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+
+  static bool _isCoordinateKey(String normKey) =>
+      normKey == 'latitude' ||
+      normKey == 'longitude' ||
+      normKey == 'lat' ||
+      normKey == 'lon' ||
+      normKey == 'lng' ||
+      normKey == 'xpos' ||
+      normKey == 'ypos';
+
+  static bool _isFirmwareKey(String normKey) =>
+      normKey.startsWith('fw') ||
+      normKey.startsWith('sw') ||
+      normKey.startsWith('currentfw') ||
+      normKey.startsWith('currentsw') ||
+      normKey.startsWith('targetfw') ||
+      normKey.startsWith('targetsw') ||
+      normKey.contains('firmware') ||
+      normKey.contains('softwareversion') ||
+      normKey == 'otastate';
+
+  static bool _isWaterLevelKey(String normKey) =>
+      normKey == 'waterlevel' ||
+      normKey == 'floodlevel' ||
+      normKey == 'level' ||
+      normKey == 'waterdepth' ||
+      normKey == 'depth';
+
+  static bool _isRisingRateKey(String normKey) =>
+      normKey == 'risingrate' ||
+      normKey == 'rateofrise' ||
+      normKey == 'levelrate' ||
+      normKey == 'waterrisingrate';
+
+  static bool _isBatteryKey(String normKey, TbTsPoint? pt) {
+    if (normKey.contains('batt') ||
+        normKey == 'vbat' ||
+        normKey == 'soc' ||
+        normKey == 'batterysoc') {
+      return true;
+    }
+    if (normKey == 'voltage' && pt != null) {
+      final v = pt.numericValue ?? _parseDouble(pt.rawValue);
+      if (v != null && v >= 1.8 && v <= 4.5) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _isSignalKey(String normKey) =>
+      normKey == 'rssi' ||
+      normKey == 'signal' ||
+      normKey == 'signalstrength' ||
+      normKey == 'wifirssi' ||
+      normKey == 'csq' ||
+      normKey == 'snr';
+
+  static String _extractUnit(String rawText, {String fallback = ''}) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return fallback;
+    final match = RegExp(
+      r'^-?\d+(?:\.\d+)?\s*([^\d.\s+-].*)$',
+    ).firstMatch(trimmed);
+    if (match != null) {
+      final suffix = match.group(1)!.trim();
+      if (suffix.isNotEmpty) return suffix;
+    }
+    return fallback;
+  }
+
+  static String _humanizeKey(String raw) {
+    if (raw.contains(' ')) return raw.trim();
+    final spaced = raw
+        .replaceAll('_', ' ')
+        .replaceAllMapped(
+          RegExp(r'([a-z0-9])([A-Z])'),
+          (m) => '${m.group(1)} ${m.group(2)}',
+        )
+        .trim();
+    if (spaced.isEmpty) return raw;
+    return spaced[0].toUpperCase() + spaced.substring(1);
+  }
+
+  static double? _parseDouble(Object? value) {
+    return switch (value) {
+      num n => n.toDouble(),
+      String s => () {
+        final direct = double.tryParse(s.trim());
+        if (direct != null) return direct;
+        final m = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(s);
+        return m != null ? double.tryParse(m.group(0)!) : null;
+      }(),
+      _ => null,
+    };
+  }
+
+  static double? _findAttrDouble(
+    Map<String, Object?> attributes,
+    Set<String> normalizedCandidates,
+  ) {
+    for (final entry in attributes.entries) {
+      if (normalizedCandidates.contains(_normalizeKey(entry.key))) {
+        final parsed = _parseDouble(entry.value);
+        if (parsed != null) return parsed;
+      }
+    }
+    return null;
+  }
+}

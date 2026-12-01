@@ -6,7 +6,7 @@ import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 
-/// Device profiles (with active/inactive counts), devices, credentials, and claiming boundary.
+/// Device profiles (with active/inactive counts), devices, credentials, firmware, and claiming boundary.
 abstract interface class DeviceRepository {
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
     PageQuery query, {
@@ -22,6 +22,10 @@ abstract interface class DeviceRepository {
   Future<TbDeviceInfo> getDeviceInfo(String deviceId);
   Future<TbDeviceCredentials> getDeviceCredentials(String deviceId);
   Future<TbClaimResult> claimDevice(String deviceName, {String? secretKey});
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  });
 }
 
 final class RestDeviceRepository implements DeviceRepository {
@@ -576,6 +580,27 @@ final class RestDeviceRepository implements DeviceRepository {
     );
     return TbClaimResult.fromJson(response.data ?? const <String, dynamic>{});
   }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  }) async {
+    final trimmedId = deviceId.trim();
+    final rawResp = await _client.get<Map<String, dynamic>>(
+      '/api/device/$trimmedId',
+    );
+    final payload = Map<String, dynamic>.from(
+      rawResp.data ?? const <String, dynamic>{},
+    );
+    final trimmedFw = firmwareId?.trim();
+    payload['firmwareId'] = (trimmedFw != null && trimmedFw.isNotEmpty)
+        ? <String, dynamic>{'entityType': 'OTA_PACKAGE', 'id': trimmedFw}
+        : null;
+
+    await _client.post<Map<String, dynamic>>('/api/device', data: payload);
+    return getDeviceInfo(trimmedId);
+  }
 }
 
 final class DemoDeviceRepository implements DeviceRepository {
@@ -590,6 +615,7 @@ final class DemoDeviceRepository implements DeviceRepository {
             deviceProfileId: _profileIdForType(d.type),
             active: d.active,
             ownerName: d.customerName,
+            firmwareId: d.firmwareId,
             createdTime: d.createdTime.millisecondsSinceEpoch,
             telemetry: d.telemetry,
           ),
@@ -603,6 +629,13 @@ final class DemoDeviceRepository implements DeviceRepository {
     'GPS Tracker' => 'dp-3',
     'Water Sensor' => 'dp-4',
     _ => 'dp-1',
+  };
+
+  Set<String> assignedPackageIds() => {
+    for (final d in _devices) ...[
+      if (d.firmwareId != null && d.firmwareId!.isNotEmpty) d.firmwareId!,
+      if (d.softwareId != null && d.softwareId!.isNotEmpty) d.softwareId!,
+    ],
   };
 
   @override
@@ -716,5 +749,26 @@ final class DemoDeviceRepository implements DeviceRepository {
     String? secretKey,
   }) async {
     return TbClaimResult(response: 'CLAIMED', device: _devices.first);
+  }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  }) async {
+    final idx = _devices.indexWhere((d) => d.id == deviceId);
+    if (idx < 0) {
+      throw const TbFailure(
+        type: TbFailureType.notFound,
+        message: 'Device not found',
+      );
+    }
+    final trimmed = firmwareId?.trim();
+    final updated = _devices[idx].copyWith(
+      firmwareId: trimmed,
+      clearFirmwareId: trimmed == null || trimmed.isEmpty,
+    );
+    _devices[idx] = updated;
+    return updated;
   }
 }

@@ -37,6 +37,11 @@ class NavigationPage extends ConsumerWidget {
       path: '/devices',
     ),
     TbMainNavigationItem(
+      title: 'OTA',
+      tbIconKind: TbIconKind.navOta,
+      path: '/ota',
+    ),
+    TbMainNavigationItem(
       title: 'More',
       tbIconKind: TbIconKind.navMore,
       path: '/more',
@@ -47,13 +52,14 @@ class NavigationPage extends ConsumerWidget {
   int _indexForLocation(String location) {
     if (location.startsWith('/alarms')) return 1;
     if (location.startsWith('/devices')) return 2;
+    if (location.startsWith('/ota')) return 3;
     if (location.startsWith('/more') ||
         location.startsWith('/customers') ||
         location.startsWith('/assets') ||
         location.startsWith('/auditLogs') ||
         location.startsWith('/notifications') ||
         location.startsWith('/profile')) {
-      return 3;
+      return 4;
     }
     return 0;
   }
@@ -117,7 +123,7 @@ class NavigationPage extends ConsumerWidget {
               0)
         : (ref.watch(unreadNotificationsCountProvider).valueOrNull ?? 0);
 
-    final badgeCounts = <int>[0, activeAlarmCount, 0, unreadNotifications];
+    final badgeCounts = <int>[0, activeAlarmCount, 0, 0, unreadNotifications];
     final bodyWidget = navigationShell ?? child ?? const SizedBox.shrink();
     final size = MediaQuery.sizeOf(context);
     final width = size.width;

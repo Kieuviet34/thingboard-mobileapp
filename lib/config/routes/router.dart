@@ -25,6 +25,7 @@ import 'package:thingsboard_democloud_app/modules/main/navigation_page.dart';
 import 'package:thingsboard_democloud_app/modules/more/more_page.dart';
 import 'package:thingsboard_democloud_app/modules/notification/notifications_page.dart';
 import 'package:thingsboard_democloud_app/modules/profile/display_names_page.dart';
+import 'package:thingsboard_democloud_app/modules/ota/ota_packages_page.dart';
 import 'package:thingsboard_democloud_app/modules/profile/profile_settings_page.dart';
 import 'package:thingsboard_democloud_app/modules/tenant/tenant_page.dart';
 import 'package:thingsboard_democloud_app/utils/transition/page_transitions.dart';
@@ -59,7 +60,10 @@ abstract final class AppRoutes {
   static const deviceList = '/devices/deviceList';
   static const deviceDetails = '/devices/deviceDetails/:id';
 
-  // Shell branch 3 — More
+  // Shell branch 3 — OTA
+  static const ota = '/ota';
+
+  // Shell branch 4 — More
   static const more = '/more';
   static const tenant = '/tenant';
   static const customers = '/customers';
@@ -357,7 +361,17 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
-          // 3 — More (+ tenant, customers, assets, audit logs, notifications, profile)
+          // 3 — OTA
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.ota,
+                pageBuilder: (context, state) =>
+                    _page(state, const OtaPackagesPage()),
+              ),
+            ],
+          ),
+          // 4 — More (+ tenant, customers, assets, audit logs, notifications, profile)
           StatefulShellBranch(
             routes: [
               GoRoute(

@@ -677,7 +677,7 @@ void main() {
         entityAttributesProvider(clientArg).future,
       );
       expect(client.single.key, 'firmwareVersion');
-      expect(client.single.value, '2.4.1');
+      expect(client.single.value, '1.8');
 
       await expectLater(
         container

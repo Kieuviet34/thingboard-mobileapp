@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -9,10 +8,16 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/notification_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
@@ -20,9 +25,11 @@ import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
+import 'package:thingsboard_democloud_app/core/notifications/alarm_notification_service.dart';
 import 'package:thingsboard_democloud_app/modules/dashboard/dashboard_details_page.dart';
 import 'package:thingsboard_democloud_app/modules/dashboard/dashboards_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
@@ -159,6 +166,7 @@ void main() {
     EdgeInsets mediaPadding = EdgeInsets.zero,
     double textScale = 1.0,
     bool disableAnimations = false,
+    bool withActiveAlarms = false,
   }) {
     final router = GoRouter(
       initialLocation: AppRoutes.dashboards,
@@ -181,11 +189,19 @@ void main() {
             body: Text('OPENED_DETAIL:${state.pathParameters['id']}'),
           ),
         ),
+        GoRoute(
+          path: AppRoutes.deviceDetails,
+          builder: (_, state) => Scaffold(
+            body: Text('OPENED_DEVICE:${state.pathParameters['id']}'),
+          ),
+        ),
       ],
     );
 
     final c = ProviderContainer();
     final mockDevices = c.read(devicesProvider);
+    final mockAlarms = c.read(alarmsProvider);
+    final mockNotifications = c.read(notificationsProvider);
     c.dispose();
 
     return ProviderScope(
@@ -199,8 +215,20 @@ void main() {
         ),
         serverConfigProvider.overrideWith(_DemoConfigController.new),
         dashboardRepositoryProvider.overrideWithValue(repo),
+        deviceRepositoryProvider.overrideWithValue(
+          DemoDeviceRepository(mockDevices),
+        ),
         telemetryRepositoryProvider.overrideWithValue(
           DemoTelemetryRepository(mockDevices),
+        ),
+        alarmRepositoryProvider.overrideWithValue(
+          DemoAlarmRepository(withActiveAlarms ? mockAlarms : const []),
+        ),
+        notificationRepositoryProvider.overrideWithValue(
+          DemoNotificationRepository(mockNotifications),
+        ),
+        alarmNotificationGatewayProvider.overrideWithValue(
+          MemoryAlarmNotificationGateway(osPermissionGranted: true),
         ),
       ],
       child: MaterialApp.router(
@@ -282,6 +310,42 @@ void main() {
 
         expect(find.text('Fleet Tracking'), findsOneWidget);
         expect(find.text('Smart Office Monitoring'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'switches to interactive Sensor Map Command Center and renders Critical Alarm Banner',
+      (tester) async {
+        final repo = _PagedDashboardRepo();
+        await tester.pumpWidget(
+          buildApp(repo: repo, disableAnimations: true, withActiveAlarms: true),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('critical-alarm-banner')), findsOneWidget);
+        expect(find.byKey(const Key('alarm-authority-button')), findsOneWidget);
+
+        final mapChip = find.byKey(const Key('dashboards-mode-map'));
+        expect(mapChip, findsOneWidget);
+        await tester.tap(mapChip);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('sensor-map-command-center')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('sensor-map-canvas')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
+
+        // Filter stations via inline search
+        await tester.enterText(
+          find.byKey(const Key('sensor-map-search-input')),
+          'Underpass',
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-pin-dev-1')), findsNothing);
       },
     );
 

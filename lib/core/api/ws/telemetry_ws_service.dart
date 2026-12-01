@@ -537,9 +537,7 @@ class TbWebSocketService {
   /// Closes a channel without waiting for it. A channel whose handshake failed
   /// never completes `sink.close()`, which would block the legacy fallback.
   void _closeChannelQuietly(WebSocketChannel ch) {
-    unawaited(
-      ch.sink.close().timeout(const Duration(seconds: 2)).catchError((_) {}),
-    );
+    unawaited(ch.sink.close().catchError((_) {}));
   }
 
   Future<void> _closeSocketOnly() async {

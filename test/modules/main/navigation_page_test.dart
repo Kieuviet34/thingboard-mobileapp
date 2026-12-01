@@ -79,6 +79,7 @@ void main() {
         expect(find.byType(TbFloatingNavBar), findsOneWidget);
         expect(find.byType(NavigationRail), findsNothing);
         expect(find.byType(TbIcon), findsWidgets);
+        expect(NavigationPage.destinations, hasLength(5));
 
         await tester.pumpWidget(
           ProviderScope(
@@ -125,7 +126,7 @@ void main() {
     });
 
     testWidgets(
-      'StatefulShellRoute switches tabs, shows Demo badges, and returns to Home on back',
+      'StatefulShellRoute switches Home, Alarms, Devices, OTA, and More tabs and returns to Home on back',
       (WidgetTester tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1.0;
@@ -148,6 +149,8 @@ void main() {
         expect(find.byType(Badge), findsWidgets);
 
         // Labels only show on the selected tab, so tap by tooltip.
+        expect(find.byTooltip('OTA'), findsOneWidget);
+
         await tester.tap(find.byTooltip('Alarms'));
         await tester.pumpAndSettle();
         expect(find.text('Alarms'), findsWidgets);
@@ -155,6 +158,16 @@ void main() {
         await tester.tap(find.byTooltip('Devices'));
         await tester.pumpAndSettle();
         expect(find.text('Devices'), findsWidgets);
+
+        await tester.tap(find.byTooltip('OTA'));
+        await tester.pumpAndSettle();
+        expect(find.text('OTA Packages'), findsOneWidget);
+        expect(
+          tester
+              .widget<TbFloatingNavBar>(find.byType(TbFloatingNavBar))
+              .selectedIndex,
+          3,
+        );
 
         await tester.tap(find.byTooltip('More'));
         await tester.pumpAndSettle();

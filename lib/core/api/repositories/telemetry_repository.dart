@@ -283,9 +283,19 @@ final class DemoTelemetryRepository implements TelemetryRepository {
     TbTsHistoryQuery query, {
     CancelToken? cancelToken,
   }) async {
-    final keys = query.keys.isNotEmpty
-        ? query.keys
-        : const ['temperature', 'humidity'];
+    List<String> keys = query.keys;
+    if (keys.isEmpty) {
+      final dev = _devices.where((d) => d.id == query.entityId.id).firstOrNull;
+      if (dev != null && dev.telemetry.isNotEmpty) {
+        keys = dev.telemetry.entries
+            .where((e) => RegExp(r'-?\d+(?:\.\d+)?').hasMatch(e.value))
+            .map((e) => e.key)
+            .toList(growable: false);
+      }
+      if (keys.isEmpty) {
+        keys = const ['temperature', 'humidity'];
+      }
+    }
     return buildDemoTelemetryHistory(
       keys: keys,
       startTs: query.startTs,

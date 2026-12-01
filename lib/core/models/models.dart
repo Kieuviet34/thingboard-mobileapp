@@ -7,6 +7,7 @@ export 'dashboard_models.dart';
 export 'device_models.dart';
 export 'entity_id.dart';
 export 'notification_models.dart';
+export 'ota_models.dart';
 export 'pagination.dart';
 export 'tb_failure.dart';
 export 'telemetry_models.dart';

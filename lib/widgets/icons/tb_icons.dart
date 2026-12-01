@@ -74,6 +74,8 @@ abstract final class TbIcons {
       return TbIconKind.gpsTracker;
     }
     if (normalized.contains('water') ||
+        normalized.contains('flood') ||
+        normalized.contains('level') ||
         normalized.contains('leak') ||
         normalized.contains('flow')) {
       return TbIconKind.waterSensor;
@@ -91,16 +93,39 @@ abstract final class TbIcons {
 
   static TbIconKind kindForTelemetryKey(String key) {
     final k = key.toLowerCase();
+    if (k.contains('fw') || k.contains('firmware') || k.contains('software')) {
+      return TbIconKind.navOta;
+    }
     if (k.contains('temp')) return TbIconKind.temperature;
-    if (k.contains('humid')) return TbIconKind.humidity;
-    if (k.contains('volt') || k.contains('power') || k.contains('watt')) {
-      return TbIconKind.voltagePower;
+    if (k.contains('humid') || k.contains('rain') || k.contains('precip')) {
+      return TbIconKind.humidity;
+    }
+    if (k.contains('level') || k.contains('depth') || k.contains('rising')) {
+      return TbIconKind.waterSensor;
+    }
+    if (k.contains('flow') || k.contains('water') || k.contains('pressure')) {
+      return TbIconKind.flowRate;
+    }
+    if (k.contains('batt') || k.contains('vbat') || k.contains('soc')) {
+      return TbIconKind.battery;
     }
     if (k.contains('rssi') || k.contains('signal') || k.contains('wifi')) {
       return TbIconKind.signalRssi;
     }
-    if (k.contains('batt')) return TbIconKind.battery;
-    if (k.contains('flow') || k.contains('water')) return TbIconKind.flowRate;
+    if (k.contains('volt') ||
+        k.contains('power') ||
+        k.contains('watt') ||
+        k.contains('current') ||
+        k.contains('energy')) {
+      return TbIconKind.voltagePower;
+    }
+    if (k.contains('lat') ||
+        k.contains('lon') ||
+        k.contains('lng') ||
+        k.contains('speed') ||
+        k.contains('gps')) {
+      return TbIconKind.gpsTracker;
+    }
     return TbIconKind.sensorNode;
   }
 

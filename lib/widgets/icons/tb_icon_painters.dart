@@ -8,6 +8,7 @@ enum TbIconKind {
   navHome,
   navAlarms,
   navDevices,
+  navOta,
   navMore,
 
   // IoT entities & modules
@@ -92,6 +93,8 @@ class TbIconPainter extends CustomPainter {
         _paintNavAlarms(canvas, stroke, fill, softFill);
       case TbIconKind.navDevices:
         _paintNavDevices(canvas, stroke, fill, softFill);
+      case TbIconKind.navOta:
+        _paintNavOta(canvas, stroke, fill, softFill);
       case TbIconKind.navMore:
         _paintNavMore(canvas, stroke, fill, softFill);
       case TbIconKind.sensorNode:
@@ -247,6 +250,35 @@ class TbIconPainter extends CustomPainter {
       canvas.drawLine(Offset(offset, 17.5), Offset(offset, 20.5), stroke);
       canvas.drawLine(Offset(3.5, offset), Offset(6.5, offset), stroke);
       canvas.drawLine(Offset(17.5, offset), Offset(20.5, offset), stroke);
+    }
+  }
+
+  void _paintNavOta(Canvas canvas, Paint stroke, Paint fill, Paint softFill) {
+    final pkg = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(5.0, 4.5, 14.0, 15.0),
+      const Radius.circular(2.8),
+    );
+    if (filled) {
+      canvas.drawRRect(pkg, softFill);
+    }
+    canvas.drawRRect(pkg, stroke);
+    // Side IC pins
+    for (final y in const [9.2, 14.8]) {
+      canvas.drawLine(Offset(3.0, y), Offset(5.0, y), stroke);
+      canvas.drawLine(Offset(19.0, y), Offset(21.0, y), stroke);
+    }
+    // Downward OTA firmware arrow + flash baseline
+    canvas.drawLine(const Offset(12.0, 7.8), const Offset(12.0, 14.2), stroke);
+    canvas.drawPath(
+      Path()
+        ..moveTo(9.4, 11.8)
+        ..lineTo(12.0, 14.5)
+        ..lineTo(14.6, 11.8),
+      stroke,
+    );
+    canvas.drawLine(const Offset(8.8, 16.8), const Offset(15.2, 16.8), stroke);
+    if (filled) {
+      canvas.drawCircle(const Offset(16.2, 7.2), 1.15, fill);
     }
   }
 

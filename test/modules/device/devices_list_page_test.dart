@@ -185,6 +185,12 @@ class _ControlledDevicesListRepo implements DeviceRepository {
   }) async {
     return const TbClaimResult(response: 'SUCCESS');
   }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  }) async => getDeviceInfo(deviceId);
 }
 
 /// A complete live snapshot where every listed device has the given active flag.

@@ -112,6 +112,14 @@ class _ControlledDeviceRepo implements DeviceRepository {
   }) async {
     return const TbClaimResult(response: 'SUCCESS');
   }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  }) async {
+    throw UnimplementedError();
+  }
 }
 
 void main() {

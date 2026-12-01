@@ -99,16 +99,7 @@ class _MockAlarmRepository implements AlarmRepository {
           !filter.severityList.contains(a.severity)) {
         return false;
       }
-      if (filter.statusList.isNotEmpty) {
-        var match = false;
-        for (final st in filter.statusList) {
-          if (st == AlarmSearchStatus.active && !a.cleared) match = true;
-          if (st == AlarmSearchStatus.cleared && a.cleared) match = true;
-          if (st == AlarmSearchStatus.ack && a.acknowledged) match = true;
-          if (st == AlarmSearchStatus.unack && !a.acknowledged) match = true;
-        }
-        if (!match) return false;
-      }
+      if (!filter.matchesStatus(a)) return false;
       return true;
     }).toList();
 

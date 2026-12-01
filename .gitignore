@@ -49,3 +49,6 @@ app.*.map.json
 
 # SkillForge: chỉ mục công cụ của từng máy, không commit
 .skillforge/TOOLS.md
+
+# Local credentials, never commit
+account.txt

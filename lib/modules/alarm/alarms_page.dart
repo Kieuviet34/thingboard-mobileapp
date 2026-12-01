@@ -61,11 +61,16 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
     super.dispose();
   }
 
+  /// Originator pages ignore the Alarms chips; the main page follows them.
+  TbAlarmFilter get _listFilter => widget.originatorId != null
+      ? TbAlarmFilter(originatorId: widget.originatorId)
+      : ref.read(alarmFilterProvider);
+
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
     if (isNearBottom(pos)) {
-      ref.read(alarmsListProvider(widget.originatorId).notifier).loadNextPage();
+      ref.read(alarmsListProvider(_listFilter).notifier).loadNextPage();
     }
   }
 
@@ -101,7 +106,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
   Future<void> _quickAck(String alarmId) async {
     try {
       await ref
-          .read(alarmsListProvider(widget.originatorId).notifier)
+          .read(alarmsListProvider(_listFilter).notifier)
           .acknowledge(alarmId);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -118,9 +123,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
 
   Future<void> _quickClear(String alarmId) async {
     try {
-      await ref
-          .read(alarmsListProvider(widget.originatorId).notifier)
-          .clear(alarmId);
+      await ref.read(alarmsListProvider(_listFilter).notifier).clear(alarmId);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -146,7 +149,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
   @override
   Widget build(BuildContext context) {
     final filter = ref.watch(alarmFilterProvider);
-    final alarmsAsync = ref.watch(alarmsListProvider(widget.originatorId));
+    final alarmsAsync = ref.watch(alarmsListProvider(_listFilter));
     final width = MediaQuery.sizeOf(context).width;
     final useTwoPane = width >= DesignTokens.mediumMaxWidth;
     final scheme = Theme.of(context).colorScheme;
@@ -283,12 +286,39 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
             onAction: is403
                 ? null
                 : () => ref
-                      .read(alarmsListProvider(widget.originatorId).notifier)
+                      .read(alarmsListProvider(_listFilter).notifier)
                       .refresh(),
           ),
         );
       },
       data: (paged) {
+        if (paged.items.isEmpty && paged.hasNext) {
+          // A filtered page can be empty while later pages still match.
+          if (paged.loadMoreError == null) {
+            if (!paged.isLoadingMore) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                ref
+                    .read(alarmsListProvider(_listFilter).notifier)
+                    .loadNextPage();
+              });
+            }
+            return wrapWithFilters(
+              const Center(child: CircularProgressIndicator()),
+            );
+          }
+          return wrapWithFilters(
+            TbEmptyState(
+              icon: TbIconKind.statusCleared,
+              title: 'No alarms',
+              isError: true,
+              actionLabel: 'Retry',
+              onAction: () => ref
+                  .read(alarmsListProvider(_listFilter).notifier)
+                  .loadNextPage(),
+            ),
+          );
+        }
         if (paged.items.isEmpty) {
           return wrapWithFilters(
             TbEmptyState(
@@ -301,7 +331,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
               onAction: hasFilters
                   ? _clearAllFilters
                   : () => ref
-                        .read(alarmsListProvider(widget.originatorId).notifier)
+                        .read(alarmsListProvider(_listFilter).notifier)
                         .refresh(),
             ),
           );
@@ -315,9 +345,8 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
             : _selectedAlarmId;
 
         final listView = RefreshIndicator(
-          onRefresh: () => ref
-              .read(alarmsListProvider(widget.originatorId).notifier)
-              .refresh(),
+          onRefresh: () =>
+              ref.read(alarmsListProvider(_listFilter).notifier).refresh(),
           child: ListView.builder(
             controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(),
@@ -338,11 +367,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
                     child: paged.loadMoreError != null
                         ? TextButton(
                             onPressed: () => ref
-                                .read(
-                                  alarmsListProvider(
-                                    widget.originatorId,
-                                  ).notifier,
-                                )
+                                .read(alarmsListProvider(_listFilter).notifier)
                                 .loadNextPage(),
                             child: const Text('Retry loading more'),
                           )

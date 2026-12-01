@@ -64,6 +64,7 @@ class _MockAlarmRepository implements AlarmRepository {
 
   Completer<PageData<TbAlarmInfo>>? completer;
   bool shouldThrow = false;
+  Future<PageData<TbAlarmInfo>> Function(PageQuery query)? pageOverride;
   final List<TbAlarmInfo> items;
   final List<String> ackCalls = [];
   final List<String> clearCalls = [];
@@ -78,6 +79,7 @@ class _MockAlarmRepository implements AlarmRepository {
   }) async {
     queries.add(query);
     filters.add(filter);
+    if (pageOverride != null) return pageOverride!(query);
     if (completer != null) return completer!.future;
     if (shouldThrow) {
       throw const TbFailure(
@@ -434,6 +436,69 @@ void main() {
 
         expect(repo.clearCalls, contains('alarm-1'));
         expect(find.text('Alarm cleared'), findsOneWidget);
+      },
+    );
+
+    testWidgets('acking a row under the Unack filter removes it', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      final unack = find.byKey(const Key('alarm-status-chip-UNACK'));
+      await tester.ensureVisible(unack);
+      await tester.tap(unack);
+      await tester.pumpAndSettle();
+      expect(find.text('High Temperature'), findsOneWidget);
+      expect(find.text('Low Battery'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('quick-ack-alarm-1')));
+      await tester.pumpAndSettle();
+
+      expect(repo.ackCalls, contains('alarm-1'));
+      expect(find.text('High Temperature'), findsNothing);
+    });
+
+    testWidgets(
+      'empty filtered page with a failing next page does not loop and Retry reaches the match',
+      (WidgetTester tester) async {
+        var page1Calls = 0;
+        repo.pageOverride = (query) async {
+          if (query.page == 0) {
+            return const PageData<TbAlarmInfo>(
+              data: [],
+              totalPages: 2,
+              totalElements: 0,
+              hasNext: true,
+            );
+          }
+          if (++page1Calls == 1) {
+            throw const TbFailure(
+              type: TbFailureType.networkUnavailable,
+              message: 'Network error occurred',
+            );
+          }
+          return PageData<TbAlarmInfo>(
+            data: [repo.items.first],
+            totalPages: 2,
+            totalElements: 1,
+            hasNext: false,
+          );
+        };
+
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        expect(repo.queries.map((q) => q.page), [0, 1]);
+        expect(page1Calls, 1);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.text('High Temperature'), findsNothing);
+
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+
+        expect(repo.queries.map((q) => q.page), [0, 1, 1]);
+        expect(find.text('High Temperature'), findsOneWidget);
       },
     );
 

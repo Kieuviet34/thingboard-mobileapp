@@ -190,7 +190,13 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
       case _DeviceSection.rpc:
         ref.invalidate(persistentRpcsProvider(widget.deviceId));
       case _DeviceSection.alarms:
-        await ref.read(alarmsListProvider(_entityId).notifier).refresh();
+        await ref
+            .read(
+              alarmsListProvider(
+                TbAlarmFilter(originatorId: _entityId),
+              ).notifier,
+            )
+            .refresh();
       case _DeviceSection.history:
         await _loadHistory();
       case _DeviceSection.info:
@@ -2838,12 +2844,17 @@ class _DeviceAlarmsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final alarmsAsync = ref.watch(alarmsListProvider(entityId));
+    final alarmsAsync = ref.watch(
+      alarmsListProvider(TbAlarmFilter(originatorId: entityId)),
+    );
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
-    Future<void> refreshAlarms() =>
-        ref.read(alarmsListProvider(entityId).notifier).refresh();
+    Future<void> refreshAlarms() => ref
+        .read(
+          alarmsListProvider(TbAlarmFilter(originatorId: entityId)).notifier,
+        )
+        .refresh();
 
     return alarmsAsync.when(
       loading: () => SingleChildScrollView(
@@ -2935,12 +2946,20 @@ class _DeviceAlarmsSection extends ConsumerWidget {
                           onAck: alarm.acknowledged
                               ? null
                               : () => ref
-                                    .read(alarmsListProvider(entityId).notifier)
+                                    .read(
+                                      alarmsListProvider(
+                                        TbAlarmFilter(originatorId: entityId),
+                                      ).notifier,
+                                    )
                                     .acknowledge(alarm.id),
                           onClear: alarm.cleared
                               ? null
                               : () => ref
-                                    .read(alarmsListProvider(entityId).notifier)
+                                    .read(
+                                      alarmsListProvider(
+                                        TbAlarmFilter(originatorId: entityId),
+                                      ).notifier,
+                                    )
                                     .clear(alarm.id),
                         ),
                       ],

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
@@ -29,6 +31,14 @@ class _FakeNotificationRepo implements NotificationRepository {
 
   List<TbNotification> items;
   TbFailure? throwFailure;
+  TbFailure? markFailure;
+  TbFailure? deleteFailure;
+  TbFailure? markAllFailure;
+  Completer<void>? deleteGate;
+  Completer<void>? markGate;
+  // One-shot: the next getNotifications answers with what it saw at call time,
+  // but only after this completes.
+  Completer<void>? getGate;
   int markAsReadCalls = 0;
   int markAllAsReadCalls = 0;
   int deleteCalls = 0;
@@ -40,12 +50,15 @@ class _FakeNotificationRepo implements NotificationRepository {
     CancelToken? cancelToken,
   }) async {
     if (throwFailure != null) throw throwFailure!;
+    final gate = getGate;
+    getGate = null;
 
     final filtered = items.where((n) {
       if (unreadOnly && n.isRead) return false;
       return true;
     }).toList();
 
+    await gate?.future;
     return PageData<TbNotification>(
       data: filtered,
       totalPages: 1,
@@ -60,6 +73,8 @@ class _FakeNotificationRepo implements NotificationRepository {
   @override
   Future<void> markAsRead(String notificationId) async {
     markAsReadCalls++;
+    await markGate?.future;
+    if (markFailure != null) throw markFailure!;
     final idx = items.indexWhere((n) => n.id == notificationId);
     if (idx != -1) {
       items[idx] = items[idx].copyWith(isRead: true);
@@ -69,12 +84,15 @@ class _FakeNotificationRepo implements NotificationRepository {
   @override
   Future<void> markAllAsRead() async {
     markAllAsReadCalls++;
+    if (markAllFailure != null) throw markAllFailure!;
     items = [for (final n in items) n.copyWith(isRead: true)];
   }
 
   @override
   Future<void> deleteNotification(String notificationId) async {
     deleteCalls++;
+    await deleteGate?.future;
+    if (deleteFailure != null) throw deleteFailure!;
     items.removeWhere((n) => n.id == notificationId);
   }
 
@@ -109,6 +127,32 @@ final _sampleNotifications = [
     text: 'Upgrades planned for Sunday at midnight',
     createdTime: 1700000100000,
     isRead: true,
+  ),
+];
+
+const _busy = TbFailure(
+  type: TbFailureType.serverError,
+  message: 'Server busy',
+);
+const _denied = TbFailure(
+  type: TbFailureType.permissionDenied,
+  message: 'Not allowed',
+);
+
+List<TbNotification> _twoUnread() => [
+  const TbNotification(
+    id: 'a',
+    subject: 'Alpha',
+    text: '',
+    createdTime: 1700000100000,
+    isRead: false,
+  ),
+  const TbNotification(
+    id: 'b',
+    subject: 'Bravo',
+    text: '',
+    createdTime: 1700000000000,
+    isRead: false,
   ),
 ];
 
@@ -229,6 +273,276 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.markAsReadCalls, 1);
+    });
+
+    testWidgets('marking a row read on the Unread tab removes it', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(
+        initial: List.of(_sampleNotifications),
+      );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unread'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Critical: Inverter Offline'), findsNothing);
+      expect(find.text('No unread notifications'), findsOneWidget);
+    });
+
+    testWidgets('a row marked read on All shows under Read', (tester) async {
+      final repo = _FakeNotificationRepo(
+        initial: List.of(_sampleNotifications),
+      );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Read'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Critical: Inverter Offline'), findsOneWidget);
+      expect(find.text('System Maintenance Scheduled'), findsOneWidget);
+    });
+
+    testWidgets('a failed mark-read keeps the row unread and says why', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..markFailure = const TbFailure(
+          type: TbFailureType.serverError,
+          message: 'Server busy',
+        );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Server busy'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('notification-unread-n-1')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a failed mark-read on the Unread tab brings the row back', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..markFailure = _busy;
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unread'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Server busy'), findsOneWidget);
+      expect(find.text('Critical: Inverter Offline'), findsOneWidget);
+    });
+
+    testWidgets('a failed selection mark-read says why', (tester) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..markFailure = _busy;
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Mark selected as read'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Server busy'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('notification-unread-n-1')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('selection mark-read skips rows that are already read', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(
+        initial: List.of(_sampleNotifications),
+      );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('System Maintenance Scheduled'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Mark selected as read'));
+      await tester.pumpAndSettle();
+
+      expect(repo.markAsReadCalls, 1);
+    });
+
+    testWidgets('a failed selection delete says why and keeps the row', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..deleteFailure = _denied;
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Critical: Inverter Offline'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Delete selected'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Not allowed'), findsOneWidget);
+      expect(find.text('Critical: Inverter Offline'), findsOneWidget);
+    });
+
+    testWidgets('a failed mark-all says why', (tester) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..markAllFailure = _busy;
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Mark all as read'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Server busy'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('notification-unread-n-1')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a failed delete of A does not undo a read B', (tester) async {
+      final repo = _FakeNotificationRepo(initial: _twoUnread())
+        ..deleteGate = Completer<void>();
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.fling(find.text('Alpha'), const Offset(-600, 0), 2000);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bravo'));
+      await tester.pumpAndSettle();
+
+      repo.deleteFailure = _denied;
+      repo.deleteGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.byKey(const ValueKey('notification-unread-b')), findsNothing);
+    });
+
+    testWidgets('a late recovery read does not overwrite a later success', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: _twoUnread())
+        ..deleteGate = Completer<void>();
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.fling(find.text('Alpha'), const Offset(-600, 0), 2000);
+      await tester.pumpAndSettle();
+      repo.markGate = Completer<void>();
+      await tester.tap(find.text('Bravo'));
+      await tester.pump();
+
+      // A fails; its recovery read is held, and sees B still unread.
+      final oldGet = repo.getGate = Completer<void>();
+      repo.deleteFailure = _denied;
+      repo.deleteGate!.complete();
+      await tester.pump();
+      await tester.pump();
+
+      // B succeeds and re-reads; then the old read arrives.
+      repo.markGate!.complete();
+      await tester.pumpAndSettle();
+      oldGet.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.byKey(const ValueKey('notification-unread-b')), findsNothing);
+    });
+
+    testWidgets('a mark-read that fails after mark-all leaves the row read', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..markGate = Completer<void>();
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Critical: Inverter Offline'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Mark all as read'));
+      await tester.pumpAndSettle();
+
+      repo.markFailure = _busy;
+      repo.markGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Server busy'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('notification-unread-n-1')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('swipe delete removes the row before the server answers', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..deleteGate = Completer<void>();
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.fling(
+        find.text('Critical: Inverter Offline'),
+        const Offset(-600, 0),
+        2000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Critical: Inverter Offline'), findsNothing);
+
+      repo.deleteGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Critical: Inverter Offline'), findsNothing);
+    });
+
+    testWidgets('a failed swipe delete brings the row back and says why', (
+      tester,
+    ) async {
+      final repo = _FakeNotificationRepo(initial: List.of(_sampleNotifications))
+        ..deleteFailure = const TbFailure(
+          type: TbFailureType.permissionDenied,
+          message: 'Not allowed',
+        );
+      await tester.pumpWidget(buildApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      await tester.fling(
+        find.text('Critical: Inverter Offline'),
+        const Offset(-600, 0),
+        2000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Not allowed'), findsOneWidget);
+      expect(find.text('Critical: Inverter Offline'), findsOneWidget);
     });
 
     testWidgets('multi-select mode allows selecting and deleting items', (

@@ -76,7 +76,7 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
     setState(() => _mutating = true);
     try {
       await action();
-      ref.invalidate(alarmsListProvider(null));
+      ref.invalidate(alarmsListProvider);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -110,7 +110,7 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
       await ref
           .read(alarmDetailsProvider(widget.id).notifier)
           .assign(picked.unassign ? null : picked.user);
-      ref.invalidate(alarmsListProvider(null));
+      ref.invalidate(alarmsListProvider);
       if (!mounted) return;
       final label = picked.unassign
           ? 'Alarm unassigned'

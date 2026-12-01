@@ -12,6 +12,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/device_controller
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
+import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
@@ -49,7 +50,7 @@ class HomePage extends ConsumerWidget {
   Future<void> _refreshAll(WidgetRef ref) async {
     ref.invalidate(homeDashboardProvider);
     ref.invalidate(userDashboardsInfoProvider);
-    ref.invalidate(alarmsListProvider(null));
+    ref.invalidate(alarmsListProvider(const TbAlarmFilter()));
     ref.invalidate(deviceProfilesListProvider);
     ref.invalidate(deviceProfileCountsProvider);
     ref.invalidate(sensorMapControllerProvider);
@@ -64,7 +65,7 @@ class HomePage extends ConsumerWidget {
     final dashboardsAsync = ref.watch(dashboardsListProvider(null));
     final homeInfo = ref.watch(homeDashboardProvider).valueOrNull;
     final userDashInfo = ref.watch(userDashboardsInfoProvider).valueOrNull;
-    final alarmsAsync = ref.watch(alarmsListProvider(null));
+    final alarmsAsync = ref.watch(alarmsListProvider(const TbAlarmFilter()));
     final profilesAsync = ref.watch(liveDeviceProfilesProvider);
     final hasTopAlarm = ref.watch(
       alarmNotificationControllerProvider.select(

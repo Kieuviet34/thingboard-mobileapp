@@ -730,6 +730,43 @@ void main() {
       },
     );
 
+    test('AlarmRepository v1 fallback combines status axes with AND', () async {
+      final repo = RestAlarmRepository(client: client);
+      adapter.enqueue(
+        'GET',
+        '/api/v2/alarms',
+        (_) => MockDioAdapter.jsonResponse({'status': 404}, statusCode: 404),
+      );
+      adapter.on('GET', '/api/alarms', (_) {
+        Map<String, dynamic> alarm(String id, bool ack, bool cleared) => {
+          'id': {'entityType': 'ALARM', 'id': id},
+          'type': id,
+          'severity': 'CRITICAL',
+          'acknowledged': ack,
+          'cleared': cleared,
+          'createdTime': 1000,
+        };
+        return MockDioAdapter.jsonResponse({
+          'data': [
+            alarm('active-unack', false, false),
+            alarm('active-ack', true, false),
+            alarm('cleared-unack', false, true),
+          ],
+          'totalPages': 1,
+          'totalElements': 3,
+          'hasNext': false,
+        });
+      });
+
+      final alarms = await repo.getAlarms(
+        const PageQuery(),
+        const TbAlarmFilter(
+          statusList: {AlarmSearchStatus.active, AlarmSearchStatus.unack},
+        ),
+      );
+      expect(alarms.data.map((a) => a.type), ['active-unack']);
+    });
+
     test(
       'AssetRepository falls back from PE 4.4 /api/relations/info/from/* to query-param /api/relations/info on 404',
       () async {

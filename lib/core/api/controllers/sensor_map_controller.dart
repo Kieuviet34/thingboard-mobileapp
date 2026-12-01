@@ -170,7 +170,9 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     final telemetryRepo = ref.watch(telemetryRepositoryProvider);
     List<TbAlarmInfo> activeAlarms = const [];
     try {
-      final alarmsState = await ref.watch(alarmsListProvider(null).future);
+      final alarmsState = await ref.watch(
+        alarmsListProvider(const TbAlarmFilter()).future,
+      );
       activeAlarms = alarmsState.items
           .where((a) => a.isActive)
           .toList(growable: false);

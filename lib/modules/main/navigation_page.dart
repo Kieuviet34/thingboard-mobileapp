@@ -5,6 +5,7 @@ import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/modules/main/model/main_navigation_item.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
@@ -110,7 +111,9 @@ class NavigationPage extends ConsumerWidget {
         navigationShell?.currentIndex ?? _indexForLocation(location);
 
     final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
-    final alarmsState = ref.watch(alarmsListProvider(null)).valueOrNull;
+    final alarmsState = ref
+        .watch(alarmsListProvider(const TbAlarmFilter()))
+        .valueOrNull;
     final activeAlarmCount =
         alarmsState?.items.where((a) => !a.cleared).length ?? 0;
     final unreadNotifications = mode == SessionMode.demo

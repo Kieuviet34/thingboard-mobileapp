@@ -10,6 +10,7 @@ import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
+import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/asset_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
@@ -421,13 +422,17 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
   }
 
   Widget _buildAlarmsTab() {
-    final alarmsAsync = ref.watch(alarmsListProvider(_entityId));
+    final alarmsAsync = ref.watch(
+      alarmsListProvider(TbAlarmFilter(originatorId: _entityId)),
+    );
 
     return alarmsAsync.when(
       error: (e, _) => _bottomSafeState(
         _errorState(
           'Failed to load alarms',
-          () => ref.invalidate(alarmsListProvider(_entityId)),
+          () => ref.invalidate(
+            alarmsListProvider(TbAlarmFilter(originatorId: _entityId)),
+          ),
         ),
       ),
       loading: () => SingleChildScrollView(
@@ -486,7 +491,11 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
                                 TextButton(
                                   onPressed: () => ref
                                       .read(
-                                        alarmsListProvider(_entityId).notifier,
+                                        alarmsListProvider(
+                                          TbAlarmFilter(
+                                            originatorId: _entityId,
+                                          ),
+                                        ).notifier,
                                       )
                                       .acknowledge(alarm.id),
                                   child: const Text('Acknowledge'),
@@ -495,7 +504,11 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
                                 FilledButton.tonal(
                                   onPressed: () => ref
                                       .read(
-                                        alarmsListProvider(_entityId).notifier,
+                                        alarmsListProvider(
+                                          TbAlarmFilter(
+                                            originatorId: _entityId,
+                                          ),
+                                        ).notifier,
                                       )
                                       .clear(alarm.id),
                                   child: const Text('Clear'),
@@ -615,7 +628,9 @@ class _AssetHeaderCard extends ConsumerWidget {
     final metrics = ref
         .watch(entityLatestTelemetryProvider(entityId))
         .valueOrNull;
-    final alarms = ref.watch(alarmsListProvider(entityId)).valueOrNull;
+    final alarms = ref
+        .watch(alarmsListProvider(TbAlarmFilter(originatorId: entityId)))
+        .valueOrNull;
     final openAlarms = alarms?.items.where((a) => !a.cleared).length;
     final onColor = scheme.onPrimaryContainer;
 

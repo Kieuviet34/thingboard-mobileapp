@@ -5,7 +5,6 @@ import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
-import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 
@@ -24,29 +23,29 @@ final alarmFilterProvider = StateProvider.autoDispose<TbAlarmFilter>(
   (ref) => const TbAlarmFilter(),
 );
 
-/// Paginated alarms list controller with optimistic ack/clear/assign + rollback.
+/// Paginated alarms list controller with optimistic ack/clear/assign. A failed
+/// mutation invalidates the whole family so every list re-reads server truth.
+/// The family key is the filter (originator included), so only the Alarms page
+/// is affected by the status chips.
 class AlarmsNotifier
     extends
-        AutoDisposeFamilyAsyncNotifier<PagedListState<TbAlarmInfo>, EntityId?> {
+        AutoDisposeFamilyAsyncNotifier<
+          PagedListState<TbAlarmInfo>,
+          TbAlarmFilter
+        > {
   int _requestSeq = 0;
   CancelToken? _activeCancelToken;
 
   @override
-  Future<PagedListState<TbAlarmInfo>> build(EntityId? arg) async {
+  Future<PagedListState<TbAlarmInfo>> build(TbAlarmFilter arg) async {
     ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
-    final filter = arg != null
-        ? TbAlarmFilter(originatorId: arg)
-        : ref.watch(alarmFilterProvider);
-    return _fetchPage(page: 0, filter: filter, existing: const []);
+    return _fetchPage(page: 0, filter: arg, existing: const []);
   }
 
   Future<void> refresh() async {
-    final filter = arg != null
-        ? TbAlarmFilter(originatorId: arg)
-        : ref.read(alarmFilterProvider);
     state = const AsyncLoading<PagedListState<TbAlarmInfo>>();
     state = await AsyncValue.guard(
-      () => _fetchPage(page: 0, filter: filter, existing: const []),
+      () => _fetchPage(page: 0, filter: arg, existing: const []),
     );
   }
 
@@ -54,17 +53,13 @@ class AlarmsNotifier
     final current = state.valueOrNull;
     if (current == null || !current.hasNext || current.isLoadingMore) return;
 
-    final filter = arg != null
-        ? TbAlarmFilter(originatorId: arg)
-        : ref.read(alarmFilterProvider);
-
     state = AsyncData(
       current.copyWith(isLoadingMore: true, clearLoadMoreError: true),
     );
     try {
       final nextState = await _fetchPage(
         page: current.page + 1,
-        filter: filter,
+        filter: arg,
         existing: current.items,
       );
       state = AsyncData(nextState);
@@ -123,20 +118,23 @@ class AlarmsNotifier
       final confirmed = await remoteCall();
       final latest = state.valueOrNull;
       if (latest != null) {
+        final keep = arg.matchesStatus(confirmed);
         state = AsyncData(
           latest.copyWith(
             items: [
               for (final item in latest.items)
-                if (item.id == alarmId) confirmed else item,
+                if (item.id != alarmId) item else if (keep) confirmed,
             ],
+            totalElements: keep
+                ? latest.totalElements
+                : latest.totalElements - 1,
           ),
         );
       }
       ref.invalidate(alarmDetailsProvider(alarmId));
+      ref.invalidate(alarmsListProvider);
     } catch (_) {
-      if (previous != null) {
-        state = AsyncData(previous);
-      }
+      ref.invalidate(alarmsListProvider);
       rethrow;
     }
   }
@@ -179,7 +177,7 @@ class AlarmsNotifier
 }
 
 final alarmsListProvider = AsyncNotifierProvider.autoDispose
-    .family<AlarmsNotifier, PagedListState<TbAlarmInfo>, EntityId?>(
+    .family<AlarmsNotifier, PagedListState<TbAlarmInfo>, TbAlarmFilter>(
       AlarmsNotifier.new,
     );
 
@@ -227,7 +225,7 @@ class AlarmDetailsNotifier
       state = AsyncData(confirmed);
       ref.invalidate(alarmCommentsProvider(arg));
     } catch (_) {
-      if (prev != null) state = AsyncData(prev);
+      ref.invalidateSelf();
       rethrow;
     }
   }

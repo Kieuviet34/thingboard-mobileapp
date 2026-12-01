@@ -72,6 +72,21 @@ class TbAlarmFilter {
   final int? endTime;
   final EntityId? originatorId;
 
+  /// ThingsBoard reads `statusList` as (ACTIVE | CLEARED) AND (ACK | UNACK);
+  /// ANY, an empty set, or both chips of one axis leave that axis open.
+  bool matchesStatus(TbAlarmInfo a) {
+    if (statusList.isEmpty || statusList.contains(AlarmSearchStatus.any)) {
+      return true;
+    }
+    final active = statusList.contains(AlarmSearchStatus.active);
+    final cleared = statusList.contains(AlarmSearchStatus.cleared);
+    final ack = statusList.contains(AlarmSearchStatus.ack);
+    final unack = statusList.contains(AlarmSearchStatus.unack);
+    if (active != cleared && (active ? a.cleared : !a.cleared)) return false;
+    if (ack != unack && (ack ? !a.acknowledged : a.acknowledged)) return false;
+    return true;
+  }
+
   TbAlarmFilter copyWith({
     String? textSearch,
     bool clearTextSearch = false,

@@ -37,8 +37,21 @@ class NotificationsListNotifier
         unreadOnly: arg,
         cancelToken: cancelToken,
       );
-  Future<void> markAsRead(String notificationId) async {
-    await ref.read(notificationRepositoryProvider).markAsRead(notificationId);
+
+  /// Runs [call], then re-reads the whole family and the unread count whether
+  /// it worked or not: the server is the truth, and a late recovery read from
+  /// an earlier failure must not overwrite a later success. Errors rethrow.
+  // ponytail: reloads page 1 of every open list, patch in place if paging matters.
+  Future<void> _mutate(Future<void> Function() call) async {
+    try {
+      await call();
+    } finally {
+      ref.invalidate(notificationsListProvider);
+      ref.invalidate(unreadNotificationsCountProvider);
+    }
+  }
+
+  Future<void> markAsRead(String notificationId) {
     final current = state.valueOrNull;
     if (current != null) {
       final updated = [
@@ -51,27 +64,26 @@ class NotificationsListNotifier
         ),
       );
     }
-    ref.invalidate(notificationsListProvider(!arg));
-    ref.invalidate(unreadNotificationsCountProvider);
+    return _mutate(
+      () => ref.read(notificationRepositoryProvider).markAsRead(notificationId),
+    );
   }
 
-  Future<void> markAllAsRead() async {
+  Future<void> markAllAsRead() => _mutate(() async {
     await ref.read(notificationRepositoryProvider).markAllAsRead();
     final current = state.valueOrNull;
     if (current != null) {
-      final updated = arg
-          ? const <TbNotification>[]
-          : [for (final n in current.items) n.copyWith(isRead: true)];
-      state = AsyncData(current.copyWith(items: updated));
+      state = AsyncData(
+        current.copyWith(
+          items: arg
+              ? const <TbNotification>[]
+              : [for (final n in current.items) n.copyWith(isRead: true)],
+        ),
+      );
     }
-    ref.invalidate(notificationsListProvider(!arg));
-    ref.invalidate(unreadNotificationsCountProvider);
-  }
+  });
 
-  Future<void> deleteNotification(String notificationId) async {
-    await ref
-        .read(notificationRepositoryProvider)
-        .deleteNotification(notificationId);
+  Future<void> deleteNotification(String notificationId) {
     final current = state.valueOrNull;
     if (current != null) {
       state = AsyncData(
@@ -81,8 +93,11 @@ class NotificationsListNotifier
         ),
       );
     }
-    ref.invalidate(notificationsListProvider(!arg));
-    ref.invalidate(unreadNotificationsCountProvider);
+    return _mutate(
+      () => ref
+          .read(notificationRepositoryProvider)
+          .deleteNotification(notificationId),
+    );
   }
 }
 

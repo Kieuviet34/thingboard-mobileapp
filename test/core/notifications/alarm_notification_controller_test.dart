@@ -31,7 +31,7 @@ void main() {
         );
         addTearDown(container.dispose);
 
-        await container.read(alarmsListProvider(null).future);
+        await container.read(alarmsListProvider(const TbAlarmFilter()).future);
         final initial = await container.read(
           alarmNotificationControllerProvider.future,
         );
@@ -83,5 +83,28 @@ void main() {
         );
       },
     );
+
+    test('ignores the Alarms page status chips', () async {
+      final container = ProviderContainer(
+        overrides: [
+          serverConfigProvider.overrideWith(_DemoServerConfigController.new),
+          alarmNotificationGatewayProvider.overrideWithValue(
+            MemoryAlarmNotificationGateway(osPermissionGranted: false),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(alarmFilterProvider, (_, _) {});
+      container.read(alarmFilterProvider.notifier).state = const TbAlarmFilter(
+        statusList: {AlarmSearchStatus.cleared},
+      );
+
+      final state = await container.read(
+        alarmNotificationControllerProvider.future,
+      );
+
+      expect(state.topAlarm, isNotNull);
+      expect(state.topAlarm!.cleared, isFalse);
+    });
   });
 }

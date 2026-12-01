@@ -31,6 +31,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
   NotificationFilter _filter = NotificationFilter.all;
   bool get _unreadOnly => _filter == NotificationFilter.unread;
   final Set<String> _selectedIds = <String>{};
+  // Bumped when a swipe delete fails, so the restored row is a new Dismissible.
+  int _dismissEpoch = 0;
 
   bool get _isSelectionMode => _selectedIds.isNotEmpty;
 
@@ -72,22 +74,55 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
     });
   }
 
-  Future<void> _markSelectedAsRead() async {
-    final notifier = ref.read(notificationsListProvider(_unreadOnly).notifier);
-    final ids = _selectedIds.toList();
-    _clearSelection();
-    for (final id in ids) {
-      await notifier.markAsRead(id);
+  NotificationsListNotifier get _notifier =>
+      ref.read(notificationsListProvider(_unreadOnly).notifier);
+
+  /// Awaits [action]; on error shows why in a SnackBar. True when it worked.
+  Future<bool> _run(Future<void> Function() action) async {
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is TbFailure ? error.message : error.toString(),
+            ),
+          ),
+        );
+      }
+      return false;
     }
   }
 
+  Future<void> _markSelectedAsRead() async {
+    final unread = {
+      for (final n
+          in ref
+                  .read(notificationsListProvider(_unreadOnly))
+                  .valueOrNull
+                  ?.items ??
+              const <TbNotification>[])
+        if (!n.isRead) n.id,
+    };
+    final ids = _selectedIds.where(unread.contains).toList();
+    _clearSelection();
+    await _run(() async {
+      for (final id in ids) {
+        await _notifier.markAsRead(id);
+      }
+    });
+  }
+
   Future<void> _deleteSelected() async {
-    final notifier = ref.read(notificationsListProvider(_unreadOnly).notifier);
     final ids = _selectedIds.toList();
     _clearSelection();
-    for (final id in ids) {
-      await notifier.deleteNotification(id);
-    }
+    await _run(() async {
+      for (final id in ids) {
+        await _notifier.deleteNotification(id);
+      }
+    });
   }
 
   @override
@@ -148,9 +183,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                     minHeight: DesignTokens.minTouchTarget,
                   ),
                   icon: const Icon(Icons.done_all_rounded),
-                  onPressed: () => ref
-                      .read(notificationsListProvider(_unreadOnly).notifier)
-                      .markAllAsRead(),
+                  onPressed: () => _run(() => _notifier.markAllAsRead()),
                 ),
             ],
           );
@@ -390,7 +423,10 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                                     return TbStaggeredEntry(
                                       index: index,
                                       child: Dismissible(
-                                        key: ValueKey(notification.id),
+                                        key: ValueKey((
+                                          notification.id,
+                                          _dismissEpoch,
+                                        )),
                                         direction: DismissDirection.endToStart,
                                         background: Container(
                                           alignment: Alignment.centerRight,
@@ -407,16 +443,15 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                                             color: scheme.onError,
                                           ),
                                         ),
-                                        onDismissed: (_) {
-                                          ref
-                                              .read(
-                                                notificationsListProvider(
-                                                  _unreadOnly,
-                                                ).notifier,
-                                              )
-                                              .deleteNotification(
-                                                notification.id,
-                                              );
+                                        onDismissed: (_) async {
+                                          final ok = await _run(
+                                            () => _notifier.deleteNotification(
+                                              notification.id,
+                                            ),
+                                          );
+                                          if (!ok && mounted) {
+                                            setState(() => _dismissEpoch++);
+                                          }
                                         },
                                         child: _NotificationCard(
                                           notification: notification,
@@ -426,13 +461,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                                             if (_isSelectionMode) {
                                               _toggleSelection(notification.id);
                                             } else if (!notification.isRead) {
-                                              ref
-                                                  .read(
-                                                    notificationsListProvider(
-                                                      _unreadOnly,
-                                                    ).notifier,
-                                                  )
-                                                  .markAsRead(notification.id);
+                                              _run(
+                                                () => _notifier.markAsRead(
+                                                  notification.id,
+                                                ),
+                                              );
                                             }
                                           },
                                           onLongPress: () =>

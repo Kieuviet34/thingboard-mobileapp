@@ -42,24 +42,28 @@ void main() {
       () async {
         await container.read(authProvider.notifier).loginDemo();
 
-        final listState = await container.read(alarmsListProvider(null).future);
+        final listState = await container.read(
+          alarmsListProvider(const TbAlarmFilter()).future,
+        );
         expect(listState.items, isNotEmpty);
 
         final firstId = listState.items.first.id;
         await container
-            .read(alarmsListProvider(null).notifier)
+            .read(alarmsListProvider(const TbAlarmFilter()).notifier)
             .acknowledge(firstId);
-        final afterAck = container.read(alarmsListProvider(null)).requireValue;
+        final afterAck = container
+            .read(alarmsListProvider(const TbAlarmFilter()))
+            .requireValue;
         expect(
           afterAck.items.firstWhere((a) => a.id == firstId).acknowledged,
           isTrue,
         );
 
         await container
-            .read(alarmsListProvider(null).notifier)
+            .read(alarmsListProvider(const TbAlarmFilter()).notifier)
             .assign(firstId, null);
         final afterUnassign = container
-            .read(alarmsListProvider(null))
+            .read(alarmsListProvider(const TbAlarmFilter()))
             .requireValue;
         expect(
           afterUnassign.items.firstWhere((a) => a.id == firstId).assigneeName,
@@ -77,7 +81,7 @@ void main() {
     );
 
     test(
-      'Live mode alarm ack rolls back on 403 and guards stale refresh races',
+      'Live mode alarm ack re-reads server state on 403 and guards stale refresh races',
       () async {
         adapter.on('GET', '/api/v2/alarms', (opts) {
           final page = opts.queryParameters['page'] as int? ?? 0;
@@ -109,26 +113,23 @@ void main() {
           }, statusCode: 403),
         );
 
-        container.listen(alarmsListProvider(null), (_, _) {});
-        final initial = await container.read(alarmsListProvider(null).future);
+        container.listen(alarmsListProvider(const TbAlarmFilter()), (_, _) {});
+        final initial = await container.read(
+          alarmsListProvider(const TbAlarmFilter()).future,
+        );
         expect(initial.items.single.acknowledged, isFalse);
 
         await expectLater(
           container
-              .read(alarmsListProvider(null).notifier)
+              .read(alarmsListProvider(const TbAlarmFilter()).notifier)
               .acknowledge('alm-0'),
           throwsA(isA<TbFailure>()),
         );
-        // Rolled back to unacknowledged
-        expect(
-          container
-              .read(alarmsListProvider(null))
-              .requireValue
-              .items
-              .single
-              .acknowledged,
-          isFalse,
+        // The failed mutation invalidated the list; server truth is unacked.
+        final reread = await container.read(
+          alarmsListProvider(const TbAlarmFilter()).future,
         );
+        expect(reread.items.single.acknowledged, isFalse);
 
         // Stale page refresh race: loadNextPage delayed, refresh supersedes it
         final slowGate = Completer<void>();
@@ -173,20 +174,128 @@ void main() {
         });
 
         final loadMoreFuture = container
-            .read(alarmsListProvider(null).notifier)
+            .read(alarmsListProvider(const TbAlarmFilter()).notifier)
             .loadNextPage();
         // Deterministic: wait until the slow request actually hit the adapter,
         // so the FIFO queue is consumed in the intended order (no fixed sleep).
         await slowEntered.future.timeout(const Duration(seconds: 10));
-        await container.read(alarmsListProvider(null).notifier).refresh();
+        await container
+            .read(alarmsListProvider(const TbAlarmFilter()).notifier)
+            .refresh();
         slowGate.complete();
         await loadMoreFuture;
 
         final finalItems = container
-            .read(alarmsListProvider(null))
+            .read(alarmsListProvider(const TbAlarmFilter()))
             .requireValue
             .items;
         expect(finalItems.map((e) => e.id), ['fresh-page-0']);
+      },
+    );
+
+    test(
+      'Demo alarm lists with different filters stay independent but refresh together',
+      () async {
+        await container.read(authProvider.notifier).loginDemo();
+        const all = TbAlarmFilter();
+        const unack = TbAlarmFilter(statusList: {AlarmSearchStatus.unack});
+        final originator = TbAlarmFilter(
+          originatorId: EntityId(entityType: EntityType.device, id: 'dev-2'),
+        );
+        for (final f in [all, unack, originator]) {
+          container.listen(alarmsListProvider(f), (_, _) {});
+        }
+        final allBefore = await container.read(alarmsListProvider(all).future);
+        final unackBefore = await container.read(
+          alarmsListProvider(unack).future,
+        );
+        await container.read(alarmsListProvider(originator).future);
+        expect(unackBefore.items.every((a) => !a.acknowledged), isTrue);
+
+        // A chip change must not touch the unfiltered list.
+        var allUpdates = 0;
+        container.listen(alarmsListProvider(all), (_, _) => allUpdates++);
+        container.read(alarmFilterProvider.notifier).state = unack;
+        await Future<void>.delayed(Duration.zero);
+        expect(allUpdates, 0);
+
+        // Ack through the Unack list drops the row there and refreshes the rest.
+        final id = unackBefore.items.first.id;
+        await container
+            .read(alarmsListProvider(unack).notifier)
+            .acknowledge(id);
+        final unackAfter = await container.read(
+          alarmsListProvider(unack).future,
+        );
+        expect(unackAfter.items.any((a) => a.id == id), isFalse);
+        final allAfter = await container.read(alarmsListProvider(all).future);
+        expect(
+          allAfter.items.firstWhere((a) => a.id == id).acknowledged,
+          isTrue,
+        );
+        expect(allAfter.items.length, allBefore.items.length);
+        final originatorAfter = await container.read(
+          alarmsListProvider(originator).future,
+        );
+        expect(
+          originatorAfter.items.firstWhere((a) => a.id == id).acknowledged,
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'Live mode: Ack failing after Clear succeeded shows the server state',
+      () async {
+        var cleared = false;
+        Map<String, dynamic> alarm() => {
+          'id': {'entityType': 'ALARM', 'id': 'alm-0'},
+          'type': 'Overheat',
+          'severity': 'CRITICAL',
+          'acknowledged': false,
+          'cleared': cleared,
+          'createdTime': 1000,
+          'originatorName': 'Dev',
+        };
+        adapter.on(
+          'GET',
+          '/api/v2/alarms',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': [alarm()],
+            'totalPages': 1,
+            'totalElements': 1,
+            'hasNext': false,
+          }),
+        );
+        final ackGate = Completer<void>();
+        adapter.on('POST', '/api/alarm/alm-0/ack', (_) async {
+          await ackGate.future;
+          return MockDioAdapter.jsonResponse({
+            'status': 403,
+            'message': 'Forbidden',
+          }, statusCode: 403);
+        });
+        adapter.on('POST', '/api/alarm/alm-0/clear', (_) {
+          cleared = true;
+          return MockDioAdapter.jsonResponse(alarm());
+        });
+
+        const filter = TbAlarmFilter();
+        container.listen(alarmsListProvider(filter), (_, _) {});
+        await container.read(alarmsListProvider(filter).future);
+        final notifier = container.read(alarmsListProvider(filter).notifier);
+
+        final ack = notifier.acknowledge('alm-0');
+        final ackResult = expectLater(ack, throwsA(isA<TbFailure>()));
+        await notifier.clear('alm-0');
+        ackGate.complete();
+        await ackResult;
+
+        final row = (await container.read(
+          alarmsListProvider(filter).future,
+        )).items.single;
+        expect(row.cleared, isTrue);
+        expect(row.acknowledged, isFalse);
       },
     );
 

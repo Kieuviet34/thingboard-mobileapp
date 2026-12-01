@@ -16,6 +16,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/notification_cont
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
+import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/notification_repository.dart';
@@ -496,6 +497,41 @@ void main() {
         expect(find.text('DEVICE_DETAIL:dev-7'), findsOneWidget);
       },
     );
+
+    testWidgets('Alarms page status chips do not change Home alarm data', (
+      tester,
+    ) async {
+      usePhoneSurface(tester);
+      await tester.pumpWidget(
+        buildApp(
+          dashboardRepo: _ControlledDashboardRepo(),
+          disableAnimations: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('critical-alarm-banner')), findsOneWidget);
+      final hero = find.byKey(const Key('home-hero'));
+      int alarmCount() => tester
+          .widget<TbAnimatedNumber>(
+            find
+                .descendant(of: hero, matching: find.byType(TbAnimatedNumber))
+                .first,
+          )
+          .value;
+      final before = alarmCount();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(HomePage)),
+      );
+      container.listen(alarmFilterProvider, (_, _) {});
+      container.read(alarmFilterProvider.notifier).state = const TbAlarmFilter(
+        statusList: {AlarmSearchStatus.cleared},
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('critical-alarm-banner')), findsOneWidget);
+      expect(alarmCount(), before);
+    });
 
     testWidgets('shows empty state when no dashboards exist', (tester) async {
       final repo = _ControlledDashboardRepo(empty: true);

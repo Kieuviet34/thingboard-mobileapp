@@ -106,19 +106,7 @@ final class RestAlarmRepository implements AlarmRepository {
                 !filter.severityList.contains(a.severity)) {
               return false;
             }
-            if (filter.statusList.length > 1 &&
-                !filter.statusList.contains(AlarmSearchStatus.any)) {
-              final matchesStatus = filter.statusList.any(
-                (s) => switch (s) {
-                  AlarmSearchStatus.any => true,
-                  AlarmSearchStatus.active => a.isActive,
-                  AlarmSearchStatus.cleared => a.cleared,
-                  AlarmSearchStatus.ack => a.acknowledged,
-                  AlarmSearchStatus.unack => !a.acknowledged,
-                },
-              );
-              if (!matchesStatus) return false;
-            }
+            if (!filter.matchesStatus(a)) return false;
             return true;
           })
           .toList(growable: false);
@@ -300,19 +288,7 @@ final class DemoAlarmRepository implements AlarmRepository {
               !filter.severityList.contains(a.severity)) {
             return false;
           }
-          if (filter.statusList.isNotEmpty &&
-              !filter.statusList.contains(AlarmSearchStatus.any)) {
-            final matchesStatus = filter.statusList.any(
-              (s) => switch (s) {
-                AlarmSearchStatus.any => true,
-                AlarmSearchStatus.active => a.isActive,
-                AlarmSearchStatus.cleared => a.cleared,
-                AlarmSearchStatus.ack => a.acknowledged,
-                AlarmSearchStatus.unack => !a.acknowledged,
-              },
-            );
-            if (!matchesStatus) return false;
-          }
+          if (!filter.matchesStatus(a)) return false;
           return true;
         })
         .toList(growable: false);

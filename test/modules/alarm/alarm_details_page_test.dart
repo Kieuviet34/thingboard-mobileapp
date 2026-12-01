@@ -77,6 +77,7 @@ class _ControlledAlarmDetailsRepo implements AlarmRepository {
 
   Completer<TbAlarmInfo>? completer;
   bool shouldThrow = false;
+  TbFailure? ackFailure;
   TbAlarmInfo alarm;
   final List<TbAlarmComment> comments;
   final List<TbUserEmailInfo> assignees;
@@ -115,6 +116,7 @@ class _ControlledAlarmDetailsRepo implements AlarmRepository {
   @override
   Future<TbAlarmInfo> ackAlarm(String id) async {
     ackCalled = true;
+    if (ackFailure != null) throw ackFailure!;
     alarm = alarm.copyWith(acknowledged: true, ackTs: 1700000030000);
     return alarm;
   }
@@ -241,6 +243,37 @@ void main() {
     );
   }
 
+  test(
+    'failed acknowledge rethrows the TbFailure and re-reads server',
+    () async {
+      const failure = TbFailure(
+        type: TbFailureType.permissionDenied,
+        message: 'Not allowed',
+      );
+      repo.ackFailure = failure;
+      final container = ProviderContainer(overrides: buildOverrides());
+      addTearDown(container.dispose);
+      final sub = container.listen(
+        alarmDetailsProvider('alarm-detail-1'),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      await container.read(alarmDetailsProvider('alarm-detail-1').future);
+
+      await expectLater(
+        container
+            .read(alarmDetailsProvider('alarm-detail-1').notifier)
+            .acknowledge(),
+        throwsA(same(failure)),
+      );
+
+      final reread = await container.read(
+        alarmDetailsProvider('alarm-detail-1').future,
+      );
+      expect(reread.acknowledged, isFalse);
+    },
+  );
+
   group('AlarmDetailsPage Widget Tests', () {
     testWidgets('renders shimmer loader when fetching details', (
       WidgetTester tester,
@@ -316,6 +349,42 @@ void main() {
 
       expect(repo.ackCalled, isTrue);
       expect(find.text('Alarm acknowledged'), findsOneWidget);
+    });
+
+    testWidgets('Acknowledge refreshes every live alarms list instance', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AlarmDetailsPage)),
+      );
+      const all = TbAlarmFilter();
+      const unack = TbAlarmFilter(statusList: {AlarmSearchStatus.unack});
+      for (final f in [all, unack]) {
+        container.listen(alarmsListProvider(f), (_, _) {});
+        expect(
+          (await container.read(
+            alarmsListProvider(f).future,
+          )).items.single.acknowledged,
+          isFalse,
+        );
+      }
+
+      await tester.tap(find.byKey(const Key('alarm-ack-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm-acknowledge-button')));
+      await tester.pumpAndSettle();
+
+      for (final f in [all, unack]) {
+        expect(
+          (await container.read(
+            alarmsListProvider(f).future,
+          )).items.single.acknowledged,
+          isTrue,
+          reason: '$f',
+        );
+      }
     });
 
     testWidgets('confirms and executes Clear dialog', (

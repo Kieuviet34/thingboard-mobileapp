@@ -86,7 +86,9 @@ class AlarmNotificationController
     final notifRepo = ref.watch(notificationRepositoryProvider);
     List<TbAlarmInfo> allAlarms = const <TbAlarmInfo>[];
     try {
-      final alarmsPage = await ref.watch(alarmsListProvider(null).future);
+      final alarmsPage = await ref.watch(
+        alarmsListProvider(const TbAlarmFilter()).future,
+      );
       allAlarms = alarmsPage.items;
     } catch (_) {}
 
@@ -155,7 +157,10 @@ class AlarmNotificationController
     }
 
     final latestAlarms =
-        ref.read(alarmsListProvider(null)).valueOrNull?.items ??
+        ref
+            .read(alarmsListProvider(const TbAlarmFilter()))
+            .valueOrNull
+            ?.items ??
         prev?.activeUnacknowledgedAlarms ??
         const <TbAlarmInfo>[];
     final activeUnack = _prioritizeActiveUnacknowledged(latestAlarms);
@@ -222,7 +227,9 @@ class AlarmNotificationController
         ),
       );
     }
-    await ref.read(alarmsListProvider(null).notifier).acknowledge(alarmId);
+    await ref
+        .read(alarmsListProvider(const TbAlarmFilter()).notifier)
+        .acknowledge(alarmId);
   }
 }
 

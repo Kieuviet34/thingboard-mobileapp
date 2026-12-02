@@ -142,11 +142,10 @@ class LoginWidget extends HookConsumerWidget {
                           spacing: DesignTokens.spacing12,
                           children: [
                             Text(
-                              'LOGIN WITH',
+                              'Or log in with',
                               textAlign: TextAlign.center,
-                              style: textTheme.labelSmall?.copyWith(
+                              style: textTheme.labelMedium?.copyWith(
                                 color: scheme.onSurfaceVariant,
-                                letterSpacing: 0.6,
                               ),
                             ),
                             OAuthButtons(

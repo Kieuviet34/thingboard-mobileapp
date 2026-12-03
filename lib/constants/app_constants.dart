@@ -19,5 +19,23 @@ abstract final class ThingsboardAppConstants {
     'thingsboardAndroidAppSecret',
   );
 
+  static const mapTileProvider = String.fromEnvironment(
+    'mapTileProvider',
+    defaultValue: 'osm',
+  );
+
+  static const mapTileApiKey = String.fromEnvironment('mapTileApiKey');
+
+  static const mapCustomTileUrl = String.fromEnvironment('mapCustomTileUrl');
+
+  static const mapCustomDarkTileUrl = String.fromEnvironment(
+    'mapCustomDarkTileUrl',
+  );
+
+  static const mapUserAgentPackageName = String.fromEnvironment(
+    'mapUserAgentPackageName',
+    defaultValue: 'org.thingsboard.pe.app',
+  );
+
   static const ignoreRegionSelection = true;
 }

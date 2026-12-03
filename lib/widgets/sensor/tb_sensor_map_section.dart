@@ -7,17 +7,23 @@ import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/map_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
+import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_location_sheet.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 /// Interactive Sensor Map Command Center:
 /// - 4 Status Counter Cards (`Active`, `Alarm`, `Watch`, `Offline`)
 /// - Category filter chips + quick station search
-/// - `FlutterMap` with Carto Light/Dark street tiles + floating sensor value pins
+/// - `FlutterMap` with configurable tile API providers + live WebSocket pins
 /// - "Action required" priority station list
 class TbSensorMapSection extends ConsumerStatefulWidget {
   const TbSensorMapSection({
@@ -73,10 +79,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final mapAsync = ref.watch(sensorMapControllerProvider);
     final snapshot = mapAsync.valueOrNull;
 
-    if (snapshot == null) {
-      return const SizedBox.shrink();
-    }
-    if (snapshot.nodes.isEmpty) {
+    if (snapshot == null || snapshot.nodes.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -116,10 +119,15 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
         .toList(growable: false);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tileUrl = isDark
-        ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
-        : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
+    final mapConfig = ref.watch(mapConfigProvider);
+    final tileSpec = mapConfig.resolveTileLayer(isDark: isDark);
     final tileProviderFactory = ref.watch(tbMapTileProviderFactory);
+    final sessionMode = ref.watch(serverConfigProvider.select((s) => s.mode));
+    final wsState = ref.watch(wsConnectionStateProvider).valueOrNull;
+    final isLiveConnected =
+        sessionMode == SessionMode.live &&
+        (wsState == WsConnectionState.authenticated ||
+            snapshot.isLiveStreaming);
 
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
@@ -229,10 +237,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                     ),
                     children: [
                       TileLayer(
-                        urlTemplate: tileUrl,
-                        subdomains: const ['a', 'b', 'c', 'd'],
-                        userAgentPackageName:
-                            'com.example.thingsboard_democloud_app',
+                        urlTemplate: tileSpec.urlTemplate,
+                        subdomains: tileSpec.subdomains,
+                        userAgentPackageName: tileSpec.userAgentPackageName,
                         tileProvider: tileProviderFactory(),
                       ),
                       MarkerLayer(
@@ -302,6 +309,60 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                         ),
                       ),
                     ),
+                  // Top overlay: Live/Fallback pill on left + Map Provider / Recenter on right
+                  Positioned(
+                    left: DesignTokens.spacing8,
+                    right: DesignTokens.spacing8,
+                    top: DesignTokens.spacing8,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.topLeft,
+                            child: tileSpec.usingFallback
+                                ? TbStatusBadge(
+                                    key: const Key('sensor-map-fallback-badge'),
+                                    label: 'NO KEY',
+                                    icon: TbIconKind.severityWarning,
+                                    tone: TbStatusTone.warning,
+                                    compact: true,
+                                  )
+                                : isLiveConnected
+                                ? const TbStatusBadge(
+                                    key: Key('sensor-map-live-badge'),
+                                    label: 'LIVE',
+                                    icon: TbIconKind.livePulse,
+                                    tone: TbStatusTone.online,
+                                    compact: true,
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                        const SizedBox(width: DesignTokens.spacing4),
+                        if (mappedFiltered.isNotEmpty) ...[
+                          _MapOverlayIconButton(
+                            key: const Key('sensor-map-recenter-btn'),
+                            tooltip: 'Fit sensors',
+                            icon: Icons.center_focus_strong_outlined,
+                            onPressed: () {
+                              _mapController.move(
+                                _computeCenter(mappedFiltered),
+                                12.6,
+                              );
+                            },
+                          ),
+                          const SizedBox(width: DesignTokens.spacing4),
+                        ],
+                        _MapOverlayIconButton(
+                          key: const Key('sensor-map-provider-btn'),
+                          tooltip: 'Map provider',
+                          icon: Icons.layers_outlined,
+                          onPressed: () => showTbMapConfigSheet(context),
+                        ),
+                      ],
+                    ),
+                  ),
                   // Map zoom controls (>= 48dp touch targets)
                   Positioned(
                     right: DesignTokens.spacing8,
@@ -329,31 +390,62 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                       ],
                     ),
                   ),
-                  if (snapshot.unmappedNodes.isNotEmpty &&
-                      mappedFiltered.isNotEmpty)
-                    Positioned(
-                      left: DesignTokens.spacing8,
-                      bottom: DesignTokens.spacing8,
-                      child: ActionChip(
-                        key: const Key('unmapped-sensors-chip'),
-                        avatar: Icon(
-                          Icons.add_location_alt_outlined,
-                          size: DesignTokens.iconXs,
-                          color: statusColors.warning,
+                  Positioned(
+                    left: DesignTokens.spacing8,
+                    bottom: DesignTokens.spacing8,
+                    right: DesignTokens.spacing64,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (snapshot.unmappedNodes.isNotEmpty &&
+                            mappedFiltered.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: DesignTokens.spacing4,
+                            ),
+                            child: ActionChip(
+                              key: const Key('unmapped-sensors-chip'),
+                              avatar: Icon(
+                                Icons.add_location_alt_outlined,
+                                size: DesignTokens.iconXs,
+                                color: statusColors.warning,
+                              ),
+                              label: Text(
+                                '${snapshot.unmappedNodes.length} unmapped',
+                              ),
+                              onPressed: () {
+                                final target = snapshot.unmappedNodes.first;
+                                showTbSensorLocationSheet(
+                                  context,
+                                  deviceId: target.device.id,
+                                  deviceName: target.device.name,
+                                );
+                              },
+                            ),
+                          ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: scheme.surface.withValues(alpha: 0.80),
+                            borderRadius: DesignTokens.borderRadiusSmall,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: DesignTokens.spacing4,
+                              vertical: DesignTokens.spacing2,
+                            ),
+                            child: Text(
+                              tileSpec.attributionLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ),
                         ),
-                        label: Text(
-                          '${snapshot.unmappedNodes.length} unmapped',
-                        ),
-                        onPressed: () {
-                          final target = snapshot.unmappedNodes.first;
-                          showTbSensorLocationSheet(
-                            context,
-                            deviceId: target.device.id,
-                            deviceName: target.device.name,
-                          );
-                        },
-                      ),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
@@ -613,6 +705,7 @@ class _SensorMapPin extends StatelessWidget {
   Widget build(BuildContext context) {
     final statusColors = TbStatusColors.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     final (bg, fg, icon) = switch (node.status) {
       SensorNodeStatus.alarm => (
@@ -636,6 +729,16 @@ class _SensorMapPin extends StatelessWidget {
         TbIconKind.livePulse,
       ),
     };
+
+    final valueText = Text(
+      node.badgeValue,
+      key: ValueKey<String>(node.badgeValue),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TbTextStyles.tabular(
+        textTheme.labelSmall ?? const TextStyle(),
+      ).copyWith(color: fg, fontWeight: FontWeight.w800),
+    );
 
     return Semantics(
       button: true,
@@ -676,14 +779,12 @@ class _SensorMapPin extends StatelessWidget {
                         TbIcon(icon, size: 12, color: fg),
                         const SizedBox(width: DesignTokens.spacing4),
                         Flexible(
-                          child: Text(
-                            node.badgeValue,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TbTextStyles.tabular(
-                              textTheme.labelSmall ?? const TextStyle(),
-                            ).copyWith(color: fg, fontWeight: FontWeight.w800),
-                          ),
+                          child: disableAnimations
+                              ? valueText
+                              : AnimatedSwitcher(
+                                  duration: DesignTokens.motionFast,
+                                  child: valueText,
+                                ),
                         ),
                       ],
                     ),
@@ -709,6 +810,7 @@ class _SensorMapPin extends StatelessWidget {
 
 class _MapOverlayIconButton extends StatelessWidget {
   const _MapOverlayIconButton({
+    super.key,
     required this.tooltip,
     required this.icon,
     required this.onPressed,

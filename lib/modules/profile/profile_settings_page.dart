@@ -6,6 +6,7 @@ import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/map_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/user_profile_controller.dart';
@@ -14,6 +15,7 @@ import 'package:thingsboard_democloud_app/core/models/notification_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/user_models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
@@ -31,6 +33,7 @@ class ProfileSettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profileAsync = ref.watch(userProfileControllerProvider);
     final serverConfig = ref.watch(serverConfigProvider);
+    final mapConfig = ref.watch(mapConfigProvider);
     final themeMode = ref.watch(themeModeProvider);
     final notifSettingsAsync = ref.watch(notificationSettingsProvider);
     final scheme = Theme.of(context).colorScheme;
@@ -210,6 +213,13 @@ class ProfileSettingsPage extends ConsumerWidget {
                             title: 'Display names',
                             subtitle: 'Rename telemetry keys',
                             onTap: () => context.push(AppRoutes.displayNames),
+                          ),
+                          _SettingsTile(
+                            icon: Icons.layers_outlined,
+                            tone: _TileTone.secondary,
+                            title: 'Map Provider & API',
+                            subtitle: mapConfig.summarySubtitle,
+                            onTap: () => showTbMapConfigSheet(context),
                           ),
                         ],
                       ),

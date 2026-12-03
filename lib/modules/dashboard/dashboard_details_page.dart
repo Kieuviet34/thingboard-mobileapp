@@ -17,6 +17,7 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_dashboard_map_card.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_simplified_telemetry_view.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -40,8 +41,8 @@ enum DashboardTimeWindow {
 }
 
 /// Live ThingsBoard dashboard viewer with simplified telemetry gauges,
-/// single readable trend chart, battery usage %, concise firmware state,
-/// time-window switching, fullscreen mode, and external browser handoff.
+/// OpenStreetMap live map card, single readable trend chart, battery usage %,
+/// concise firmware state, time-window switching, fullscreen mode, and browser handoff.
 class DashboardDetailsPage extends ConsumerStatefulWidget {
   const DashboardDetailsPage({
     super.key,
@@ -66,6 +67,15 @@ class DashboardDetailsPage extends ConsumerStatefulWidget {
 
 class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
   static final RegExp _numPattern = RegExp(r'-?\d+(?:\.\d+)?');
+  static const Set<String> _coordKeys = <String>{
+    'latitude',
+    'longitude',
+    'lat',
+    'lon',
+    'lng',
+    'xpos',
+    'ypos',
+  };
 
   bool _isFullscreen = false;
   DashboardTimeWindow _timeWindow = DashboardTimeWindow.h24;
@@ -305,10 +315,16 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                           .valueOrNull ??
                       const <TbAttributeEntry>[])
                 : const <TbAttributeEntry>[];
-            final mergedAttributes = <String, Object?>{
-              for (final a in sharedAttrs) a.key: a.value,
-              for (final a in serverAttrs) a.key: a.value,
-            };
+
+            var maxAttrCoordTs = 0;
+            final mergedAttributes = <String, Object?>{};
+            for (final a in [...sharedAttrs, ...serverAttrs]) {
+              mergedAttributes[a.key] = a.value;
+              if (_coordKeys.contains(a.key.toLowerCase()) &&
+                  a.lastUpdateTs > maxAttrCoordTs) {
+                maxAttrCoordTs = a.lastUpdateTs;
+              }
+            }
 
             _syncStableKeys(<String>{
               ...?latestTelemetry?.keys,
@@ -333,21 +349,53 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
               history: history,
             );
 
+            var maxTsCoordTs = 0;
+            for (final entry in mergedLatest.entries) {
+              if (_coordKeys.contains(entry.key.toLowerCase()) &&
+                  entry.value.ts > maxTsCoordTs) {
+                maxTsCoordTs = entry.value.ts;
+              }
+            }
+            if (maxTsCoordTs > maxAttrCoordTs) {
+              mergedAttributes.removeWhere(
+                (key, _) => _coordKeys.contains(key.toLowerCase()),
+              );
+            }
+
             final snapshot = SensorTelemetryInterpreter.interpret(
               latest: mergedLatest,
               history: alignedHistory,
               attributes: mergedAttributes,
             );
 
+            final targetName = isDemo
+                ? null
+                : ref.watch(dashboardTargetNameProvider(widget.dashboardId));
+
+            final mapPinsAsync = dashboard.hasMapWidget
+                ? ref.watch(dashboardMapPinsProvider(widget.dashboardId))
+                : null;
+            final effectiveMapPins = _buildEffectiveMapPins(
+              resolvedPins:
+                  mapPinsAsync?.valueOrNull ?? const <DashboardMapPin>[],
+              primaryEntityId: entityId,
+              primaryLabel: targetName ?? dashboard.info.title,
+              snapshot: snapshot,
+            );
+
             final metricCount =
                 (snapshot.waterLevel != null ? 1 : 0) +
                 snapshot.kpiItems.length;
-            final hasRenderableTelemetry =
+            final hasScalarTelemetry =
                 snapshot.waterLevel != null ||
                 snapshot.kpiItems.isNotEmpty ||
                 snapshot.primaryTrends.isNotEmpty ||
                 snapshot.batteryUsageTrend != null ||
                 snapshot.firmware != null;
+            final hasMapPins = effectiveMapPins.isNotEmpty;
+            final hasRenderableTelemetry = hasScalarTelemetry || hasMapPins;
+            final showMapAboveTelemetry =
+                hasMapPins && (dashboard.hasMapWidget || !hasScalarTelemetry);
 
             return CustomScrollView(
               slivers: [
@@ -358,11 +406,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                       _DashboardSummaryCard(
                         title: dashboard.info.title,
                         locationSubtitle: snapshot.geoPoint?.address,
-                        targetName: isDemo
-                            ? null
-                            : ref.watch(
-                                dashboardTargetNameProvider(widget.dashboardId),
-                              ),
+                        targetName: targetName,
                         isDemo: isDemo,
                         isLiveActive: isLiveActive,
                         metricCount: metricCount,
@@ -377,7 +421,9 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                             : const <Widget>[],
                       ),
                       const SizedBox(height: DesignTokens.spacing16),
-                      if (!hasRenderableTelemetry && latestAsync.isLoading)
+                      if (!hasRenderableTelemetry &&
+                          (latestAsync.isLoading ||
+                              (mapPinsAsync?.isLoading ?? false)))
                         const TbShimmerList(itemCount: 2)
                       else if (!hasRenderableTelemetry)
                         TbEmptyState(
@@ -386,11 +432,22 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                           actionLabel: 'Open in browser',
                           onAction: _openInBrowser,
                         )
-                      else
-                        TbSimplifiedTelemetryView(
-                          snapshot: snapshot,
-                          windowLabel: _timeWindow.label,
-                        ),
+                      else ...[
+                        if (showMapAboveTelemetry) ...[
+                          TbDashboardMapCard(pins: effectiveMapPins),
+                          if (hasScalarTelemetry)
+                            const SizedBox(height: DesignTokens.spacing12),
+                        ],
+                        if (hasScalarTelemetry)
+                          TbSimplifiedTelemetryView(
+                            snapshot: snapshot,
+                            windowLabel: _timeWindow.label,
+                          ),
+                        if (hasMapPins && !showMapAboveTelemetry) ...[
+                          const SizedBox(height: DesignTokens.spacing12),
+                          TbDashboardMapCard(pins: effectiveMapPins),
+                        ],
+                      ],
                     ]),
                   ),
                 ),
@@ -400,6 +457,66 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
         ),
       ),
     );
+  }
+
+  List<DashboardMapPin> _buildEffectiveMapPins({
+    required List<DashboardMapPin> resolvedPins,
+    required EntityId primaryEntityId,
+    required String primaryLabel,
+    required SimplifiedTelemetrySnapshot snapshot,
+  }) {
+    final primaryGeo = snapshot.geoPoint;
+    if (resolvedPins.isEmpty && primaryGeo == null) {
+      return const <DashboardMapPin>[];
+    }
+
+    final primaryMetric =
+        snapshot.waterLevel?.formattedLevel ??
+        snapshot.kpiItems.firstOrNull?.value;
+
+    if (resolvedPins.isEmpty) {
+      return <DashboardMapPin>[
+        DashboardMapPin(
+          entityId: primaryEntityId,
+          label: primaryLabel,
+          geoPoint: primaryGeo!,
+          primaryMetric: primaryMetric,
+        ),
+      ];
+    }
+
+    if (primaryGeo == null) {
+      return resolvedPins;
+    }
+
+    var updatedExisting = false;
+    final mergedPins = <DashboardMapPin>[
+      for (final pin in resolvedPins)
+        if (pin.entityId == primaryEntityId)
+          (() {
+            updatedExisting = true;
+            return pin.copyWith(
+              geoPoint: primaryGeo,
+              primaryMetric: primaryMetric ?? pin.primaryMetric,
+            );
+          })()
+        else
+          pin,
+    ];
+
+    if (!updatedExisting) {
+      mergedPins.insert(
+        0,
+        DashboardMapPin(
+          entityId: primaryEntityId,
+          label: primaryLabel,
+          geoPoint: primaryGeo,
+          primaryMetric: primaryMetric,
+        ),
+      );
+    }
+
+    return mergedPins;
   }
 
   static String _normKey(String key) =>

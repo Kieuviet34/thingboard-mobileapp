@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -8,7 +10,9 @@ import 'package:thingsboard_democloud_app/core/api/controllers/server_config_con
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
+import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
@@ -57,9 +61,15 @@ class SensorMapNode {
 /// Aggregated Sensor Map Command Center snapshot.
 @immutable
 class SensorMapSnapshot {
-  const SensorMapSnapshot({required this.nodes});
+  const SensorMapSnapshot({
+    required this.nodes,
+    this.isLiveStreaming = false,
+    this.lastLiveUpdateMs,
+  });
 
   final List<SensorMapNode> nodes;
+  final bool isLiveStreaming;
+  final int? lastLiveUpdateMs;
 
   List<SensorMapNode> get mappedNodes =>
       nodes.where((n) => n.hasCoordinates).toList(growable: false);
@@ -110,11 +120,51 @@ class SensorMapSnapshot {
   }
 }
 
+class _TimestampedValue {
+  const _TimestampedValue({required this.value, required this.ts});
+
+  final Object? value;
+  final int ts;
+}
+
+class _LiveSensorRecord {
+  _LiveSensorRecord({
+    required this.device,
+    required this.attributes,
+    required this.latestTs,
+    this.activeTs = 0,
+  });
+
+  TbDeviceInfo device;
+  final Map<String, _TimestampedValue> attributes;
+  final Map<String, TbTsPoint> latestTs;
+  int activeTs;
+}
+
 /// Controller fetching batch sensor coordinates + primary readings via `entitiesQuery/find`
 /// (in Live mode) or `DeviceRepository` + `TelemetryRepository` (in Demo / test mode),
+/// streaming real-time WebSocket `ENTITY_DATA` + `ALARM_DATA` updates in Live mode,
 /// and supporting `SERVER_SCOPE` coordinate updates.
 class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
   CancelToken? _cancelToken;
+  StreamSubscription<Map<String, dynamic>>? _entityDataSub;
+  StreamSubscription<Map<String, dynamic>>? _alarmDataSub;
+  int _buildGen = 0;
+
+  final Map<String, _LiveSensorRecord> _recordsById = {};
+  final Map<String, TbAlarmInfo> _activeAlarmsById = {};
+
+  static const Set<String> _coordinateKeys = {
+    'latitude',
+    'longitude',
+    'lat',
+    'lon',
+    'lng',
+    'xpos',
+    'x_pos',
+    'ypos',
+    'y_pos',
+  };
 
   static const List<String> _liveAttributeKeys = [
     'active',
@@ -159,15 +209,37 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     'fw_state',
   ];
 
+  void _cleanupSubscriptions() {
+    _cancelToken?.cancel('Rebuilding or disposing sensor map');
+    _cancelToken = null;
+    final eSub = _entityDataSub;
+    _entityDataSub = null;
+    if (eSub != null) {
+      unawaited(eSub.cancel());
+    }
+    final aSub = _alarmDataSub;
+    _alarmDataSub = null;
+    if (aSub != null) {
+      unawaited(aSub.cancel());
+    }
+  }
+
   @override
   Future<SensorMapSnapshot> build() async {
-    ref.onDispose(() => _cancelToken?.cancel('Disposed'));
-    _cancelToken?.cancel('Rebuilding sensor map');
+    final gen = ++_buildGen;
+    _cleanupSubscriptions();
+    ref.onDispose(_cleanupSubscriptions);
+
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
 
+    final sessionScope = ref.watch(
+      serverConfigProvider.select((s) => (s.mode, s.sessionGeneration)),
+    );
+    final isLiveMode = sessionScope.$1 == SessionMode.live;
     final deviceRepo = ref.watch(deviceRepositoryProvider);
     final telemetryRepo = ref.watch(telemetryRepositoryProvider);
+
     List<TbAlarmInfo> activeAlarms = const [];
     try {
       final alarmsState = await ref.watch(
@@ -178,28 +250,45 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
           .toList(growable: false);
     } catch (_) {}
 
+    _recordsById.clear();
+    _activeAlarmsById
+      ..clear()
+      ..addEntries(activeAlarms.map((a) => MapEntry(a.id, a)));
+
     if (deviceRepo is RestDeviceRepository) {
       final client = ref.watch(tbApiClientProvider);
       try {
-        final nodes = await _fetchViaEntitiesQuery(
+        final records = await _fetchViaEntitiesQuery(
           client: client,
-          activeAlarms: activeAlarms,
           cancelToken: cancelToken,
         );
-        return SensorMapSnapshot(nodes: nodes);
+        for (final r in records) {
+          _recordsById[r.device.id] = r;
+        }
+        if (isLiveMode && gen == _buildGen) {
+          _startLiveWebSocketSubscriptions(gen);
+        }
+        return _composeSnapshot(isLiveStreaming: false);
       } on TbFailure catch (e) {
         if (e.isCancelled) rethrow;
         // Fall through to standard repository fetch if entitiesQuery is unavailable.
       }
     }
 
-    final nodes = await _fetchViaRepositories(
+    final records = await _fetchViaRepositories(
       deviceRepo: deviceRepo,
       telemetryRepo: telemetryRepo,
-      activeAlarms: activeAlarms,
       cancelToken: cancelToken,
     );
-    return SensorMapSnapshot(nodes: nodes);
+    for (final r in records) {
+      _recordsById[r.device.id] = r;
+    }
+
+    if (isLiveMode && deviceRepo is RestDeviceRepository && gen == _buildGen) {
+      _startLiveWebSocketSubscriptions(gen);
+    }
+
+    return _composeSnapshot(isLiveStreaming: false);
   }
 
   Future<void> refresh() async {
@@ -234,9 +323,161 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     await refresh();
   }
 
-  Future<List<SensorMapNode>> _fetchViaEntitiesQuery({
+  static List<Map<String, dynamic>> _buildLatestValueKeySpecs() {
+    return <Map<String, dynamic>>[
+      for (final k in _liveAttributeKeys)
+        {'type': 'SERVER_ATTRIBUTE', 'key': k},
+      for (final k in _liveAttributeKeys)
+        {'type': 'SHARED_ATTRIBUTE', 'key': k},
+      for (final k in _liveAttributeKeys)
+        {'type': 'CLIENT_ATTRIBUTE', 'key': k},
+      for (final k in _liveTimeseriesKeys) {'type': 'TIME_SERIES', 'key': k},
+    ];
+  }
+
+  void _startLiveWebSocketSubscriptions(int gen) {
+    final ws = ref.read(telemetryWsServiceProvider);
+    final latestSpecs = _buildLatestValueKeySpecs();
+
+    final entityStream = ws.subscribe(
+      type: WsCommandType.entityData,
+      payload: <String, dynamic>{
+        'query': <String, dynamic>{
+          'entityFilter': const <String, dynamic>{
+            'type': 'entityType',
+            'entityType': 'DEVICE',
+          },
+          'entityFields': const <Map<String, dynamic>>[
+            {'type': 'ENTITY_FIELD', 'key': 'name'},
+            {'type': 'ENTITY_FIELD', 'key': 'type'},
+            {'type': 'ENTITY_FIELD', 'key': 'label'},
+            {'type': 'ENTITY_FIELD', 'key': 'createdTime'},
+          ],
+          'latestValues': latestSpecs,
+          'pageLink': const <String, dynamic>{
+            'pageSize': 200,
+            'page': 0,
+            'sortOrder': <String, dynamic>{
+              'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
+              'direction': 'ASC',
+            },
+          },
+        },
+        'latestCmd': <String, dynamic>{'keys': latestSpecs},
+      },
+    );
+
+    final alarmStream = ws.subscribe(
+      type: WsCommandType.alarmData,
+      payload: const <String, dynamic>{
+        'query': <String, dynamic>{
+          'entityFilter': <String, dynamic>{
+            'type': 'entityType',
+            'entityType': 'DEVICE',
+          },
+          'pageLink': <String, dynamic>{
+            'pageSize': 100,
+            'page': 0,
+            'statusList': <String>['ACTIVE'],
+          },
+        },
+      },
+    );
+
+    _entityDataSub = entityStream.listen((frame) {
+      if (gen != _buildGen) return;
+      if (_foldEntityDataFrame(frame)) {
+        state = AsyncData(
+          _composeSnapshot(
+            isLiveStreaming: true,
+            lastLiveUpdateMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      }
+    }, onError: (_) {});
+
+    _alarmDataSub = alarmStream.listen((frame) {
+      if (gen != _buildGen) return;
+      if (_foldAlarmDataFrame(frame)) {
+        state = AsyncData(
+          _composeSnapshot(
+            isLiveStreaming: true,
+            lastLiveUpdateMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      }
+    }, onError: (_) {});
+  }
+
+  bool _foldEntityDataFrame(Map<String, dynamic> frame) {
+    final dataRows =
+        (frame['data'] as Map<String, dynamic>?)?['data'] as List<dynamic>? ??
+        const <dynamic>[];
+    final updateRows = frame['update'] as List<dynamic>? ?? const <dynamic>[];
+    if (dataRows.isEmpty && updateRows.isEmpty) return false;
+
+    var changed = false;
+    for (final row in [...dataRows, ...updateRows]) {
+      if (row is! Map<String, dynamic>) continue;
+      final entityObj = EntityId.maybeFromJson(row['entityId']);
+      if (entityObj == null || entityObj.id.isEmpty) continue;
+
+      final existing = _recordsById[entityObj.id];
+      final parsed = _parseEntityRow(entityObj.id, row, existing: existing);
+      if (parsed != null) {
+        _recordsById[entityObj.id] = parsed;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  bool _foldAlarmDataFrame(Map<String, dynamic> frame) {
+    final dataObj = frame['data'] as Map<String, dynamic>?;
+    final dataRows = dataObj?['data'] as List<dynamic>?;
+    final updateRows = frame['update'] as List<dynamic>? ?? const <dynamic>[];
+    if (dataRows == null && updateRows.isEmpty) return false;
+
+    if (dataRows != null) {
+      _activeAlarmsById.clear();
+      for (final raw in dataRows.whereType<Map<String, dynamic>>()) {
+        final alarm = TbAlarmInfo.fromJson(raw);
+        if (alarm.id.isNotEmpty && alarm.isActive) {
+          _activeAlarmsById[alarm.id] = alarm;
+        }
+      }
+    }
+
+    for (final raw in updateRows.whereType<Map<String, dynamic>>()) {
+      final alarm = TbAlarmInfo.fromJson(raw);
+      if (alarm.id.isEmpty) continue;
+      if (alarm.isActive) {
+        _activeAlarmsById[alarm.id] = alarm;
+      } else {
+        _activeAlarmsById.remove(alarm.id);
+      }
+    }
+    return true;
+  }
+
+  SensorMapSnapshot _composeSnapshot({
+    required bool isLiveStreaming,
+    int? lastLiveUpdateMs,
+  }) {
+    final activeAlarms = _activeAlarmsById.values.toList(growable: false);
+    final nodes = <SensorMapNode>[
+      for (final record in _recordsById.values)
+        _buildNodeFromRecord(record, activeAlarms),
+    ];
+    return SensorMapSnapshot(
+      nodes: nodes,
+      isLiveStreaming: isLiveStreaming,
+      lastLiveUpdateMs: lastLiveUpdateMs,
+    );
+  }
+
+  Future<List<_LiveSensorRecord>> _fetchViaEntitiesQuery({
     required TbApiClient client,
-    required List<TbAlarmInfo> activeAlarms,
     required CancelToken cancelToken,
   }) async {
     final response = await client.post<Map<String, dynamic>>(
@@ -252,16 +493,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
           {'type': 'ENTITY_FIELD', 'key': 'label'},
           {'type': 'ENTITY_FIELD', 'key': 'createdTime'},
         ],
-        'latestValues': <Map<String, dynamic>>[
-          for (final k in _liveAttributeKeys)
-            {'type': 'SERVER_ATTRIBUTE', 'key': k},
-          for (final k in _liveAttributeKeys)
-            {'type': 'SHARED_ATTRIBUTE', 'key': k},
-          for (final k in _liveAttributeKeys)
-            {'type': 'CLIENT_ATTRIBUTE', 'key': k},
-          for (final k in _liveTimeseriesKeys)
-            {'type': 'TIME_SERIES', 'key': k},
-        ],
+        'latestValues': _buildLatestValueKeySpecs(),
         'pageLink': const <String, dynamic>{
           'pageSize': 200,
           'page': 0,
@@ -276,80 +508,118 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
 
     final raw = response.data ?? const <String, dynamic>{};
     final rows = raw['data'] as List<dynamic>? ?? const <dynamic>[];
-    final nodes = <SensorMapNode>[];
+    final records = <_LiveSensorRecord>[];
 
     for (final row in rows.whereType<Map<String, dynamic>>()) {
       final entityObj = EntityId.maybeFromJson(row['entityId']);
       if (entityObj == null || entityObj.id.isEmpty) continue;
-
-      final latest = row['latest'] as Map<String, dynamic>? ?? const {};
-      final fields =
-          latest['ENTITY_FIELD'] as Map<String, dynamic>? ?? const {};
-      final serverAttrs =
-          latest['SERVER_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
-      final sharedAttrs =
-          latest['SHARED_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
-      final clientAttrs =
-          latest['CLIENT_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
-      final tsMap = latest['TIME_SERIES'] as Map<String, dynamic>? ?? const {};
-
-      String readField(String k) =>
-          (fields[k] as Map<String, dynamic>?)?['value']?.toString() ?? '';
-
-      final rawActive =
-          (serverAttrs['active'] as Map<String, dynamic>?)?['value'];
-      final isActive = switch (rawActive) {
-        bool b => b,
-        String s => s.toLowerCase() == 'true',
-        _ => false,
-      };
-
-      final mergedAttrs = <String, Object?>{};
-      for (final source in [clientAttrs, sharedAttrs, serverAttrs]) {
-        for (final entry in source.entries) {
-          final v = (entry.value as Map<String, dynamic>?)?['value'];
-          if (v != null && v.toString().isNotEmpty) {
-            mergedAttrs[entry.key] = v;
-          }
-        }
+      final parsed = _parseEntityRow(entityObj.id, row);
+      if (parsed != null) {
+        records.add(parsed);
       }
-
-      final latestTs = <String, TbTsPoint>{};
-      for (final entry in tsMap.entries) {
-        final cell = entry.value as Map<String, dynamic>?;
-        if (cell == null) continue;
-        final rawVal = cell['value'];
-        if (rawVal == null || rawVal.toString().isEmpty) continue;
-        final ts = (cell['ts'] as num?)?.toInt() ?? 0;
-        latestTs[entry.key] = TbTsPoint.fromJson({'ts': ts, 'value': rawVal});
-      }
-
-      final device = TbDeviceInfo(
-        id: entityObj.id,
-        name: readField('name'),
-        type: readField('type'),
-        label: readField('label'),
-        active: isActive,
-        createdTime: int.tryParse(readField('createdTime')) ?? 0,
-      );
-
-      nodes.add(
-        _buildNode(
-          device: device,
-          attributes: mergedAttrs,
-          latestTs: latestTs,
-          activeAlarms: activeAlarms,
-        ),
-      );
     }
 
-    return nodes;
+    return records;
   }
 
-  Future<List<SensorMapNode>> _fetchViaRepositories({
+  _LiveSensorRecord? _parseEntityRow(
+    String deviceId,
+    Map<String, dynamic> row, {
+    _LiveSensorRecord? existing,
+  }) {
+    final latest = row['latest'] as Map<String, dynamic>? ?? const {};
+    final fields = latest['ENTITY_FIELD'] as Map<String, dynamic>? ?? const {};
+    final serverAttrs =
+        latest['SERVER_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
+    final sharedAttrs =
+        latest['SHARED_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
+    final clientAttrs =
+        latest['CLIENT_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
+    final tsMap = latest['TIME_SERIES'] as Map<String, dynamic>? ?? const {};
+
+    String? readField(String k) {
+      final v = (fields[k] as Map<String, dynamic>?)?['value']?.toString();
+      return (v != null && v.isNotEmpty) ? v : null;
+    }
+
+    var isActive = existing?.device.active ?? false;
+    var activeTs = existing?.activeTs ?? 0;
+    final activeCell = serverAttrs['active'] as Map<String, dynamic>?;
+    if (activeCell != null && activeCell['value'] != null) {
+      final incomingActiveTs = (activeCell['ts'] as num?)?.toInt() ?? 0;
+      if (activeTs == 0 ||
+          incomingActiveTs == 0 ||
+          incomingActiveTs >= activeTs) {
+        final rawActive = activeCell['value'];
+        isActive = switch (rawActive) {
+          bool b => b,
+          String s => s.toLowerCase() == 'true',
+          _ => false,
+        };
+        activeTs = incomingActiveTs;
+      }
+    }
+
+    final mergedAttrs = <String, _TimestampedValue>{
+      if (existing != null) ...existing.attributes,
+    };
+    for (final source in [clientAttrs, sharedAttrs, serverAttrs]) {
+      for (final entry in source.entries) {
+        final cell = entry.value as Map<String, dynamic>?;
+        final v = cell?['value'];
+        if (v == null || v.toString().isEmpty) continue;
+        final ts = (cell?['ts'] as num?)?.toInt() ?? 0;
+        final prev = mergedAttrs[entry.key];
+        if (prev == null || prev.ts == 0 || ts == 0 || ts >= prev.ts) {
+          mergedAttrs[entry.key] = _TimestampedValue(value: v, ts: ts);
+        }
+      }
+    }
+
+    final latestTs = <String, TbTsPoint>{
+      if (existing != null) ...existing.latestTs,
+    };
+    for (final entry in tsMap.entries) {
+      final cell = entry.value as Map<String, dynamic>?;
+      if (cell == null) continue;
+      final rawVal = cell['value'];
+      if (rawVal == null || rawVal.toString().isEmpty) continue;
+      final ts = (cell['ts'] as num?)?.toInt() ?? 0;
+      final incoming = TbTsPoint.fromJson({'ts': ts, 'value': rawVal});
+      final prev = latestTs[entry.key];
+      if (prev == null || prev.ts == 0 || ts == 0 || ts >= prev.ts) {
+        latestTs[entry.key] = incoming;
+      }
+    }
+
+    final name = readField('name') ?? existing?.device.name ?? '';
+    final type = readField('type') ?? existing?.device.type ?? '';
+    final label = readField('label') ?? existing?.device.label ?? '';
+    final createdTime =
+        int.tryParse(readField('createdTime') ?? '') ??
+        existing?.device.createdTime ??
+        0;
+
+    final device = TbDeviceInfo(
+      id: deviceId,
+      name: name,
+      type: type,
+      label: label,
+      active: isActive,
+      createdTime: createdTime,
+    );
+
+    return _LiveSensorRecord(
+      device: device,
+      attributes: mergedAttrs,
+      latestTs: latestTs,
+      activeTs: activeTs,
+    );
+  }
+
+  Future<List<_LiveSensorRecord>> _fetchViaRepositories({
     required DeviceRepository deviceRepo,
     required TelemetryRepository telemetryRepo,
-    required List<TbAlarmInfo> activeAlarms,
     required CancelToken cancelToken,
   }) async {
     final page = await deviceRepo.getDevices(
@@ -358,7 +628,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       cancelToken: cancelToken,
     );
 
-    final nodes = <SensorMapNode>[];
+    final records = <_LiveSensorRecord>[];
     for (final device in page.data) {
       final entityId = EntityId(entityType: EntityType.device, id: device.id);
       List<TbAttributeEntry> serverAttrs = const [];
@@ -373,8 +643,9 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
         latestTs = await telemetryRepo.getLatestTimeseries(entityId);
       } catch (_) {}
 
-      final attrMap = <String, Object?>{
-        for (final a in serverAttrs) a.key: a.value,
+      final attrMap = <String, _TimestampedValue>{
+        for (final a in serverAttrs)
+          a.key: _TimestampedValue(value: a.value, ts: a.lastUpdateTs),
       };
       if (latestTs.isEmpty && device.telemetry.isNotEmpty) {
         final now = DateTime.now().millisecondsSinceEpoch;
@@ -384,34 +655,54 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
         };
       }
 
-      nodes.add(
-        _buildNode(
+      records.add(
+        _LiveSensorRecord(
           device: device,
           attributes: attrMap,
           latestTs: latestTs,
-          activeAlarms: activeAlarms,
         ),
       );
     }
-    return nodes;
+    return records;
   }
 
-  SensorMapNode _buildNode({
-    required TbDeviceInfo device,
-    required Map<String, Object?> attributes,
-    required Map<String, TbTsPoint> latestTs,
-    required List<TbAlarmInfo> activeAlarms,
-  }) {
+  SensorMapNode _buildNodeFromRecord(
+    _LiveSensorRecord record,
+    List<TbAlarmInfo> activeAlarms,
+  ) {
+    // Let newer TIME_SERIES GPS coordinates win over older static attributes,
+    // while newer SERVER_SCOPE attribute updates still win over older telemetry.
+    final effectiveAttributes = <String, Object?>{};
+    for (final entry in record.attributes.entries) {
+      final lower = entry.key.toLowerCase();
+      if (_coordinateKeys.contains(lower)) {
+        TbTsPoint? matchingTs;
+        for (final tsEntry in record.latestTs.entries) {
+          if (tsEntry.key.toLowerCase() == lower) {
+            matchingTs = tsEntry.value;
+            break;
+          }
+        }
+        if (matchingTs != null &&
+            matchingTs.ts > 0 &&
+            entry.value.ts > 0 &&
+            matchingTs.ts > entry.value.ts) {
+          continue;
+        }
+      }
+      effectiveAttributes[entry.key] = entry.value.value;
+    }
+
     final snapshot = SensorTelemetryInterpreter.interpret(
-      latest: latestTs,
-      attributes: attributes,
-      fallbackLabel: device.label,
+      latest: record.latestTs,
+      attributes: effectiveAttributes,
+      fallbackLabel: record.device.label,
     );
 
     TbAlarmInfo? matchedAlarm;
     for (final alarm in activeAlarms) {
-      if (alarm.originator?.id == device.id ||
-          alarm.originatorName == device.name) {
+      if (alarm.originator?.id == record.device.id ||
+          alarm.originatorName == record.device.name) {
         if (matchedAlarm == null ||
             alarm.severity.index < matchedAlarm.severity.index) {
           matchedAlarm = alarm;
@@ -420,7 +711,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     }
 
     final SensorNodeStatus status;
-    if (!device.active) {
+    if (!record.device.active) {
       status = SensorNodeStatus.offline;
     } else if ((matchedAlarm != null &&
             (matchedAlarm.severity == AlarmSeverity.critical ||
@@ -435,7 +726,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     }
 
     return SensorMapNode(
-      device: device,
+      device: record.device,
       status: status,
       snapshot: snapshot,
       geoPoint: snapshot.geoPoint,

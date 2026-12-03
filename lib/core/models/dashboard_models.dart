@@ -194,6 +194,50 @@ class TbDashboard {
     }
   }
 
+  /// Whether any widget in [configuration] declares a ThingsBoard Map / Route /
+  /// OpenStreetMap / Trip widget or explicitly subscribes to GPS coordinate keys.
+  bool get hasMapWidget {
+    const coordKeys = <String>{
+      'latitude',
+      'longitude',
+      'lat',
+      'lon',
+      'lng',
+      'xpos',
+      'ypos',
+    };
+    for (final rawWidget in _orderedWidgets()) {
+      final fqn = (rawWidget['typeFullFqn'] as String? ?? '').toLowerCase();
+      final bundle = (rawWidget['bundleAlias'] as String? ?? '').toLowerCase();
+      final alias = (rawWidget['typeAlias'] as String? ?? '').toLowerCase();
+      if (fqn.contains('map') ||
+          fqn.contains('trip') ||
+          bundle == 'maps' ||
+          alias.contains('map') ||
+          alias.contains('trip')) {
+        return true;
+      }
+
+      final config = rawWidget['config'];
+      if (config is! Map<String, dynamic>) continue;
+      final datasources = config['datasources'];
+      if (datasources is! List) continue;
+      for (final ds in datasources) {
+        if (ds is! Map<String, dynamic>) continue;
+        final dataKeys = ds['dataKeys'];
+        if (dataKeys is! List) continue;
+        for (final dk in dataKeys) {
+          if (dk is! Map<String, dynamic>) continue;
+          final name = (dk['name'] as String? ?? '').trim().toLowerCase();
+          if (coordKeys.contains(name)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /// Resolves ordered candidate telemetry [EntityId]s, prioritizing aliases
   /// and entity IDs actively referenced by widget datasources so orphaned or
   /// deleted `entityAliases` entries do not shadow active widget devices.

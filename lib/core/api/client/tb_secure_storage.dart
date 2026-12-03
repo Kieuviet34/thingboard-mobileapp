@@ -13,6 +13,7 @@ abstract final class TbStorageKeys {
   static const accessToken = 'tb_jwt_access_token';
   static const refreshToken = 'tb_jwt_refresh_token';
   static const apiKey = 'tb_api_key';
+  static const mapTileApiKey = 'tb_map_tile_api_key';
 }
 
 /// Production [TbStorage] backed by `flutter_secure_storage`.

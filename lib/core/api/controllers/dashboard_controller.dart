@@ -1,8 +1,10 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/paged_list_notifier.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/map_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/paged_list_notifier.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
@@ -11,8 +13,11 @@ import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
+import 'package:thingsboard_democloud_app/core/models/map_config_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
+import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
+import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 
 final dashboardRepositoryProvider = Provider<DashboardRepository>((ref) {
   final sessionScope = ref.watch(
@@ -23,6 +28,46 @@ final dashboardRepositoryProvider = Provider<DashboardRepository>((ref) {
   }
   return RestDashboardRepository(client: ref.watch(tbApiClientProvider));
 });
+
+/// Resolves the active tile layer specification (defaulting to OpenStreetMap
+/// `https://tile.openstreetmap.org/{z}/{x}/{y}.png`) for dashboard map views.
+final dashboardMapTileLayerProvider = Provider.autoDispose
+    .family<MapTileLayerSpec, bool>((ref, isDark) {
+      final mapConfig = ref.watch(mapConfigProvider);
+      return mapConfig.resolveTileLayer(isDark: isDark);
+    });
+
+/// Single mapped entity pin rendered on a dashboard OpenStreetMap view.
+@immutable
+class DashboardMapPin {
+  const DashboardMapPin({
+    required this.entityId,
+    required this.label,
+    required this.geoPoint,
+    this.primaryMetric,
+    this.isActive = true,
+  });
+
+  final EntityId entityId;
+  final String label;
+  final SensorGeoPoint geoPoint;
+  final String? primaryMetric;
+  final bool isActive;
+
+  DashboardMapPin copyWith({
+    SensorGeoPoint? geoPoint,
+    String? primaryMetric,
+    bool? isActive,
+  }) {
+    return DashboardMapPin(
+      entityId: entityId,
+      label: label,
+      geoPoint: geoPoint ?? this.geoPoint,
+      primaryMetric: primaryMetric ?? this.primaryMetric,
+      isActive: isActive ?? this.isActive,
+    );
+  }
+}
 
 /// Paginated dashboards list controller with `_requestSeq` + `CancelToken` race guard.
 class DashboardsNotifier extends PagedListNotifier<TbDashboardInfo, String?> {
@@ -230,4 +275,140 @@ final dashboardTargetNameProvider = Provider.autoDispose
           .watch(_dashboardTelemetryTargetProvider(dashboardId))
           .valueOrNull
           ?.name;
+    });
+
+/// Resolves all mapped entity pins for dashboards declaring map/GPS widgets,
+/// supporting static candidate entities and dynamic `deviceType`/`entityName` aliases.
+final dashboardMapPinsProvider = FutureProvider.autoDispose
+    .family<List<DashboardMapPin>, String>((ref, dashboardId) async {
+      final dashboard = await ref.watch(
+        dashboardDetailsProvider(dashboardId).future,
+      );
+      if (!dashboard.hasMapWidget) {
+        return const <DashboardMapPin>[];
+      }
+
+      final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
+      final telemetryRepo = ref.watch(telemetryRepositoryProvider);
+
+      final targets = <({EntityId id, String label, bool isActive})>[];
+      final seenIds = <String>{};
+
+      for (final candidate in dashboard.resolveCandidateTelemetryEntities()) {
+        if (seenIds.add(candidate.id)) {
+          targets.add((
+            id: candidate,
+            label: dashboard.info.title,
+            isActive: true,
+          ));
+        }
+      }
+
+      final aliasFilter = dashboard.extractDynamicDeviceAliasFilter();
+      if (mode == SessionMode.live && aliasFilter != null) {
+        try {
+          final page = await ref
+              .watch(deviceRepositoryProvider)
+              .getDevices(
+                const PageQuery(page: 0, pageSize: 20),
+                TbDeviceQuery(
+                  deviceType: aliasFilter.deviceType,
+                  textSearch: aliasFilter.nameSearch,
+                ),
+              );
+          for (final device in page.data) {
+            if (seenIds.add(device.id)) {
+              targets.add((
+                id: EntityId(entityType: EntityType.device, id: device.id),
+                label: device.name,
+                isActive: device.active,
+              ));
+            }
+          }
+        } catch (_) {
+          // Ignore optional device-list lookup failure.
+        }
+      }
+
+      if (targets.isEmpty) {
+        return const <DashboardMapPin>[];
+      }
+
+      const latKeys = <String>{'latitude', 'lat', 'xpos'};
+      const lonKeys = <String>{'longitude', 'lon', 'lng', 'ypos'};
+
+      final pins = <DashboardMapPin>[];
+      for (final target in targets) {
+        try {
+          final latest = await telemetryRepo.getLatestTimeseries(target.id);
+          final serverAttrs = await telemetryRepo.getAttributes(
+            target.id,
+            TbAttributeScope.serverScope,
+          );
+          final sharedAttrs = await telemetryRepo.getAttributes(
+            target.id,
+            TbAttributeScope.sharedScope,
+          );
+
+          var maxAttrCoordTs = 0;
+          final mergedAttributes = <String, Object?>{};
+          for (final entry in [...sharedAttrs, ...serverAttrs]) {
+            mergedAttributes[entry.key] = entry.value;
+            final lower = entry.key.toLowerCase();
+            if ((latKeys.contains(lower) || lonKeys.contains(lower)) &&
+                entry.lastUpdateTs > maxAttrCoordTs) {
+              maxAttrCoordTs = entry.lastUpdateTs;
+            }
+          }
+
+          var maxTsCoordTs = 0;
+          for (final entry in latest.entries) {
+            final lower = entry.key.toLowerCase();
+            if ((latKeys.contains(lower) || lonKeys.contains(lower)) &&
+                entry.value.ts > maxTsCoordTs) {
+              maxTsCoordTs = entry.value.ts;
+            }
+          }
+
+          final geoAttributes = <String, Object?>{...mergedAttributes};
+          if (maxTsCoordTs > maxAttrCoordTs) {
+            geoAttributes.removeWhere((k, _) {
+              final lower = k.toLowerCase();
+              return latKeys.contains(lower) || lonKeys.contains(lower);
+            });
+          }
+
+          final geoPoint = SensorTelemetryInterpreter.extractGeoPoint(
+            attributes: geoAttributes,
+            latestTelemetry: latest,
+          );
+          if (geoPoint == null) continue;
+
+          final interpreted = SensorTelemetryInterpreter.interpret(
+            latest: latest,
+            attributes: mergedAttributes,
+          );
+          final primaryMetric =
+              interpreted.waterLevel?.formattedLevel ??
+              interpreted.kpiItems.firstOrNull?.value;
+
+          pins.add(
+            DashboardMapPin(
+              entityId: target.id,
+              label: target.label,
+              geoPoint: geoPoint,
+              primaryMetric: primaryMetric,
+              isActive: target.isActive,
+            ),
+          );
+        } on TbFailure catch (e) {
+          if (e.type == TbFailureType.notFound) {
+            continue;
+          }
+        } catch (_) {
+          continue;
+        }
+      }
+
+      return pins;
     });

@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:thingsboard_democloud_app/constants/app_constants.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 
-/// Non-secret host & UI preferences boundary (server URL, session mode, theme mode).
+/// Non-secret host & UI preferences boundary (server URL, session mode, theme mode, map provider).
 abstract interface class TbAppPreferences {
   Future<String> getServerBaseUrl();
   Future<void> setServerBaseUrl(String url);
@@ -24,6 +24,18 @@ abstract interface class TbAppPreferences {
   /// launch skips that wasted round trip.
   Future<bool> getDeviceInfosAllMissing(String host);
   Future<void> setDeviceInfosAllMissing(String host);
+
+  /// Selected non-secret map tile provider identifier (`carto`, `osm`, `mapbox`, `maptiler`, `google`, `custom`).
+  Future<String?> getMapTileProvider();
+  Future<void> setMapTileProvider(String providerId);
+
+  /// Optional custom light-theme raster tile URL template (`{z}/{x}/{y}`).
+  Future<String?> getMapCustomTileUrl();
+  Future<void> setMapCustomTileUrl(String url);
+
+  /// Optional custom dark-theme raster tile URL template (`{z}/{x}/{y}`).
+  Future<String?> getMapCustomDarkTileUrl();
+  Future<void> setMapCustomDarkTileUrl(String url);
 }
 
 abstract final class TbPrefKeys {
@@ -32,6 +44,9 @@ abstract final class TbPrefKeys {
   static const themeMode = 'tb_theme_mode';
   static const keyLabels = 'tb_key_labels';
   static const deviceInfosAllMissingAt = 'tb_device_infos_all_missing_at';
+  static const mapTileProvider = 'tb_map_tile_provider';
+  static const mapCustomTileUrl = 'tb_map_custom_tile_url';
+  static const mapCustomDarkTileUrl = 'tb_map_custom_dark_tile_url';
 }
 
 /// Production [TbAppPreferences] backed by `shared_preferences`.
@@ -97,6 +112,30 @@ final class SharedPreferencesImpl implements TbAppPreferences {
   @override
   Future<void> setKeyLabels(Map<String, String> labels) =>
       _prefs.setString(TbPrefKeys.keyLabels, jsonEncode(labels));
+
+  @override
+  Future<String?> getMapTileProvider() =>
+      _prefs.getString(TbPrefKeys.mapTileProvider);
+
+  @override
+  Future<void> setMapTileProvider(String providerId) =>
+      _prefs.setString(TbPrefKeys.mapTileProvider, providerId);
+
+  @override
+  Future<String?> getMapCustomTileUrl() =>
+      _prefs.getString(TbPrefKeys.mapCustomTileUrl);
+
+  @override
+  Future<void> setMapCustomTileUrl(String url) =>
+      _prefs.setString(TbPrefKeys.mapCustomTileUrl, url);
+
+  @override
+  Future<String?> getMapCustomDarkTileUrl() =>
+      _prefs.getString(TbPrefKeys.mapCustomDarkTileUrl);
+
+  @override
+  Future<void> setMapCustomDarkTileUrl(String url) =>
+      _prefs.setString(TbPrefKeys.mapCustomDarkTileUrl, url);
 }
 
 /// Parses the stored key-label JSON. Missing, corrupt or non-string data reads

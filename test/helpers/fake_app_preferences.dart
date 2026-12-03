@@ -9,11 +9,17 @@ class FakeAppPreferences implements TbAppPreferences {
     this.serverBaseUrl = ThingsboardAppConstants.defaultApiEndpoint,
     this.sessionMode = SessionMode.live,
     this.themeMode = ThemeMode.system,
+    this.mapTileProvider,
+    this.mapCustomTileUrl,
+    this.mapCustomDarkTileUrl,
   });
 
   String serverBaseUrl;
   SessionMode sessionMode;
   ThemeMode themeMode;
+  String? mapTileProvider;
+  String? mapCustomTileUrl;
+  String? mapCustomDarkTileUrl;
   final Set<String> deviceInfosAllMissingHosts = {};
   Map<String, String> keyLabels = {};
   bool failKeyLabelWrites = false;
@@ -58,5 +64,29 @@ class FakeAppPreferences implements TbAppPreferences {
   @override
   Future<void> setDeviceInfosAllMissing(String host) async {
     deviceInfosAllMissingHosts.add(host);
+  }
+
+  @override
+  Future<String?> getMapTileProvider() async => mapTileProvider;
+
+  @override
+  Future<void> setMapTileProvider(String providerId) async {
+    mapTileProvider = providerId;
+  }
+
+  @override
+  Future<String?> getMapCustomTileUrl() async => mapCustomTileUrl;
+
+  @override
+  Future<void> setMapCustomTileUrl(String url) async {
+    mapCustomTileUrl = url;
+  }
+
+  @override
+  Future<String?> getMapCustomDarkTileUrl() async => mapCustomDarkTileUrl;
+
+  @override
+  Future<void> setMapCustomDarkTileUrl(String url) async {
+    mapCustomDarkTileUrl = url;
   }
 }

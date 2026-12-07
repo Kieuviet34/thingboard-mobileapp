@@ -15,8 +15,8 @@ import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/alarm_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 import '../../helpers/fake_app_preferences.dart';
@@ -93,10 +93,11 @@ class _ControlledAlarmDetailsRepo implements AlarmRepository {
     TbAlarmFilter filter, {
     CancelToken? cancelToken,
   }) async {
+    final matches = filter.matchesStatus(alarm);
     return PageData(
-      data: [alarm],
-      totalPages: 1,
-      totalElements: 1,
+      data: matches ? [alarm] : const [],
+      totalPages: matches ? 1 : 0,
+      totalElements: matches ? 1 : 0,
       hasNext: false,
     );
   }
@@ -376,15 +377,11 @@ void main() {
       await tester.tap(find.byKey(const Key('confirm-acknowledge-button')));
       await tester.pumpAndSettle();
 
-      for (final f in [all, unack]) {
-        expect(
-          (await container.read(
-            alarmsListProvider(f).future,
-          )).items.single.acknowledged,
-          isTrue,
-          reason: '$f',
-        );
-      }
+      final allAfter = await container.read(alarmsListProvider(all).future);
+      expect(allAfter.items.single.acknowledged, isTrue);
+
+      final unackAfter = await container.read(alarmsListProvider(unack).future);
+      expect(unackAfter.items, isEmpty);
     });
 
     testWidgets('confirms and executes Clear dialog', (

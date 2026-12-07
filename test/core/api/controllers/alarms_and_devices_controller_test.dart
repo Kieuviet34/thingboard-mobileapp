@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/alarm_notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
@@ -296,6 +297,128 @@ void main() {
         )).items.single;
         expect(row.cleared, isTrue);
         expect(row.acknowledged, isFalse);
+      },
+    );
+
+    test(
+      'Live mode: ThingsBoard 3.x empty-body 200 OK ack and status-only clear remove alarms immediately',
+      () async {
+        var alm1Status = 'ACTIVE_UNACK';
+        var alm2Status = 'ACTIVE_UNACK';
+
+        Map<String, dynamic> row1() => {
+          'id': {'entityType': 'ALARM', 'id': 'alm-3x-1'},
+          'type': 'Overheat',
+          'severity': 'CRITICAL',
+          'status': alm1Status,
+          'createdTime': 1000,
+          'originatorName': 'Boiler 1',
+        };
+
+        Map<String, dynamic> row2() => {
+          'id': {'entityType': 'ALARM', 'id': 'alm-3x-2'},
+          'type': 'Leak',
+          'severity': 'CRITICAL',
+          'status': alm2Status,
+          'createdTime': 2000,
+          'originatorName': 'Valve 2',
+        };
+
+        adapter.on(
+          'GET',
+          '/api/notification/settings/user',
+          (_) => MockDioAdapter.jsonResponse({'prefs': <String, dynamic>{}}),
+        );
+
+        adapter.on('GET', '/api/v2/alarms', (_) {
+          final allRows = [row1(), row2()];
+          final activeUnack = allRows
+              .where((r) => r['status'] == 'ACTIVE_UNACK')
+              .toList();
+          return MockDioAdapter.jsonResponse({
+            'data': activeUnack,
+            'totalPages': 1,
+            'totalElements': activeUnack.length,
+            'hasNext': false,
+          });
+        });
+
+        // ThingsBoard 3.x returns 200 OK with empty body on POST /ack, then
+        // falls back to /api/alarm/info/{id} or /api/alarm/{id}.
+        adapter.on('POST', '/api/alarm/alm-3x-1/ack', (_) {
+          alm1Status = 'ACTIVE_ACK';
+          return MockDioAdapter.emptyResponse();
+        });
+        adapter.on(
+          'GET',
+          '/api/alarm/info/alm-3x-1',
+          (_) => MockDioAdapter.jsonResponse({'status': 404}, statusCode: 404),
+        );
+        adapter.on(
+          'GET',
+          '/api/alarm/alm-3x-1',
+          (_) => MockDioAdapter.jsonResponse(row1()),
+        );
+
+        // ThingsBoard 3.x status-only JSON response without boolean cleared field.
+        adapter.on('POST', '/api/alarm/alm-3x-2/clear', (_) {
+          alm2Status = 'CLEARED_UNACK';
+          return MockDioAdapter.jsonResponse(row2());
+        });
+
+        const activeFilter = TbAlarmFilter.defaultActiveUnack;
+        container.listen(alarmsListProvider(activeFilter), (_, _) {});
+        container.listen(alarmNotificationControllerProvider, (_, _) {});
+
+        final initialList = await container.read(
+          alarmsListProvider(activeFilter).future,
+        );
+        final initialBanner = await container.read(
+          alarmNotificationControllerProvider.future,
+        );
+        expect(initialList.items.map((a) => a.id), ['alm-3x-1', 'alm-3x-2']);
+        // Banner sorts active unacknowledged alarms by severity + newest createdTime first.
+        expect(
+          initialBanner.activeUnacknowledgedAlarms.map((a) => a.id),
+          ['alm-3x-2', 'alm-3x-1'],
+        );
+
+        await container
+            .read(alarmsListProvider(activeFilter).notifier)
+            .acknowledge('alm-3x-1');
+
+        expect(
+          container
+              .read(alarmsListProvider(activeFilter))
+              .requireValue
+              .items
+              .map((a) => a.id),
+          ['alm-3x-2'],
+        );
+        expect(
+          container
+              .read(alarmNotificationControllerProvider)
+              .requireValue
+              .activeUnacknowledgedAlarms
+              .map((a) => a.id),
+          ['alm-3x-2'],
+        );
+
+        await container
+            .read(alarmsListProvider(activeFilter).notifier)
+            .clear('alm-3x-2');
+
+        expect(
+          container.read(alarmsListProvider(activeFilter)).requireValue.items,
+          isEmpty,
+        );
+        expect(
+          container
+              .read(alarmNotificationControllerProvider)
+              .requireValue
+              .activeUnacknowledgedAlarms,
+          isEmpty,
+        );
       },
     );
 

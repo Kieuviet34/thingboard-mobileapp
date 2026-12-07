@@ -9,6 +9,7 @@ class FakeAppPreferences implements TbAppPreferences {
     this.serverBaseUrl = ThingsboardAppConstants.defaultApiEndpoint,
     this.sessionMode = SessionMode.live,
     this.themeMode = ThemeMode.system,
+    this.appLanguage,
     this.mapTileProvider,
     this.mapCustomTileUrl,
     this.mapCustomDarkTileUrl,
@@ -17,6 +18,7 @@ class FakeAppPreferences implements TbAppPreferences {
   String serverBaseUrl;
   SessionMode sessionMode;
   ThemeMode themeMode;
+  String? appLanguage;
   String? mapTileProvider;
   String? mapCustomTileUrl;
   String? mapCustomDarkTileUrl;
@@ -46,6 +48,14 @@ class FakeAppPreferences implements TbAppPreferences {
   @override
   Future<void> setThemeMode(ThemeMode mode) async {
     themeMode = mode;
+  }
+
+  @override
+  Future<String?> getAppLanguage() async => appLanguage;
+
+  @override
+  Future<void> setAppLanguage(String languageCode) async {
+    appLanguage = languageCode;
   }
 
   @override

@@ -219,17 +219,20 @@ void main() {
     repo = _MockAlarmRepository();
   });
 
-  List<Override> buildOverrides() => [
+  List<Override> buildOverrides({TbAlarmFilter? initialFilter}) => [
     tbAppPreferencesProvider.overrideWithValue(prefs),
     tbStorageProvider.overrideWithValue(storage),
     wsChannelFactoryProvider.overrideWithValue((_) => FakeWebSocketChannel()),
     alarmRepositoryProvider.overrideWithValue(repo),
+    if (initialFilter != null)
+      alarmFilterProvider.overrideWith((ref) => initialFilter),
   ];
 
   Widget buildTestWidget(
     WidgetTester tester, {
     bool searchMode = false,
     EntityId? originatorId,
+    TbAlarmFilter? initialFilter,
     ThemeData? theme,
     double textScale = 1.0,
     bool disableAnimations = false,
@@ -241,7 +244,7 @@ void main() {
           )
         : const Size(800, 600);
     return ProviderScope(
-      overrides: buildOverrides(),
+      overrides: buildOverrides(initialFilter: initialFilter),
       child: MediaQuery(
         data: MediaQueryData(
           size: size,
@@ -303,7 +306,9 @@ void main() {
     testWidgets('renders alarm list with M3 status badges and severity glyphs', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpWidget(
+        buildTestWidget(tester, initialFilter: const TbAlarmFilter()),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('High Temperature'), findsOneWidget);
@@ -322,7 +327,9 @@ void main() {
     testWidgets('rows are TbListRow with type title and originator meta', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpWidget(
+        buildTestWidget(tester, initialFilter: const TbAlarmFilter()),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(TbListRow), findsNWidgets(3));
@@ -359,7 +366,22 @@ void main() {
       await tester.pumpWidget(buildTestWidget(tester));
       await tester.pumpAndSettle();
 
-      // Ensure critical severity chip is visible in the scrollable row
+      // Default queue shows Active + Unacknowledged only.
+      expect(find.text('High Temperature'), findsOneWidget);
+      expect(find.text('Low Battery'), findsNothing);
+      expect(find.text('Connection Timeout'), findsNothing);
+
+      // Tap "All" status chip to view acknowledged and cleared history too.
+      final allChip = find.byKey(const Key('alarm-status-chip-ANY'));
+      await tester.ensureVisible(allChip);
+      await tester.tap(allChip);
+      await tester.pumpAndSettle();
+
+      expect(find.text('High Temperature'), findsOneWidget);
+      expect(find.text('Low Battery'), findsOneWidget);
+      expect(find.text('Connection Timeout'), findsOneWidget);
+
+      // Ensure critical severity chip is visible in the scrollable row.
       final chipFinder = find.byKey(const Key('alarm-severity-chip-CRITICAL'));
       await tester.ensureVisible(chipFinder);
       await tester.tap(chipFinder);
@@ -369,7 +391,7 @@ void main() {
       expect(find.text('Low Battery'), findsNothing);
       expect(find.text('Connection Timeout'), findsNothing);
 
-      // Tap Reset button to clear filters
+      // Tap Reset button to restore default Active + Unacknowledged queue.
       await tester.ensureVisible(
         find.byKey(const Key('alarm-clear-filters-chip')),
       );
@@ -377,14 +399,16 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('High Temperature'), findsOneWidget);
-      expect(find.text('Low Battery'), findsOneWidget);
-      expect(find.text('Connection Timeout'), findsOneWidget);
+      expect(find.text('Low Battery'), findsNothing);
+      expect(find.text('Connection Timeout'), findsNothing);
     });
 
     testWidgets('toggles search bar and filters alarms by text', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpWidget(
+        buildTestWidget(tester, initialFilter: const TbAlarmFilter()),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(TbAppSearchBar), findsNothing);
@@ -411,7 +435,9 @@ void main() {
     testWidgets(
       'quick ack and clear perform optimistic mutations and show snackbar',
       (WidgetTester tester) async {
-        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpWidget(
+          buildTestWidget(tester, initialFilter: const TbAlarmFilter()),
+        );
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('quick-ack-alarm-1')), findsOneWidget);
@@ -430,25 +456,37 @@ void main() {
       },
     );
 
-    testWidgets('acking a row under the Unack filter removes it', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(buildTestWidget(tester));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'acking a row under default Active+Unack filter immediately removes it',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
 
-      final unack = find.byKey(const Key('alarm-status-chip-UNACK'));
-      await tester.ensureVisible(unack);
-      await tester.tap(unack);
-      await tester.pumpAndSettle();
-      expect(find.text('High Temperature'), findsOneWidget);
-      expect(find.text('Low Battery'), findsNothing);
+        expect(find.text('High Temperature'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('quick-ack-alarm-1')));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('quick-ack-alarm-1')));
+        await tester.pumpAndSettle();
 
-      expect(repo.ackCalls, contains('alarm-1'));
-      expect(find.text('High Temperature'), findsNothing);
-    });
+        expect(repo.ackCalls, contains('alarm-1'));
+        expect(find.text('High Temperature'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'clearing a row under default Active+Unack filter immediately removes it',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        expect(find.text('High Temperature'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('quick-clear-alarm-1')));
+        await tester.pumpAndSettle();
+
+        expect(repo.clearCalls, contains('alarm-1'));
+        expect(find.text('High Temperature'), findsNothing);
+      },
+    );
 
     testWidgets(
       'empty filtered page with a failing next page does not loop and Retry reaches the match',
@@ -545,7 +583,9 @@ void main() {
     testWidgets('summary strip shows animated counts per severity', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpWidget(
+        buildTestWidget(tester, initialFilter: const TbAlarmFilter()),
+      );
       await tester.pumpAndSettle();
 
       int numberIn(Finder scope) => tester
@@ -572,7 +612,9 @@ void main() {
     testWidgets('leading tile uses tonal severity container per row', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpWidget(
+        buildTestWidget(tester, initialFilter: const TbAlarmFilter()),
+      );
       await tester.pumpAndSettle();
 
       final colors = TbStatusColors.light();

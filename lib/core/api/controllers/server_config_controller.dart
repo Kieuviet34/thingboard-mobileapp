@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
 import 'package:thingsboard_democloud_app/constants/app_constants.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
@@ -85,6 +86,90 @@ final wsConnectionStateProvider = StreamProvider<WsConnectionState>((
   yield* service.connectionStateStream;
 });
 
+/// Debounced boolean live-stream indicator preventing UI badge flicker across
+/// dashboards during brief `< 2.5s` WebSocket reconnects or server rejections.
+///
+/// - Initial `authenticated` -> immediately `true`; `disconnected` -> immediately `false`.
+/// - Brief `reconnecting`/`connecting` from an active stream holds `true` for 2.5s
+///   before dropping to `false`.
+/// - After dropping to `false` due to a failed connection loop, requires `authenticated`
+///   to remain stable for 1.2s before flipping back to `true`.
+class WsStableLiveNotifier extends AutoDisposeNotifier<bool> {
+  Timer? _offlineGraceTimer;
+  Timer? _onlineConfirmTimer;
+  bool _droppedFromReconnect = false;
+
+  @override
+  bool build() {
+    ref.onDispose(_cancelTimers);
+
+    ref.listen<AsyncValue<WsConnectionState>>(
+      wsConnectionStateProvider,
+      (_, next) => _handleWsState(next.valueOrNull),
+    );
+
+    final initial = ref.read(wsConnectionStateProvider).valueOrNull;
+    return initial == WsConnectionState.authenticated;
+  }
+
+  void _cancelTimers() {
+    _offlineGraceTimer?.cancel();
+    _offlineGraceTimer = null;
+    _onlineConfirmTimer?.cancel();
+    _onlineConfirmTimer = null;
+  }
+
+  void _handleWsState(WsConnectionState? wsState) {
+    if (wsState == null) return;
+
+    switch (wsState) {
+      case WsConnectionState.authenticated:
+        _offlineGraceTimer?.cancel();
+        _offlineGraceTimer = null;
+        if (state) return;
+        if (!_droppedFromReconnect) {
+          state = true;
+          return;
+        }
+        _onlineConfirmTimer ??= Timer(const Duration(milliseconds: 1200), () {
+          _onlineConfirmTimer = null;
+          final latest = ref.read(wsConnectionStateProvider).valueOrNull;
+          if (latest == WsConnectionState.authenticated) {
+            _droppedFromReconnect = false;
+            state = true;
+          }
+        });
+      case WsConnectionState.disconnected:
+        _cancelTimers();
+        _droppedFromReconnect = false;
+        if (state) state = false;
+      case WsConnectionState.connecting:
+      case WsConnectionState.reconnecting:
+        _onlineConfirmTimer?.cancel();
+        _onlineConfirmTimer = null;
+        if (!state) {
+          if (wsState == WsConnectionState.reconnecting) {
+            _droppedFromReconnect = true;
+          }
+          return;
+        }
+        _offlineGraceTimer ??= Timer(const Duration(milliseconds: 2500), () {
+          _offlineGraceTimer = null;
+          final latest = ref.read(wsConnectionStateProvider).valueOrNull;
+          if (latest != WsConnectionState.authenticated) {
+            _droppedFromReconnect = true;
+            state = false;
+          }
+        });
+    }
+  }
+}
+
+final wsStableLiveProvider =
+    NotifierProvider.autoDispose<WsStableLiveNotifier, bool>(
+      WsStableLiveNotifier.new,
+    );
+
 final serverConfigRepositoryProvider = Provider<ServerConfigRepository>((ref) {
   return RestServerConfigRepository(client: ref.watch(tbApiClientProvider));
 });
@@ -100,23 +185,35 @@ class ServerConfigController extends Notifier<ServerConfigState> {
     );
   }
 
-  /// Loads persisted host/mode/theme preferences once on startup and probes public capabilities.
+  /// Loads persisted host/mode/theme/language preferences once on startup and probes public capabilities.
   Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
 
+    final client = ref.read(tbApiClientProvider);
+    final startGen = client.sessionGeneration;
     final prefs = ref.read(tbAppPreferencesProvider);
-    final baseUrl = await prefs.getServerBaseUrl();
-    final mode = await prefs.getSessionMode();
-    final themeMode = await prefs.getThemeMode();
+    final (baseUrl, mode, themeMode, savedLang) = await (
+      prefs.getServerBaseUrl(),
+      prefs.getSessionMode(),
+      prefs.getThemeMode(),
+      prefs.getAppLanguage(),
+    ).wait;
+
+    ref.read(themeModeProvider.notifier).setThemeMode(themeMode);
+    if (savedLang != null && savedLang.isNotEmpty) {
+      ref
+          .read(appLanguageProvider.notifier)
+          .setLanguage(AppLanguage.fromStorage(savedLang));
+    }
+
+    // Do not overwrite session mode if login/demo/server switch already ran.
+    if (startGen != client.sessionGeneration) return;
 
     final normalizedBaseUrl = _normalize(baseUrl);
-    final client = ref.read(tbApiClientProvider);
     if (client.baseUrl != normalizedBaseUrl) {
       client.switchBaseUrl(normalizedBaseUrl);
     }
-
-    ref.read(themeModeProvider.notifier).setThemeMode(themeMode);
 
     state = state.copyWith(
       baseUrl: normalizedBaseUrl,

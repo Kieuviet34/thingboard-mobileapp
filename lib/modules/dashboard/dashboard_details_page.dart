@@ -4,12 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
-import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
@@ -161,17 +161,19 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final dashboardAsync = ref.watch(
       dashboardDetailsProvider(widget.dashboardId),
     );
     final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
-    final wsState = ref.watch(wsConnectionStateProvider).valueOrNull;
+    final isWsOnline = ref.watch(wsStableLiveProvider);
     final isDemo = mode == SessionMode.demo;
-    final isLiveActive = isDemo || wsState == WsConnectionState.authenticated;
+    final isLiveActive = isDemo || isWsOnline;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
-    final titleText = dashboardAsync.valueOrNull?.info.title ?? 'Dashboard';
+    final titleText =
+        dashboardAsync.valueOrNull?.info.title ?? l10n.dashboardsTitle;
 
     final titleBadge = Container(
       padding: DesignTokens.paddingXs,
@@ -256,9 +258,9 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
           ),
           error: (error, _) => TbEmptyState(
             icon: TbIconKind.dashboardTile,
-            title: 'Failed to load',
+            title: l10n.failedToLoad,
             subtitle: error is TbFailure ? error.message : null,
-            actionLabel: 'Retry',
+            actionLabel: l10n.retry,
             isError: true,
             onAction: () =>
                 ref.invalidate(dashboardDetailsProvider(widget.dashboardId)),
@@ -746,7 +748,7 @@ class _DashboardSummaryCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'metrics',
+                  context.l10n.isVi ? 'chỉ số' : 'metrics',
                   style: textTheme.labelMedium?.copyWith(
                     color: scheme.onPrimaryContainer,
                   ),

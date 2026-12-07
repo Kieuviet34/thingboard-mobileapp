@@ -166,8 +166,9 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     'y_pos',
   };
 
-  static const List<String> _liveAttributeKeys = [
-    'active',
+  /// Attributes requested across `SERVER_ATTRIBUTE`, `SHARED_ATTRIBUTE`, and
+  /// `CLIENT_ATTRIBUTE` (excludes `active`, which lives strictly in `SERVER_ATTRIBUTE`).
+  static const List<String> _sharedAndClientAttributeKeys = [
     'latitude',
     'longitude',
     'lat',
@@ -240,14 +241,55 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     final deviceRepo = ref.watch(deviceRepositoryProvider);
     final telemetryRepo = ref.watch(telemetryRepositoryProvider);
 
+    ref.listen<Map<String, TbAlarmInfo>>(alarmMutationOverlayProvider, (
+      _,
+      overlay,
+    ) {
+      if (state.isLoading || !state.hasValue || overlay.isEmpty) return;
+      var changed = false;
+      for (final entry in overlay.entries) {
+        final mutated = entry.value;
+        if (mutated.isActive) {
+          if (_activeAlarmsById[entry.key] != mutated) {
+            _activeAlarmsById[entry.key] = mutated;
+            changed = true;
+          }
+        } else if (_activeAlarmsById.remove(entry.key) != null) {
+          changed = true;
+        }
+      }
+      if (changed) {
+        final cur = state.valueOrNull;
+        if (cur != null) {
+          state = AsyncData(
+            _composeSnapshot(
+              isLiveStreaming: cur.isLiveStreaming,
+              lastLiveUpdateMs: cur.lastLiveUpdateMs,
+            ),
+          );
+        }
+      }
+    });
+
     List<TbAlarmInfo> activeAlarms = const [];
     try {
-      final alarmsState = await ref.watch(
+      final alarmsState = await ref.read(
         alarmsListProvider(const TbAlarmFilter()).future,
       );
-      activeAlarms = alarmsState.items
-          .where((a) => a.isActive)
-          .toList(growable: false);
+      final overlay = ref.read(alarmMutationOverlayProvider);
+      activeAlarms = [
+        for (final a in alarmsState.items)
+          if (overlay[a.id] case final m?)
+            if (m.isActive)
+              a.copyWith(
+                acknowledged: a.acknowledged || m.acknowledged,
+                cleared: a.cleared || m.cleared,
+              )
+            else
+              ...const <TbAlarmInfo>[]
+          else if (a.isActive)
+            a,
+      ];
     } catch (_) {}
 
     _recordsById.clear();
@@ -296,6 +338,25 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     state = await AsyncValue.guard(build);
   }
 
+  /// Updates or removes an alarm in place when acknowledged/cleared from the UI.
+  void applyAlarmMutation(TbAlarmInfo updated) {
+    if (updated.id.isEmpty) return;
+    if (updated.isActive) {
+      _activeAlarmsById[updated.id] = updated;
+    } else {
+      _activeAlarmsById.remove(updated.id);
+    }
+    if (state.isLoading || !state.hasValue) return;
+    final current = state.valueOrNull;
+    if (current == null) return;
+    state = AsyncData(
+      _composeSnapshot(
+        isLiveStreaming: current.isLiveStreaming,
+        lastLiveUpdateMs: current.lastLiveUpdateMs,
+      ),
+    );
+  }
+
   /// Saves `SERVER_SCOPE` `latitude`, `longitude`, and optional `address` for a device.
   Future<void> saveSensorCoordinates({
     required String deviceId,
@@ -325,11 +386,12 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
 
   static List<Map<String, dynamic>> _buildLatestValueKeySpecs() {
     return <Map<String, dynamic>>[
-      for (final k in _liveAttributeKeys)
+      {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
+      for (final k in _sharedAndClientAttributeKeys)
         {'type': 'SERVER_ATTRIBUTE', 'key': k},
-      for (final k in _liveAttributeKeys)
+      for (final k in _sharedAndClientAttributeKeys)
         {'type': 'SHARED_ATTRIBUTE', 'key': k},
-      for (final k in _liveAttributeKeys)
+      for (final k in _sharedAndClientAttributeKeys)
         {'type': 'CLIENT_ATTRIBUTE', 'key': k},
       for (final k in _liveTimeseriesKeys) {'type': 'TIME_SERIES', 'key': k},
     ];
@@ -354,8 +416,9 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
             {'type': 'ENTITY_FIELD', 'key': 'createdTime'},
           ],
           'latestValues': latestSpecs,
+          // ThingsBoard caps EntityDataQuery pageSize at 100.
           'pageLink': const <String, dynamic>{
-            'pageSize': 200,
+            'pageSize': 100,
             'page': 0,
             'sortOrder': <String, dynamic>{
               'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
@@ -385,7 +448,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     );
 
     _entityDataSub = entityStream.listen((frame) {
-      if (gen != _buildGen) return;
+      if (gen != _buildGen || state.isLoading || !state.hasValue) return;
       if (_foldEntityDataFrame(frame)) {
         state = AsyncData(
           _composeSnapshot(
@@ -397,7 +460,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     }, onError: (_) {});
 
     _alarmDataSub = alarmStream.listen((frame) {
-      if (gen != _buildGen) return;
+      if (gen != _buildGen || state.isLoading || !state.hasValue) return;
       if (_foldAlarmDataFrame(frame)) {
         state = AsyncData(
           _composeSnapshot(
@@ -494,8 +557,9 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
           {'type': 'ENTITY_FIELD', 'key': 'createdTime'},
         ],
         'latestValues': _buildLatestValueKeySpecs(),
+        // ThingsBoard caps EntityDataQuery pageSize at 100.
         'pageLink': const <String, dynamic>{
-          'pageSize': 200,
+          'pageSize': 100,
           'page': 0,
           'sortOrder': <String, dynamic>{
             'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
@@ -522,6 +586,16 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     return records;
   }
 
+  static bool? _tryParseBool(Object? raw) {
+    if (raw is bool) return raw;
+    if (raw is String) {
+      final normalized = raw.trim().toLowerCase();
+      if (normalized == 'true') return true;
+      if (normalized == 'false') return false;
+    }
+    return null;
+  }
+
   _LiveSensorRecord? _parseEntityRow(
     String deviceId,
     Map<String, dynamic> row, {
@@ -545,18 +619,15 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     var isActive = existing?.device.active ?? false;
     var activeTs = existing?.activeTs ?? 0;
     final activeCell = serverAttrs['active'] as Map<String, dynamic>?;
-    if (activeCell != null && activeCell['value'] != null) {
-      final incomingActiveTs = (activeCell['ts'] as num?)?.toInt() ?? 0;
+    final parsedActive = _tryParseBool(activeCell?['value']);
+    if (parsedActive != null) {
+      final incomingActiveTs = (activeCell?['ts'] as num?)?.toInt() ?? 0;
       if (activeTs == 0 ||
-          incomingActiveTs == 0 ||
-          incomingActiveTs >= activeTs) {
-        final rawActive = activeCell['value'];
-        isActive = switch (rawActive) {
-          bool b => b,
-          String s => s.toLowerCase() == 'true',
-          _ => false,
-        };
-        activeTs = incomingActiveTs;
+          (incomingActiveTs > 0 && incomingActiveTs >= activeTs)) {
+        isActive = parsedActive;
+        if (incomingActiveTs > 0) {
+          activeTs = incomingActiveTs;
+        }
       }
     }
 
@@ -565,12 +636,13 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     };
     for (final source in [clientAttrs, sharedAttrs, serverAttrs]) {
       for (final entry in source.entries) {
+        if (entry.key == 'active') continue;
         final cell = entry.value as Map<String, dynamic>?;
         final v = cell?['value'];
         if (v == null || v.toString().isEmpty) continue;
         final ts = (cell?['ts'] as num?)?.toInt() ?? 0;
         final prev = mergedAttrs[entry.key];
-        if (prev == null || prev.ts == 0 || ts == 0 || ts >= prev.ts) {
+        if (prev == null || prev.ts == 0 || (ts > 0 && ts >= prev.ts)) {
           mergedAttrs[entry.key] = _TimestampedValue(value: v, ts: ts);
         }
       }
@@ -587,7 +659,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       final ts = (cell['ts'] as num?)?.toInt() ?? 0;
       final incoming = TbTsPoint.fromJson({'ts': ts, 'value': rawVal});
       final prev = latestTs[entry.key];
-      if (prev == null || prev.ts == 0 || ts == 0 || ts >= prev.ts) {
+      if (prev == null || prev.ts == 0 || (ts > 0 && ts >= prev.ts)) {
         latestTs[entry.key] = incoming;
       }
     }

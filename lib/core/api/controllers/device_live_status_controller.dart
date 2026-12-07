@@ -30,7 +30,13 @@ final deviceLiveStatusProvider = StreamProvider.autoDispose<DeviceLiveSnapshot>(
           'latestValues': <Map<String, dynamic>>[
             {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
           ],
-          'pageLink': <String, dynamic>{'pageSize': 1000, 'page': 0},
+          // ThingsBoard caps EntityDataQuery pageSize at 100.
+          'pageLink': <String, dynamic>{'pageSize': 100, 'page': 0},
+        },
+        'latestCmd': <String, dynamic>{
+          'keys': <Map<String, dynamic>>[
+            {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
+          ],
         },
       },
     );

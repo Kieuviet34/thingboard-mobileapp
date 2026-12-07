@@ -10,7 +10,6 @@ import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/map_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
-import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dart';
@@ -123,11 +122,10 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final tileSpec = mapConfig.resolveTileLayer(isDark: isDark);
     final tileProviderFactory = ref.watch(tbMapTileProviderFactory);
     final sessionMode = ref.watch(serverConfigProvider.select((s) => s.mode));
-    final wsState = ref.watch(wsConnectionStateProvider).valueOrNull;
+    final isWsStableLive = ref.watch(wsStableLiveProvider);
     final isLiveConnected =
         sessionMode == SessionMode.live &&
-        (wsState == WsConnectionState.authenticated ||
-            snapshot.isLiveStreaming);
+        (isWsStableLive || snapshot.isLiveStreaming);
 
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
@@ -321,8 +319,8 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           child: Align(
                             alignment: Alignment.topLeft,
                             child: tileSpec.usingFallback
-                                ? TbStatusBadge(
-                                    key: const Key('sensor-map-fallback-badge'),
+                                ? const TbStatusBadge(
+                                    key: Key('sensor-map-fallback-badge'),
                                     label: 'NO KEY',
                                     icon: TbIconKind.severityWarning,
                                     tone: TbStatusTone.warning,

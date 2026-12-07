@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -9,9 +9,9 @@ import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
-import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
@@ -48,6 +48,7 @@ class HomePage extends ConsumerWidget {
   const HomePage({super.key});
 
   Future<void> _refreshAll(WidgetRef ref) async {
+    ref.read(alarmMutationOverlayProvider.notifier).clearAll();
     ref.invalidate(homeDashboardProvider);
     ref.invalidate(userDashboardsInfoProvider);
     ref.invalidate(alarmsListProvider(const TbAlarmFilter()));
@@ -60,8 +61,9 @@ class HomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
-    final wsState = ref.watch(wsConnectionStateProvider).valueOrNull;
+    final isWsOnline = ref.watch(wsStableLiveProvider);
     final dashboardsAsync = ref.watch(dashboardsListProvider(null));
     final homeInfo = ref.watch(homeDashboardProvider).valueOrNull;
     final userDashInfo = ref.watch(userDashboardsInfoProvider).valueOrNull;
@@ -79,7 +81,6 @@ class HomePage extends ConsumerWidget {
     );
 
     final isDemo = mode == SessionMode.demo;
-    final isWsOnline = wsState == WsConnectionState.authenticated;
     final scrollPadding = EdgeInsets.fromLTRB(
       DesignTokens.spacing16,
       DesignTokens.spacing16,
@@ -90,7 +91,7 @@ class HomePage extends ConsumerWidget {
     return Scaffold(
       appBar: TbAppBar(
         canGoBack: false,
-        title: const Text('Home'),
+        title: Text(l10n.navHome),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: DesignTokens.spacing4),
@@ -111,7 +112,7 @@ class HomePage extends ConsumerWidget {
           ),
           const TbAlarmAuthorityIconButton(),
           IconButton(
-            tooltip: 'All dashboards',
+            tooltip: l10n.allDashboards,
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,
@@ -130,16 +131,18 @@ class HomePage extends ConsumerWidget {
           ),
           error: (error, _) => TbEmptyState(
             icon: TbIconKind.dashboardTile,
-            title: 'Failed to load',
+            title: l10n.failedToLoad,
             subtitle: error is TbFailure ? error.message : null,
-            actionLabel: 'Retry',
+            actionLabel: l10n.retry,
             isError: true,
             onAction: () => _refreshAll(ref),
           ),
           data: (paged) {
             final dashboards = paged.items;
             final alarms = alarmsAsync.valueOrNull?.items ?? const [];
-            final activeAlarms = alarms.where((a) => !a.cleared).length;
+            final activeAlarms = alarms
+                .where((a) => !a.cleared && !a.acknowledged)
+                .length;
             final profiles = profilesAsync.valueOrNull?.items ?? const [];
             final onlineDevices = profiles.fold<int>(
               0,
@@ -220,8 +223,8 @@ class HomePage extends ConsumerWidget {
                           if (dashboards.isEmpty)
                             TbEmptyState(
                               icon: TbIconKind.dashboardTile,
-                              title: 'No dashboards',
-                              actionLabel: 'Refresh',
+                              title: l10n.noDashboards,
+                              actionLabel: l10n.refresh,
                               onAction: () => _refreshAll(ref),
                             )
                           else ...[
@@ -229,7 +232,7 @@ class HomePage extends ConsumerWidget {
                               TbStaggeredEntry(
                                 index: 2,
                                 child: TbSectionCard(
-                                  title: 'Home dashboard',
+                                  title: l10n.homeDashboard,
                                   trailing: TextButton(
                                     style: TextButton.styleFrom(
                                       minimumSize: const Size(
@@ -239,7 +242,7 @@ class HomePage extends ConsumerWidget {
                                     ),
                                     onPressed: () =>
                                         context.push(AppRoutes.dashboards),
-                                    child: const Text('See all'),
+                                    child: Text(l10n.seeAll),
                                   ),
                                   child: _HomeSpotlight(
                                     dashboard: spotlight,
@@ -260,7 +263,7 @@ class HomePage extends ConsumerWidget {
                             ],
                             if (otherDashboards.isNotEmpty)
                               TbSectionCard(
-                                title: 'Starred & recent',
+                                title: l10n.starredAndRecent,
                                 child: Column(
                                   children: [
                                     for (
@@ -326,11 +329,12 @@ class _HomeKpiStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final statusColors = TbStatusColors.of(context);
     final totalDevices = onlineDevices + offlineDevices;
 
     return TbSectionCard(
-      title: 'Overview',
+      title: l10n.isVi ? 'Tổng quan' : 'Overview',
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -351,9 +355,11 @@ class _HomeKpiStrip extends StatelessWidget {
                 onContainer: activeAlarms > 0
                     ? statusColors.onCriticalContainer
                     : statusColors.onClearedContainer,
-                label: 'Alarms',
+                label: l10n.activeAlarmsKpi,
                 value: '$activeAlarms',
-                unit: activeAlarms > 0 ? 'active' : 'clear',
+                unit: l10n.isVi
+                    ? (activeAlarms > 0 ? 'bật' : 'ổn')
+                    : (activeAlarms > 0 ? 'active' : 'clear'),
                 semanticLabel: 'Alarms: $activeAlarms active',
                 isLoading: isLoadingAlarms,
                 onTap: () => context.go(AppRoutes.alarms),
@@ -376,7 +382,7 @@ class _HomeKpiStrip extends StatelessWidget {
                 onContainer: onlineDevices > 0
                     ? statusColors.onOnlineContainer
                     : statusColors.onOfflineContainer,
-                label: 'Devices',
+                label: l10n.devicesTitle,
                 value: devicesUnavailable
                     ? '—'
                     : '$onlineDevices/$totalDevices',
@@ -415,6 +421,7 @@ class _HomeHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -447,7 +454,7 @@ class _HomeHero extends StatelessWidget {
                 Expanded(
                   child: _HeroStat(
                     icon: TbIconKind.navAlarms,
-                    label: 'Alarms',
+                    label: l10n.activeAlarmsKpi,
                     value: activeAlarms,
                     isLoading: isLoadingAlarms,
                     chip: activeAlarms > 0
@@ -464,7 +471,7 @@ class _HomeHero extends StatelessWidget {
                 Expanded(
                   child: _HeroStat(
                     icon: TbIconKind.navDevices,
-                    label: 'Online',
+                    label: l10n.onlineLabel,
                     value: onlineDevices,
                     suffix: '/$total',
                     unavailable: devicesUnavailable,

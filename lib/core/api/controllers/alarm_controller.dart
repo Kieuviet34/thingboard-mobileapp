@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
@@ -19,9 +20,88 @@ final alarmRepositoryProvider = Provider<AlarmRepository>((ref) {
 });
 
 /// Active filter state for the main Alarms view.
+///
+/// Defaults to [TbAlarmFilter.defaultActiveUnack] (`ACTIVE` + `UNACK`) so
+/// acknowledging or clearing an alarm immediately removes it from the queue.
 final alarmFilterProvider = StateProvider.autoDispose<TbAlarmFilter>(
-  (ref) => const TbAlarmFilter(),
+  (ref) => TbAlarmFilter.defaultActiveUnack,
 );
+
+/// Session-scoped overlay of optimistic & confirmed alarm mutations (`ack`,
+/// `clear`, `assign`) so every active [AlarmsNotifier], banner, badge, and map
+/// reflects mutations immediately without self-invalidation flicker or stale
+/// server indexing lag.
+class AlarmMutationOverlayNotifier extends Notifier<Map<String, TbAlarmInfo>> {
+  @override
+  Map<String, TbAlarmInfo> build() {
+    ref.watch(
+      serverConfigProvider.select((s) => (s.mode, s.sessionGeneration)),
+    );
+    return const <String, TbAlarmInfo>{};
+  }
+
+  void put(TbAlarmInfo alarm) {
+    if (alarm.id.isEmpty) return;
+    state = <String, TbAlarmInfo>{...state, alarm.id: alarm};
+  }
+
+  void remove(String alarmId) {
+    if (!state.containsKey(alarmId)) return;
+    final next = Map<String, TbAlarmInfo>.of(state)..remove(alarmId);
+    state = next;
+  }
+
+  void clearAll() {
+    if (state.isEmpty) return;
+    state = const <String, TbAlarmInfo>{};
+  }
+}
+
+final alarmMutationOverlayProvider =
+    NotifierProvider<AlarmMutationOverlayNotifier, Map<String, TbAlarmInfo>>(
+      AlarmMutationOverlayNotifier.new,
+    );
+
+bool _hasAssignee(TbAlarmInfo alarm) =>
+    alarm.assigneeId != null ||
+    alarm.assigneeName != null ||
+    alarm.assigneeEmail != null;
+
+TbAlarmInfo _applyOverlayItem(TbAlarmInfo base, TbAlarmInfo mutated) {
+  final clearAssignee = !_hasAssignee(mutated) && _hasAssignee(base);
+  return base.copyWith(
+    acknowledged: base.acknowledged || mutated.acknowledged,
+    cleared: base.cleared || mutated.cleared,
+    assigneeId: clearAssignee ? null : (mutated.assigneeId ?? base.assigneeId),
+    assigneeName: clearAssignee
+        ? null
+        : (mutated.assigneeName ?? base.assigneeName),
+    assigneeEmail: clearAssignee
+        ? null
+        : (mutated.assigneeEmail ?? base.assigneeEmail),
+    clearAssignee: clearAssignee,
+    ackTs: mutated.ackTs > base.ackTs ? mutated.ackTs : base.ackTs,
+    clearTs: mutated.clearTs > base.clearTs ? mutated.clearTs : base.clearTs,
+  );
+}
+
+TbAlarmInfo _mergeConfirmedAlarm(TbAlarmInfo? existing, TbAlarmInfo confirmed) {
+  if (existing == null || confirmed.type.isNotEmpty) {
+    return confirmed;
+  }
+  final clearAssignee = !_hasAssignee(confirmed) && _hasAssignee(existing);
+  return existing.copyWith(
+    acknowledged: confirmed.acknowledged,
+    cleared: confirmed.cleared,
+    status: confirmed.status,
+    assigneeId: confirmed.assigneeId,
+    assigneeName: confirmed.assigneeName,
+    assigneeEmail: confirmed.assigneeEmail,
+    clearAssignee: clearAssignee,
+    ackTs: confirmed.ackTs > 0 ? confirmed.ackTs : existing.ackTs,
+    clearTs: confirmed.clearTs > 0 ? confirmed.clearTs : existing.clearTs,
+  );
+}
 
 /// Paginated alarms list controller with optimistic ack/clear/assign. A failed
 /// mutation invalidates the whole family so every list re-reads server truth.
@@ -39,10 +119,53 @@ class AlarmsNotifier
   @override
   Future<PagedListState<TbAlarmInfo>> build(TbAlarmFilter arg) async {
     ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
+    ref.listen<Map<String, TbAlarmInfo>>(alarmMutationOverlayProvider, (
+      _,
+      overlay,
+    ) {
+      _applyOverlayToCurrentState(overlay);
+    });
     return _fetchPage(page: 0, filter: arg, existing: const []);
   }
 
+  void _applyOverlayToCurrentState(Map<String, TbAlarmInfo> overlay) {
+    if (state.isLoading || !state.hasValue) return;
+    final current = state.valueOrNull;
+    if (current == null || overlay.isEmpty) return;
+
+    var changed = false;
+    var removedCount = 0;
+    final nextItems = <TbAlarmInfo>[];
+    for (final item in current.items) {
+      final mutated = overlay[item.id];
+      if (mutated == null) {
+        nextItems.add(item);
+        continue;
+      }
+      final effective = _applyOverlayItem(item, mutated);
+      if (arg.matchesStatus(effective)) {
+        if (effective != item) changed = true;
+        nextItems.add(effective);
+      } else {
+        changed = true;
+        removedCount++;
+      }
+    }
+    if (!changed) return;
+
+    state = AsyncData(
+      current.copyWith(
+        items: nextItems,
+        totalElements: (current.totalElements - removedCount).clamp(
+          nextItems.length,
+          1 << 30,
+        ),
+      ),
+    );
+  }
+
   Future<void> refresh() async {
+    ref.read(alarmMutationOverlayProvider.notifier).clearAll();
     state = const AsyncLoading<PagedListState<TbAlarmInfo>>();
     state = await AsyncValue.guard(
       () => _fetchPage(page: 0, filter: arg, existing: const []),
@@ -105,35 +228,35 @@ class AlarmsNotifier
     required TbAlarmInfo Function(TbAlarmInfo) optimisticTransform,
     required Future<TbAlarmInfo> Function() remoteCall,
   }) async {
+    final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
+    final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
+
     final previous = state.valueOrNull;
+    TbAlarmInfo? existingItem;
     if (previous != null) {
-      final updated = [
-        for (final item in previous.items)
-          if (item.id == alarmId) optimisticTransform(item) else item,
-      ];
-      state = AsyncData(previous.copyWith(items: updated));
+      for (final item in previous.items) {
+        if (item.id == alarmId) {
+          existingItem = item;
+          break;
+        }
+      }
+    }
+    existingItem ??= ref.read(alarmMutationOverlayProvider)[alarmId];
+
+    if (existingItem != null) {
+      final optimisticItem = optimisticTransform(existingItem);
+      overlayNotifier.put(optimisticItem);
+      mapNotifier.applyAlarmMutation(optimisticItem);
     }
 
     try {
-      final confirmed = await remoteCall();
-      final latest = state.valueOrNull;
-      if (latest != null) {
-        final keep = arg.matchesStatus(confirmed);
-        state = AsyncData(
-          latest.copyWith(
-            items: [
-              for (final item in latest.items)
-                if (item.id != alarmId) item else if (keep) confirmed,
-            ],
-            totalElements: keep
-                ? latest.totalElements
-                : latest.totalElements - 1,
-          ),
-        );
-      }
+      final rawConfirmed = await remoteCall();
+      final confirmed = _mergeConfirmedAlarm(existingItem, rawConfirmed);
+      overlayNotifier.put(confirmed);
+      mapNotifier.applyAlarmMutation(confirmed);
       ref.invalidate(alarmDetailsProvider(alarmId));
-      ref.invalidate(alarmsListProvider);
     } catch (_) {
+      overlayNotifier.remove(alarmId);
       ref.invalidate(alarmsListProvider);
       rethrow;
     }
@@ -167,11 +290,30 @@ class AlarmsNotifier
       );
     }
 
+    final overlay = ref.read(alarmMutationOverlayProvider);
+    final mergedPageItems = <TbAlarmInfo>[];
+    var skippedByOverlay = 0;
+    for (final raw in result.data) {
+      final mutated = overlay[raw.id];
+      final effective = mutated != null ? _applyOverlayItem(raw, mutated) : raw;
+      if (filter.matchesStatus(effective)) {
+        mergedPageItems.add(effective);
+      } else {
+        skippedByOverlay++;
+      }
+    }
+
+    final combined = page == 0
+        ? mergedPageItems
+        : [...existing, ...mergedPageItems];
     return PagedListState<TbAlarmInfo>(
-      items: page == 0 ? result.data : [...existing, ...result.data],
+      items: combined,
       page: page,
       hasNext: result.hasNext,
-      totalElements: result.totalElements,
+      totalElements: (result.totalElements - skippedByOverlay).clamp(
+        combined.length,
+        1 << 30,
+      ),
     );
   }
 }
@@ -185,8 +327,24 @@ final alarmsListProvider = AsyncNotifierProvider.autoDispose
 class AlarmDetailsNotifier
     extends AutoDisposeFamilyAsyncNotifier<TbAlarmInfo, String> {
   @override
-  Future<TbAlarmInfo> build(String arg) {
-    return ref.watch(alarmRepositoryProvider).getAlarmInfo(arg);
+  Future<TbAlarmInfo> build(String arg) async {
+    ref.listen<TbAlarmInfo?>(
+      alarmMutationOverlayProvider.select((m) => m[arg]),
+      (_, mutated) {
+        if (mutated == null || state.isLoading || !state.hasValue) return;
+        final current = state.valueOrNull;
+        if (current == null) return;
+        final next = _applyOverlayItem(current, mutated);
+        if (next != current) {
+          state = AsyncData(next);
+        }
+      },
+    );
+
+    final fetched = await ref.watch(alarmRepositoryProvider).getAlarmInfo(arg);
+    final mutated = ref.read(alarmMutationOverlayProvider)[arg];
+    if (mutated == null) return fetched;
+    return _applyOverlayItem(fetched, mutated);
   }
 
   Future<void> acknowledge() => _mutate(
@@ -205,7 +363,7 @@ class AlarmDetailsNotifier
         : a.copyWith(
             assigneeId: assignee.id,
             assigneeName: assignee.displayName,
-            assigneeEmail: assignee.email,
+            assigneeEmail: assignee.assigneeEmailSafe,
           ),
     () => assignee == null
         ? ref.read(alarmRepositoryProvider).unassignAlarm(arg)
@@ -216,19 +374,37 @@ class AlarmDetailsNotifier
     TbAlarmInfo Function(TbAlarmInfo) optimistic,
     Future<TbAlarmInfo> Function() remote,
   ) async {
+    final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
+    final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
     final prev = state.valueOrNull;
     if (prev != null) {
-      state = AsyncData(optimistic(prev));
+      final opt = optimistic(prev);
+      if (!state.isLoading && state.hasValue) {
+        state = AsyncData(opt);
+      }
+      overlayNotifier.put(opt);
+      mapNotifier.applyAlarmMutation(opt);
     }
     try {
-      final confirmed = await remote();
-      state = AsyncData(confirmed);
+      final rawConfirmed = await remote();
+      final confirmed = _mergeConfirmedAlarm(prev, rawConfirmed);
+      if (!state.isLoading && state.hasValue) {
+        state = AsyncData(confirmed);
+      }
+      overlayNotifier.put(confirmed);
+      mapNotifier.applyAlarmMutation(confirmed);
       ref.invalidate(alarmCommentsProvider(arg));
     } catch (_) {
+      overlayNotifier.remove(arg);
       ref.invalidateSelf();
+      ref.invalidate(alarmsListProvider);
       rethrow;
     }
   }
+}
+
+extension on TbUserEmailInfo {
+  String get assigneeEmailSafe => email;
 }
 
 final alarmDetailsProvider = AsyncNotifierProvider.autoDispose
@@ -259,7 +435,7 @@ class AlarmCommentsNotifier
         .read(alarmRepositoryProvider)
         .addComment(arg, trimmed);
     final current = state.valueOrNull;
-    if (current != null) {
+    if (current != null && !state.isLoading && state.hasValue) {
       state = AsyncData(
         current.copyWith(
           items: [...current.items, created],

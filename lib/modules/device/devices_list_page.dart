@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/core/api/ws/device_live_status.dart';
-import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/device_live_status.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/device/device_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -107,6 +108,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final query = _query;
     final devicesAsync = ref.watch(devicesListProvider(query));
     final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
@@ -144,10 +146,10 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search devices',
+            searchHint: l10n.searchDevices,
             leading: IconButton(
               key: const Key('devices-search-close-button'),
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -169,12 +171,12 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
             title: Text(
               _profileTitle != null && _profileTitle!.isNotEmpty
                   ? _profileTitle!
-                  : 'Devices',
+                  : l10n.devicesTitle,
             ),
             actions: [
               IconButton(
                 key: const Key('devices-list-search-toggle'),
-                tooltip: 'Search devices',
+                tooltip: l10n.searchDevices,
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -196,7 +198,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
         children: [
           FilterChip(
             key: const Key('device-filter-all'),
-            label: const Text('All'),
+            label: Text(l10n.allLabel),
             selected: _activeFilter == null,
             onSelected: (_) => setState(() => _activeFilter = null),
           ),
@@ -206,7 +208,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
               TbIconKind.livePulse,
               size: DesignTokens.iconXs,
             ),
-            label: const Text('Online'),
+            label: Text(l10n.onlineLabel),
             selected: _activeFilter == true,
             onSelected: (selected) =>
                 setState(() => _activeFilter = selected ? true : null),
@@ -217,7 +219,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
               TbIconKind.offlineNode,
               size: DesignTokens.iconXs,
             ),
-            label: const Text('Offline'),
+            label: Text(l10n.offlineLabel),
             selected: _activeFilter == false,
             onSelected: (selected) =>
                 setState(() => _activeFilter = selected ? false : null),
@@ -261,12 +263,18 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
         return wrapWithFilters(
           TbEmptyState(
             icon: TbIconKind.severityCritical,
-            title: is403 ? 'Access Restricted' : 'Failed to load devices',
+            title: is403
+                ? l10n.accessRestricted
+                : (l10n.isVi
+                      ? 'Không tải được thiết bị'
+                      : 'Failed to load devices'),
             subtitle: is403
-                ? 'You do not have permission to view devices.'
+                ? (l10n.isVi
+                      ? 'Bạn không có quyền xem thiết bị.'
+                      : 'You do not have permission to view devices.')
                 : (err is TbFailure ? err.message : err.toString()),
             isError: true,
-            actionLabel: is403 ? null : 'Retry',
+            actionLabel: is403 ? null : l10n.retry,
             onAction: is403
                 ? null
                 : () => ref.read(devicesListProvider(query).notifier).refresh(),
@@ -278,9 +286,11 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
           return wrapWithFilters(
             TbEmptyState(
               icon: TbIconKind.navDevices,
-              title: 'No devices found',
-              subtitle: hasFilters ? 'Try clearing filters' : null,
-              actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
+              title: l10n.isVi ? 'Không tìm thấy thiết bị' : 'No devices found',
+              subtitle: hasFilters
+                  ? (l10n.isVi ? 'Thử xóa bộ lọc' : 'Try clearing filters')
+                  : null,
+              actionLabel: hasFilters ? l10n.clearFilters : l10n.refresh,
               onAction: hasFilters
                   ? _clearFilters
                   : () =>
@@ -321,7 +331,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
                             onPressed: () => ref
                                 .read(devicesListProvider(query).notifier)
                                 .loadNextPage(),
-                            child: const Text('Retry loading more'),
+                            child: Text(l10n.retryLoadingMore),
                           )
                         : const TbShimmer(width: 140, height: 18),
                   ),
@@ -365,9 +375,9 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
                       deviceId: effectiveSelectedId,
                       embedded: true,
                     )
-                  : const TbEmptyState(
+                  : TbEmptyState(
                       icon: TbIconKind.navDevices,
-                      title: 'Select a device',
+                      title: l10n.isVi ? 'Chọn thiết bị' : 'Select a device',
                     ),
             ),
           ],
@@ -397,18 +407,23 @@ class _DeviceListRow extends StatelessWidget {
 
   static const double _rowMinHeight = 110;
 
-  String _relativeTime(int epochMs) {
+  String _relativeTime(int epochMs, {required bool isVi}) {
     if (epochMs <= 0) return '';
     final diff = DateTime.now().difference(
       DateTime.fromMillisecondsSinceEpoch(epochMs),
     );
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
+    if (diff.inMinutes < 60) {
+      return isVi ? '${diff.inMinutes}p trước' : '${diff.inMinutes}m ago';
+    }
+    if (diff.inHours < 24) {
+      return isVi ? '${diff.inHours}g trước' : '${diff.inHours}h ago';
+    }
+    return isVi ? '${diff.inDays}ng trước' : '${diff.inDays}d ago';
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final iconKind = TbIcons.kindForDeviceType(device.type);
@@ -517,7 +532,7 @@ class _DeviceListRow extends StatelessWidget {
                     DesignTokens.spacing12,
                   ),
                   child: Text(
-                    _relativeTime(device.createdTime),
+                    _relativeTime(device.createdTime, isVi: l10n.isVi),
                     style: TbTextStyles.tabular(
                       textTheme.labelSmall ?? TbTextStyles.labelSmall,
                     ).copyWith(color: scheme.onSurfaceVariant),

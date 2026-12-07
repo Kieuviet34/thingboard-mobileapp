@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -61,6 +62,11 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
 
   EntityId get _entityId =>
       EntityId(entityType: EntityType.asset, id: widget.assetId);
+
+  TbAlarmFilter get _assetActiveAlarmsFilter => TbAlarmFilter(
+    originatorId: _entityId,
+    statusList: const {AlarmSearchStatus.active},
+  );
 
   Widget _bottomSafeState(Widget child) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -422,17 +428,15 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
   }
 
   Widget _buildAlarmsTab() {
-    final alarmsAsync = ref.watch(
-      alarmsListProvider(TbAlarmFilter(originatorId: _entityId)),
-    );
+    final l10n = context.l10n;
+    final filter = _assetActiveAlarmsFilter;
+    final alarmsAsync = ref.watch(alarmsListProvider(filter));
 
     return alarmsAsync.when(
       error: (e, _) => _bottomSafeState(
         _errorState(
-          'Failed to load alarms',
-          () => ref.invalidate(
-            alarmsListProvider(TbAlarmFilter(originatorId: _entityId)),
-          ),
+          l10n.failedToLoadAlarms,
+          () => ref.invalidate(alarmsListProvider(filter)),
         ),
       ),
       loading: () => SingleChildScrollView(
@@ -456,7 +460,7 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
         }
         return _tabList([
           TbSectionCard(
-            title: 'Alarms',
+            title: l10n.alarmsTitle,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -490,28 +494,16 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
                               if (!alarm.acknowledged)
                                 TextButton(
                                   onPressed: () => ref
-                                      .read(
-                                        alarmsListProvider(
-                                          TbAlarmFilter(
-                                            originatorId: _entityId,
-                                          ),
-                                        ).notifier,
-                                      )
+                                      .read(alarmsListProvider(filter).notifier)
                                       .acknowledge(alarm.id),
-                                  child: const Text('Acknowledge'),
+                                  child: Text(l10n.acknowledge),
                                 ),
                               if (!alarm.cleared)
                                 FilledButton.tonal(
                                   onPressed: () => ref
-                                      .read(
-                                        alarmsListProvider(
-                                          TbAlarmFilter(
-                                            originatorId: _entityId,
-                                          ),
-                                        ).notifier,
-                                      )
+                                      .read(alarmsListProvider(filter).notifier)
                                       .clear(alarm.id),
-                                  child: const Text('Clear'),
+                                  child: Text(l10n.clearShort),
                                 ),
                             ],
                           ),
@@ -629,9 +621,18 @@ class _AssetHeaderCard extends ConsumerWidget {
         .watch(entityLatestTelemetryProvider(entityId))
         .valueOrNull;
     final alarms = ref
-        .watch(alarmsListProvider(TbAlarmFilter(originatorId: entityId)))
+        .watch(
+          alarmsListProvider(
+            TbAlarmFilter(
+              originatorId: entityId,
+              statusList: const {AlarmSearchStatus.active},
+            ),
+          ),
+        )
         .valueOrNull;
-    final openAlarms = alarms?.items.where((a) => !a.cleared).length;
+    final openAlarms = alarms?.items
+        .where((a) => !a.cleared && !a.acknowledged)
+        .length;
     final onColor = scheme.onPrimaryContainer;
 
     return Container(

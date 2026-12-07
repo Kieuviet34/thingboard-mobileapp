@@ -63,6 +63,12 @@ class TbAlarmFilter {
     this.originatorId,
   });
 
+  /// Default active-unacknowledged filter for the operator Alarms inbox so
+  /// acknowledging or clearing an alarm removes it from the active queue.
+  static const TbAlarmFilter defaultActiveUnack = TbAlarmFilter(
+    statusList: {AlarmSearchStatus.active, AlarmSearchStatus.unack},
+  );
+
   final String? textSearch;
   final Set<AlarmSearchStatus> statusList;
   final Set<AlarmSeverity> severityList;
@@ -164,7 +170,9 @@ class TbAlarmInfo {
   });
 
   factory TbAlarmInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
+    final idObj =
+        EntityId.maybeFromJson(json['id']) ??
+        EntityId.maybeFromJson(json['entityId']);
     final assignee = json['assignee'] as Map<String, dynamic>?;
     final assigneeIdObj = EntityId.maybeFromJson(json['assigneeId']);
     final first = assignee?['firstName'] as String? ?? '';
@@ -172,24 +180,49 @@ class TbAlarmInfo {
     final email = assignee?['email'] as String?;
     final fullName = '$first $last'.trim();
 
+    final latestAlarmFields =
+        (json['latest'] as Map<String, dynamic>?)?['ALARM_FIELD']
+            as Map<String, dynamic>?;
+    String? alarmFieldStr(String key) =>
+        (latestAlarmFields?[key] as Map<String, dynamic>?)?['value']
+            ?.toString();
+
+    final statusStr = (json['status'] as String?) ?? alarmFieldStr('status');
+    final upperStatus = statusStr?.trim().toUpperCase();
+    final ackTsVal = (json['ackTs'] as num?)?.toInt() ?? 0;
+    final clearTsVal = (json['clearTs'] as num?)?.toInt() ?? 0;
+
+    // ThingsBoard 3.x payloads omit `acknowledged`/`cleared` booleans and
+    // encode state in `status` (`ACTIVE_ACK`, `CLEARED_UNACK`, `CLEARED_ACK`)
+    // and `ackTs` / `clearTs`.
+    final inferredAck =
+        (upperStatus != null &&
+            (upperStatus.endsWith('_ACK') || upperStatus == 'ACK')) ||
+        ackTsVal > 0;
+    final inferredCleared =
+        (upperStatus != null && upperStatus.startsWith('CLEARED')) ||
+        clearTsVal > 0;
+
     return TbAlarmInfo(
       id: idObj?.id ?? (json['id'] as String? ?? ''),
-      type: json['type'] as String? ?? '',
-      severity: AlarmSeverity.fromWire(json['severity'] as String?),
-      acknowledged: json['acknowledged'] as bool? ?? false,
-      cleared: json['cleared'] as bool? ?? false,
+      type: (json['type'] as String?) ?? alarmFieldStr('type') ?? '',
+      severity: AlarmSeverity.fromWire(
+        (json['severity'] as String?) ?? alarmFieldStr('severity'),
+      ),
+      acknowledged: (json['acknowledged'] as bool? ?? false) || inferredAck,
+      cleared: (json['cleared'] as bool? ?? false) || inferredCleared,
       createdTime: (json['createdTime'] as num?)?.toInt() ?? 0,
       originator: EntityId.maybeFromJson(json['originator']),
       originatorName: json['originatorName'] as String? ?? '',
       originatorDisplayName: json['originatorDisplayName'] as String?,
-      status: json['status'] as String?,
+      status: statusStr,
       assigneeId: assigneeIdObj?.id,
       assigneeName: fullName.isNotEmpty ? fullName : email,
       assigneeEmail: email,
       startTs: (json['startTs'] as num?)?.toInt() ?? 0,
       endTs: (json['endTs'] as num?)?.toInt() ?? 0,
-      ackTs: (json['ackTs'] as num?)?.toInt() ?? 0,
-      clearTs: (json['clearTs'] as num?)?.toInt() ?? 0,
+      ackTs: ackTsVal,
+      clearTs: clearTsVal,
       details: json['details'] as Map<String, dynamic>? ?? const {},
     );
   }
@@ -238,17 +271,24 @@ class TbAlarmInfo {
     int? ackTs,
     int? clearTs,
   }) {
+    final nextAck = acknowledged ?? this.acknowledged;
+    final nextCleared = cleared ?? this.cleared;
+    final computedStatus =
+        status ??
+        ((acknowledged != null || cleared != null)
+            ? '${nextCleared ? 'CLEARED' : 'ACTIVE'}_${nextAck ? 'ACK' : 'UNACK'}'
+            : this.status);
     return TbAlarmInfo(
       id: id,
       type: type,
       severity: severity,
-      acknowledged: acknowledged ?? this.acknowledged,
-      cleared: cleared ?? this.cleared,
+      acknowledged: nextAck,
+      cleared: nextCleared,
       createdTime: createdTime,
       originator: originator,
       originatorName: originatorName,
       originatorDisplayName: originatorDisplayName,
-      status: status ?? this.status,
+      status: computedStatus,
       assigneeId: clearAssignee ? null : (assigneeId ?? this.assigneeId),
       assigneeName: clearAssignee ? null : (assigneeName ?? this.assigneeName),
       assigneeEmail: clearAssignee

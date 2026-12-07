@@ -139,8 +139,8 @@ final class RestDeviceRepository implements DeviceRepository {
   ) async {
     final counts = <String, ({int active, int inactive})>{};
     try {
-      // Pages of 1000 until the server says there is no next page; the bound
-      // only guards against a server that never ends the list.
+      // Pages of 100 (ThingsBoard EntityDataQuery cap) until the server says
+      // there is no next page; the bound guards against an unbounded stream.
       for (var page = 0; page < 10000; page++) {
         final response = await _client.post<Map<String, dynamic>>(
           '/api/entitiesQuery/find',
@@ -157,7 +157,7 @@ final class RestDeviceRepository implements DeviceRepository {
               {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
             ],
             'pageLink': <String, dynamic>{
-              'pageSize': 1000,
+              'pageSize': 100,
               'page': page,
               'sortOrder': const <String, dynamic>{
                 'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
@@ -208,9 +208,19 @@ final class RestDeviceRepository implements DeviceRepository {
 
   static bool _parseBoolWire(Object? raw) => switch (raw) {
     bool b => b,
-    String s => s.toLowerCase() == 'true',
+    String s => s.trim().toLowerCase() == 'true',
     _ => false,
   };
+
+  static bool? _tryParseBoolWire(Object? raw) {
+    if (raw is bool) return raw;
+    if (raw is String) {
+      final normalized = raw.trim().toLowerCase();
+      if (normalized == 'true') return true;
+      if (normalized == 'false') return false;
+    }
+    return null;
+  }
 
   @override
   Future<PageData<TbDeviceInfo>> getDevices(
@@ -458,7 +468,7 @@ final class RestDeviceRepository implements DeviceRepository {
             {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
           ],
           'pageLink': <String, dynamic>{
-            'pageSize': query.pageSize,
+            'pageSize': query.pageSize.clamp(1, 100),
             'page': query.page,
             if (search.isNotEmpty) 'textSearch': search,
           },
@@ -492,8 +502,9 @@ final class RestDeviceRepository implements DeviceRepository {
           latest['SERVER_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
       String fieldStr(String key) =>
           (fields[key] as Map<String, dynamic>?)?['value']?.toString() ?? '';
-      final activeVal =
-          (serverAttrs['active'] as Map<String, dynamic>?)?['value'];
+      final parsedActive = _tryParseBoolWire(
+        (serverAttrs['active'] as Map<String, dynamic>?)?['value'],
+      );
       final createdRaw = fieldStr('createdTime');
 
       items.add(
@@ -503,9 +514,7 @@ final class RestDeviceRepository implements DeviceRepository {
           type: fieldStr('type'),
           label: fieldStr('label'),
           deviceProfileId: filter.deviceProfileId,
-          active: activeVal != null
-              ? _parseBoolWire(activeVal)
-              : (filter.active ?? false),
+          active: parsedActive ?? filter.active ?? false,
           createdTime: int.tryParse(createdRaw) ?? 0,
         ),
       );
@@ -524,7 +533,11 @@ final class RestDeviceRepository implements DeviceRepository {
     CancelToken? cancelToken,
   }) async {
     try {
-      final ids = items.map((d) => d.id).where((id) => id.isNotEmpty).toList();
+      final ids = items
+          .map((d) => d.id)
+          .where((id) => id.isNotEmpty)
+          .take(100)
+          .toList();
       if (ids.isEmpty) return items;
 
       final response = await _client.post<Map<String, dynamic>>(
@@ -538,7 +551,10 @@ final class RestDeviceRepository implements DeviceRepository {
           'latestValues': const <Map<String, dynamic>>[
             {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
           ],
-          'pageLink': <String, dynamic>{'pageSize': ids.length, 'page': 0},
+          'pageLink': <String, dynamic>{
+            'pageSize': ids.length.clamp(1, 100),
+            'page': 0,
+          },
         },
         cancelToken: cancelToken,
       );
@@ -551,10 +567,11 @@ final class RestDeviceRepository implements DeviceRepository {
         if (id == null) continue;
         final latest = row['latest'] as Map<String, dynamic>?;
         final serverAttr = latest?['SERVER_ATTRIBUTE'] as Map<String, dynamic>?;
-        final rawVal =
-            (serverAttr?['active'] as Map<String, dynamic>?)?['value'];
-        if (rawVal != null) {
-          activeById[id] = _parseBoolWire(rawVal);
+        final parsedActive = _tryParseBoolWire(
+          (serverAttr?['active'] as Map<String, dynamic>?)?['value'],
+        );
+        if (parsedActive != null) {
+          activeById[id] = parsedActive;
         }
       }
       if (activeById.isEmpty) return items;

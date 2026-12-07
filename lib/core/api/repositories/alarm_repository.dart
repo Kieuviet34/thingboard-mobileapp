@@ -121,42 +121,105 @@ final class RestAlarmRepository implements AlarmRepository {
 
   @override
   Future<TbAlarmInfo> getAlarmInfo(String alarmId) async {
-    final response = await _client.get<Map<String, dynamic>>(
-      '/api/alarm/info/$alarmId',
+    try {
+      final response = await _client.get<Map<String, dynamic>>(
+        '/api/alarm/info/$alarmId',
+      );
+      return TbAlarmInfo.fromJson(response.data ?? const <String, dynamic>{});
+    } on TbFailure catch (e) {
+      if (e.type != TbFailureType.notFound) rethrow;
+      final fallback = await _client.get<Map<String, dynamic>>(
+        '/api/alarm/$alarmId',
+      );
+      return TbAlarmInfo.fromJson(fallback.data ?? const <String, dynamic>{});
+    }
+  }
+
+  Future<TbAlarmInfo> _parseMutationResponse(
+    String alarmId,
+    Object? rawData, {
+    bool? forceAcknowledged,
+    bool? forceCleared,
+    bool clearAssignee = false,
+  }) async {
+    TbAlarmInfo parsed;
+    if (rawData is Map<String, dynamic> && rawData.isNotEmpty) {
+      parsed = TbAlarmInfo.fromJson(rawData);
+    } else {
+      // ThingsBoard 3.x `/ack` and `/clear` return `200 OK` with an empty body.
+      try {
+        parsed = await getAlarmInfo(alarmId);
+      } catch (_) {
+        parsed = TbAlarmInfo(
+          id: alarmId,
+          type: '',
+          severity: AlarmSeverity.indeterminate,
+          acknowledged: forceAcknowledged ?? false,
+          cleared: forceCleared ?? false,
+          createdTime: 0,
+        );
+      }
+    }
+    if (parsed.id.isEmpty) {
+      parsed = TbAlarmInfo(
+        id: alarmId,
+        type: parsed.type,
+        severity: parsed.severity,
+        acknowledged: forceAcknowledged ?? parsed.acknowledged,
+        cleared: forceCleared ?? parsed.cleared,
+        createdTime: parsed.createdTime,
+        originator: parsed.originator,
+        originatorName: parsed.originatorName,
+        originatorDisplayName: parsed.originatorDisplayName,
+        status: parsed.status,
+        assigneeId: parsed.assigneeId,
+        assigneeName: parsed.assigneeName,
+        assigneeEmail: parsed.assigneeEmail,
+        startTs: parsed.startTs,
+        endTs: parsed.endTs,
+        ackTs: parsed.ackTs,
+        clearTs: parsed.clearTs,
+        details: parsed.details,
+        dashboardId: parsed.dashboardId,
+      );
+    }
+    return parsed.copyWith(
+      acknowledged: forceAcknowledged ?? parsed.acknowledged,
+      cleared: forceCleared ?? parsed.cleared,
+      clearAssignee: clearAssignee,
     );
-    return TbAlarmInfo.fromJson(response.data ?? const <String, dynamic>{});
   }
 
   @override
   Future<TbAlarmInfo> ackAlarm(String alarmId) async {
-    final response = await _client.post<Map<String, dynamic>>(
-      '/api/alarm/$alarmId/ack',
+    final response = await _client.post<dynamic>('/api/alarm/$alarmId/ack');
+    return _parseMutationResponse(
+      alarmId,
+      response.data,
+      forceAcknowledged: true,
     );
-    return TbAlarmInfo.fromJson(response.data ?? const <String, dynamic>{});
   }
 
   @override
   Future<TbAlarmInfo> clearAlarm(String alarmId) async {
-    final response = await _client.post<Map<String, dynamic>>(
-      '/api/alarm/$alarmId/clear',
-    );
-    return TbAlarmInfo.fromJson(response.data ?? const <String, dynamic>{});
+    final response = await _client.post<dynamic>('/api/alarm/$alarmId/clear');
+    return _parseMutationResponse(alarmId, response.data, forceCleared: true);
   }
 
   @override
   Future<TbAlarmInfo> assignAlarm(String alarmId, String assigneeId) async {
-    final response = await _client.post<Map<String, dynamic>>(
+    final response = await _client.post<dynamic>(
       '/api/alarm/$alarmId/assign/$assigneeId',
     );
-    return TbAlarmInfo.fromJson(response.data ?? const <String, dynamic>{});
+    return _parseMutationResponse(alarmId, response.data);
   }
 
   @override
   Future<TbAlarmInfo> unassignAlarm(String alarmId) async {
-    final response = await _client.delete<Map<String, dynamic>>(
+    final response = await _client.delete<dynamic>(
       '/api/alarm/$alarmId/assign',
     );
-    return TbAlarmInfo.fromJson(response.data ?? const <String, dynamic>{});
+    return _parseMutationResponse(alarmId, response.data, clearAssignee: true);
   }
 
   @override

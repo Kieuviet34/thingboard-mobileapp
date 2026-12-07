@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
@@ -27,11 +29,20 @@ class ThingsboardDemoCloudApp extends ConsumerWidget {
     });
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final appLanguage = ref.watch(appLanguageProvider);
 
     return ToastificationWrapper(
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
         title: 'ThingsBoard PE',
+        locale: appLanguage.locale,
+        supportedLocales: TbStrings.supportedLocales,
+        localizationsDelegates: const [
+          TbStrings.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
         themeMode: themeMode,
         theme: tbLightTheme(),
         darkTheme: tbDarkTheme(),

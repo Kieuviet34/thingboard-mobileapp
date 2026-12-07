@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -19,22 +20,24 @@ import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dar
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_network_inspector_dialog.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 /// Profile & Settings hub managing user profile, password rotation, theme,
-/// host endpoint / session mode switching, and notification preferences.
+/// language, host endpoint / session mode switching, and notification preferences.
 class ProfileSettingsPage extends ConsumerWidget {
   const ProfileSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final profileAsync = ref.watch(userProfileControllerProvider);
     final serverConfig = ref.watch(serverConfigProvider);
     final mapConfig = ref.watch(mapConfigProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final appLanguage = ref.watch(appLanguageProvider);
     final notifSettingsAsync = ref.watch(notificationSettingsProvider);
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -46,10 +49,7 @@ class ProfileSettingsPage extends ConsumerWidget {
     );
 
     return Scaffold(
-      appBar: TbAppBar(
-        canGoBack: true,
-        title: const Text('Profile & Settings'),
-      ),
+      appBar: TbAppBar(canGoBack: true, title: Text(l10n.profileAndSettings)),
       body: SafeArea(
         bottom: false,
         child: Center(
@@ -60,9 +60,9 @@ class ProfileSettingsPage extends ConsumerWidget {
             child: profileAsync.when(
               error: (error, _) => TbEmptyState(
                 icon: TbIconKind.customerOrg,
-                title: 'Failed to load profile',
+                title: l10n.failedToLoadProfile,
                 subtitle: error.toString(),
-                actionLabel: 'Retry',
+                actionLabel: l10n.retry,
                 onAction: () => ref.invalidate(userProfileControllerProvider),
                 isError: true,
               ),
@@ -96,12 +96,12 @@ class ProfileSettingsPage extends ConsumerWidget {
                     TbStaggeredEntry(
                       index: 1,
                       child: _SettingsGroup(
-                        title: 'Security & Account',
+                        title: l10n.securityAndAccount,
                         children: [
                           _SettingsTile(
                             icon: Icons.lock_outline_rounded,
-                            title: 'Change Password',
-                            subtitle: 'Update credentials with password policy',
+                            title: l10n.changePassword,
+                            subtitle: l10n.changePasswordSubtitle,
                             onTap: () => _openChangePasswordDialog(
                               context,
                               ref,
@@ -111,7 +111,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                           _SettingsTile(
                             icon: Icons.badge_outlined,
                             tone: _TileTone.tertiary,
-                            title: 'User Authority',
+                            title: l10n.userAuthority,
                             subtitle: user.authority.displayLabel,
                             trailing: Container(
                               padding: const EdgeInsets.symmetric(
@@ -142,7 +142,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                     TbStaggeredEntry(
                       index: 2,
                       child: TbSectionCard(
-                        title: 'Theme Mode',
+                        title: l10n.themeModeTitle,
                         child: SegmentedButton<ThemeMode>(
                           key: const Key('theme_mode_segments'),
                           showSelectedIcon: false,
@@ -158,17 +158,17 @@ class ProfileSettingsPage extends ConsumerWidget {
                             for (final (mode, label, icon) in [
                               (
                                 ThemeMode.system,
-                                'System',
+                                l10n.themeSystem,
                                 Icons.brightness_auto_rounded,
                               ),
                               (
                                 ThemeMode.light,
-                                'Light',
+                                l10n.themeLight,
                                 Icons.light_mode_outlined,
                               ),
                               (
                                 ThemeMode.dark,
-                                'Dark',
+                                l10n.themeDark,
                                 Icons.dark_mode_outlined,
                               ),
                             ])
@@ -202,22 +202,80 @@ class ProfileSettingsPage extends ConsumerWidget {
                     ),
                     const SizedBox(height: DesignTokens.spacing16),
 
+                    // Language
                     TbStaggeredEntry(
                       index: 3,
+                      child: TbSectionCard(
+                        title: l10n.languageTitle,
+                        child: SegmentedButton<AppLanguage>(
+                          key: const Key('app_language_segments'),
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(
+                            visualDensity: VisualDensity.standard,
+                            padding: WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(
+                                horizontal: DesignTokens.spacing4,
+                              ),
+                            ),
+                          ),
+                          segments: [
+                            for (final lang in AppLanguage.values)
+                              ButtonSegment<AppLanguage>(
+                                value: lang,
+                                icon:
+                                    MediaQuery.textScalerOf(context).scale(14) >
+                                        18
+                                    ? null
+                                    : const Icon(
+                                        Icons.translate_rounded,
+                                        size: DesignTokens.iconSmall,
+                                      ),
+                                label: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(lang.displayLabel, maxLines: 1),
+                                ),
+                              ),
+                          ],
+                          selected: {appLanguage},
+                          onSelectionChanged: (selected) async {
+                            final newLang = selected.first;
+                            ref
+                                .read(appLanguageProvider.notifier)
+                                .setLanguage(newLang);
+                            await ref
+                                .read(tbAppPreferencesProvider)
+                                .setAppLanguage(newLang.code);
+                            try {
+                              await ref
+                                  .read(userProfileControllerProvider.notifier)
+                                  .updateProfile(
+                                    user.copyWith(language: newLang.tbWireLang),
+                                  );
+                            } catch (_) {
+                              // Keep local language active if server sync fails.
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: DesignTokens.spacing16),
+
+                    TbStaggeredEntry(
+                      index: 4,
                       child: _SettingsGroup(
-                        title: 'Display',
+                        title: l10n.displayTitle,
                         children: [
                           _SettingsTile(
                             icon: Icons.label_outline,
                             tone: _TileTone.primary,
-                            title: 'Display names',
-                            subtitle: 'Rename telemetry keys',
+                            title: l10n.displayNames,
+                            subtitle: l10n.displayNamesSubtitle,
                             onTap: () => context.push(AppRoutes.displayNames),
                           ),
                           _SettingsTile(
                             icon: Icons.layers_outlined,
                             tone: _TileTone.secondary,
-                            title: 'Map Provider & API',
+                            title: l10n.mapProviderAndApi,
                             subtitle: mapConfig.summarySubtitle,
                             onTap: () => showTbMapConfigSheet(context),
                           ),
@@ -225,16 +283,17 @@ class ProfileSettingsPage extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: DesignTokens.spacing16),
+
                     // Server & Session Mode
                     TbStaggeredEntry(
-                      index: 4,
+                      index: 5,
                       child: _SettingsGroup(
-                        title: 'Server & Connectivity',
+                        title: l10n.serverAndConnectivity,
                         children: [
                           _SettingsTile(
                             icon: Icons.dns_outlined,
                             tone: _TileTone.secondary,
-                            title: 'ThingsBoard Server',
+                            title: l10n.thingsboardServer,
                             subtitle: serverConfig.baseUrl,
                             onTap: () => _openServerDialog(
                               context,
@@ -249,10 +308,10 @@ class ProfileSettingsPage extends ConsumerWidget {
                             icon: serverConfig.mode == SessionMode.demo
                                 ? Icons.science_outlined
                                 : Icons.cloud_done_outlined,
-                            title: 'Session Mode',
+                            title: l10n.sessionModeTitle,
                             subtitle: serverConfig.mode == SessionMode.demo
-                                ? 'Demo Mode (Offline Mock Data)'
-                                : 'Live Mode (Connected to Server)',
+                                ? l10n.demoModeSubtitle
+                                : l10n.liveModeSubtitle,
                             trailing: Switch(
                               value: serverConfig.mode == SessionMode.demo,
                               onChanged: (_) => _toggleSessionMode(
@@ -265,9 +324,8 @@ class ProfileSettingsPage extends ConsumerWidget {
                           _SettingsTile(
                             icon: Icons.data_usage_rounded,
                             tone: _TileTone.tertiary,
-                            title: 'Network & Data Inspector',
-                            subtitle:
-                                'Inspect outgoing & incoming REST / WS payloads',
+                            title: l10n.networkInspectorTitle,
+                            subtitle: l10n.networkInspectorSubtitle,
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () => TbNetworkInspectorDialog.show(context),
                           ),
@@ -278,7 +336,7 @@ class ProfileSettingsPage extends ConsumerWidget {
 
                     // Notification Delivery Settings
                     TbStaggeredEntry(
-                      index: 4,
+                      index: 6,
                       child: notifSettingsAsync.when(
                         data: (settings) => _NotificationDeliveryCard(
                           settings: settings,
@@ -294,10 +352,10 @@ class ProfileSettingsPage extends ConsumerWidget {
 
                     // Logout Button
                     TbStaggeredEntry(
-                      index: 5,
+                      index: 7,
                       child: Semantics(
                         button: true,
-                        label: 'Log out',
+                        label: l10n.logOut,
                         child: OutlinedButton.icon(
                           key: const Key('profile_logout_button'),
                           style: OutlinedButton.styleFrom(
@@ -309,7 +367,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                             side: BorderSide(color: scheme.error),
                           ),
                           icon: const Icon(Icons.logout_rounded),
-                          label: const Text('Log out'),
+                          label: Text(l10n.logOut),
                           onPressed: () => _confirmLogout(context, ref),
                         ),
                       ),
@@ -355,26 +413,25 @@ class ProfileSettingsPage extends ConsumerWidget {
     WidgetRef ref,
     String currentUrl,
   ) async {
+    final l10n = context.l10n;
     final controller = TextEditingController(text: currentUrl);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) {
         return AlertDialog(
-          title: const Text('Switch Server URL'),
+          title: Text(l10n.switchServerUrl),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Switching server clears active tokens and resets connections.',
-              ),
+              Text(l10n.switchServerDesc),
               const SizedBox(height: DesignTokens.spacing16),
               TextField(
                 controller: controller,
-                decoration: const InputDecoration(
-                  labelText: 'Server Base URL',
+                decoration: InputDecoration(
+                  labelText: l10n.serverBaseUrlLabel,
                   hintText: 'https://thingsboard.cloud',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ],
@@ -382,11 +439,11 @@ class ProfileSettingsPage extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogCtx).pop(false),
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogCtx).pop(true),
-              child: const Text('Switch'),
+              child: Text(l10n.switchLabel),
             ),
           ],
         );
@@ -405,6 +462,7 @@ class ProfileSettingsPage extends ConsumerWidget {
     WidgetRef ref,
     SessionMode currentMode,
   ) async {
+    final l10n = context.l10n;
     final targetMode = currentMode == SessionMode.live
         ? SessionMode.demo
         : SessionMode.live;
@@ -414,22 +472,22 @@ class ProfileSettingsPage extends ConsumerWidget {
         return AlertDialog(
           title: Text(
             targetMode == SessionMode.demo
-                ? 'Enter Demo Mode?'
-                : 'Exit Demo Mode?',
+                ? l10n.enterDemoModeQuestion
+                : l10n.exitDemoModeQuestion,
           ),
           content: Text(
             targetMode == SessionMode.demo
-                ? 'Demo mode uses offline sample data. Active live tokens will be cleared.'
-                : 'Switching to Live mode connects to the server and requires sign-in.',
+                ? l10n.enterDemoModeDesc
+                : l10n.exitDemoModeDesc,
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogCtx).pop(false),
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogCtx).pop(true),
-              child: const Text('Confirm'),
+              child: Text(l10n.confirm),
             ),
           ],
         );
@@ -442,17 +500,18 @@ class ProfileSettingsPage extends ConsumerWidget {
   }
 
   Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Log out?'),
-          content: const Text('End the active ThingsBoard session.'),
+          title: Text(l10n.logOutQuestion),
+          content: Text(l10n.endActiveSession),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             FilledButton(
               style: FilledButton.styleFrom(
@@ -460,7 +519,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                 foregroundColor: scheme.onError,
               ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Log out'),
+              child: Text(l10n.logOut),
             ),
           ],
         );
@@ -485,13 +544,14 @@ class _ProfileHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
     return TbSectionCard(
-      title: 'Account',
+      title: l10n.accountTitle,
       trailing: IconButton(
-        tooltip: 'Edit profile',
+        tooltip: l10n.editProfileTooltip,
         constraints: const BoxConstraints(
           minWidth: DesignTokens.minTouchTarget,
           minHeight: DesignTokens.minTouchTarget,
@@ -735,6 +795,7 @@ class _NotificationDeliveryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final alarmPrefs =
         settings.prefs['ALARM'] as Map<String, dynamic>? ?? const {};
 
@@ -751,26 +812,26 @@ class _NotificationDeliveryCard extends StatelessWidget {
     }
 
     return TbSectionCard(
-      title: 'Alarm Notification Channels',
+      title: l10n.alarmNotificationChannels,
       child: Material(
         type: MaterialType.transparency,
         child: Column(
           children: [
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
-              title: const Text('In-App Web Alerts'),
+              title: Text(l10n.inAppWebAlerts),
               value: isWebEnabled,
               onChanged: (val) => update('WEB', val),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Mobile Push Notifications'),
+              title: Text(l10n.mobilePushNotifications),
               value: isMobileEnabled,
               onChanged: (val) => update('MOBILE_APP', val),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Email Alerts'),
+              title: Text(l10n.emailAlerts),
               value: isEmailEnabled,
               onChanged: (val) => update('EMAIL', val),
             ),
@@ -845,6 +906,7 @@ class _EditProfileSheetState extends ConsumerState<_EditProfileSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -861,7 +923,7 @@ class _EditProfileSheetState extends ConsumerState<_EditProfileSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Edit Profile',
+            l10n.editProfile,
             style: textTheme.titleMedium?.copyWith(
               color: scheme.onSurface,
               fontWeight: FontWeight.w600,
@@ -870,26 +932,26 @@ class _EditProfileSheetState extends ConsumerState<_EditProfileSheet> {
           const SizedBox(height: DesignTokens.spacing16),
           TextField(
             controller: _firstCtrl,
-            decoration: const InputDecoration(
-              labelText: 'First Name',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: l10n.firstName,
+              border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: DesignTokens.spacing12),
           TextField(
             controller: _lastCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Last Name',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: l10n.lastName,
+              border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: DesignTokens.spacing12),
           TextField(
             controller: _phoneCtrl,
             keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(
-              labelText: 'Phone',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: l10n.phone,
+              border: const OutlineInputBorder(),
             ),
           ),
           if (_errorText != null) ...[
@@ -923,7 +985,7 @@ class _EditProfileSheetState extends ConsumerState<_EditProfileSheet> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Save Profile'),
+                : Text(l10n.saveProfile),
           ),
         ],
       ),
@@ -1042,6 +1104,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -1065,7 +1128,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Change Password',
+                      l10n.changePassword,
                       style: textTheme.titleMedium?.copyWith(
                         color: scheme.onSurface,
                         fontWeight: FontWeight.w600,
@@ -1090,9 +1153,17 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                       const SizedBox(height: DesignTokens.spacing12),
                     ],
                     for (final f in [
-                      (_currentCtrl, 'Current Password'),
-                      (_newCtrl, 'New Password'),
-                      (_confirmCtrl, 'Confirm New Password'),
+                      (
+                        _currentCtrl,
+                        l10n.isVi ? 'Mật khẩu hiện tại' : 'Current Password',
+                      ),
+                      (_newCtrl, l10n.isVi ? 'Mật khẩu mới' : 'New Password'),
+                      (
+                        _confirmCtrl,
+                        l10n.isVi
+                            ? 'Xác nhận mật khẩu mới'
+                            : 'Confirm New Password',
+                      ),
                     ]) ...[
                       TextField(
                         controller: f.$1,
@@ -1122,7 +1193,7 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                     minimumSize: const Size(0, DesignTokens.minTouchTarget),
                   ),
                   onPressed: _saving ? null : () => Navigator.of(context).pop(),
-                  child: const Text('Cancel'),
+                  child: Text(l10n.cancel),
                 ),
                 FilledButton(
                   style: FilledButton.styleFrom(
@@ -1135,7 +1206,9 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
                           height: 20,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('Update Password'),
+                      : Text(
+                          l10n.isVi ? 'Cập nhật mật khẩu' : 'Update Password',
+                        ),
                 ),
               ],
             ),

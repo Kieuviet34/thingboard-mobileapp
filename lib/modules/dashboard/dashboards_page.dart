@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
@@ -8,7 +9,6 @@ import 'package:thingsboard_democloud_app/core/api/controllers/alarm_notificatio
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
-import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
@@ -107,6 +107,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final dashboardsAsync = ref.watch(dashboardsListProvider(_searchQuery));
     final width = MediaQuery.sizeOf(context).width;
     final isTwoPane = width >= DesignTokens.mediumMaxWidth;
@@ -114,10 +115,7 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
     final isDemo = ref.watch(
       serverConfigProvider.select((s) => s.mode == SessionMode.demo),
     );
-    final isLive =
-        isDemo ||
-        (ref.watch(wsConnectionStateProvider).valueOrNull ==
-            WsConnectionState.authenticated);
+    final isLive = isDemo || ref.watch(wsStableLiveProvider);
     final hasTopAlarm = ref.watch(
       alarmNotificationControllerProvider.select(
         (s) => s.valueOrNull?.topAlarm != null,
@@ -126,9 +124,9 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search dashboards',
+            searchHint: l10n.searchDashboards,
             leading: IconButton(
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -149,11 +147,11 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
             },
           )
         : TbAppBar(
-            title: const Text('Dashboards'),
+            title: Text(l10n.dashboardsTitle),
             actions: [
               const TbAlarmAuthorityIconButton(),
               IconButton(
-                tooltip: 'Search dashboards',
+                tooltip: l10n.searchDashboards,
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -226,11 +224,13 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
                       ? buildSensorMapBody()
                       : TbEmptyState(
                           icon: TbIconKind.dashboardTile,
-                          title: is403 ? 'Access Restricted' : 'Failed to load',
+                          title: is403
+                              ? l10n.accessRestricted
+                              : l10n.failedToLoad,
                           subtitle: is403
-                              ? 'You do not have permission to view dashboards.'
+                              ? l10n.noDashboardPermission
                               : (error is TbFailure ? error.message : null),
-                          actionLabel: is403 ? null : 'Retry',
+                          actionLabel: is403 ? null : l10n.retry,
                           isError: true,
                           onAction: is403
                               ? null
@@ -304,8 +304,10 @@ class _DashboardsPageState extends ConsumerState<DashboardsPage> {
               final hasFilters = _starredOnly || _searchQuery != null;
               return TbEmptyState(
                 icon: TbIconKind.dashboardTile,
-                title: _starredOnly ? 'No starred dashboards' : 'No dashboards',
-                actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
+                title: _starredOnly
+                    ? l10n.noStarredDashboards
+                    : l10n.noDashboards,
+                actionLabel: hasFilters ? l10n.clearFilters : l10n.refresh,
                 onAction: hasFilters
                     ? _clearFilters
                     : () => ref
@@ -605,6 +607,7 @@ class _FilterChipBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(
@@ -616,13 +619,13 @@ class _FilterChipBar extends StatelessWidget {
         children: [
           FilterChip(
             materialTapTargetSize: MaterialTapTargetSize.padded,
-            label: const Text('All'),
+            label: Text(l10n.allLabel),
             selected: mode == _DashboardsFilterMode.all,
             onSelected: (_) => onChanged(_DashboardsFilterMode.all),
           ),
           FilterChip(
             materialTapTargetSize: MaterialTapTargetSize.padded,
-            label: const Text('Starred'),
+            label: Text(l10n.starredLabel),
             selected: mode == _DashboardsFilterMode.starred,
             onSelected: (_) => onChanged(_DashboardsFilterMode.starred),
           ),
@@ -633,7 +636,7 @@ class _FilterChipBar extends StatelessWidget {
               TbIconKind.gpsTracker,
               size: DesignTokens.iconXs,
             ),
-            label: const Text('Sensor Map'),
+            label: Text(l10n.isVi ? 'Bản đồ cảm biến' : 'Sensor Map'),
             selected: mode == _DashboardsFilterMode.sensorMap,
             onSelected: (_) => onChanged(
               mode == _DashboardsFilterMode.sensorMap
@@ -872,7 +875,10 @@ class _PaginationFooter extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: DesignTokens.spacing12),
         child: Center(
-          child: TextButton(onPressed: onRetry, child: const Text('Retry')),
+          child: TextButton(
+            onPressed: onRetry,
+            child: Text(context.l10n.retry),
+          ),
         ),
       );
     }

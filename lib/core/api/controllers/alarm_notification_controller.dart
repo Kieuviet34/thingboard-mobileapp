@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/notification_models.dart';
+import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/notifications/alarm_notification_service.dart';
 
 /// Combined OS + ThingsBoard alarm notification authority & active banner state.
@@ -84,13 +86,82 @@ class AlarmNotificationController
   Future<AlarmNotificationAuthorityState> build() async {
     final gateway = ref.watch(alarmNotificationGatewayProvider);
     final notifRepo = ref.watch(notificationRepositoryProvider);
+
+    ref.listen<Map<String, TbAlarmInfo>>(alarmMutationOverlayProvider, (
+      _,
+      overlay,
+    ) {
+      if (state.isLoading || !state.hasValue) return;
+      final prev = state.valueOrNull;
+      if (prev == null || overlay.isEmpty) return;
+      final nextAlarms = <TbAlarmInfo>[];
+      var changed = false;
+      for (final alarm in prev.activeUnacknowledgedAlarms) {
+        final mutated = overlay[alarm.id];
+        if (mutated == null) {
+          nextAlarms.add(alarm);
+        } else if (mutated.isActive && !mutated.acknowledged) {
+          nextAlarms.add(mutated);
+          if (mutated != alarm) changed = true;
+        } else {
+          changed = true;
+        }
+      }
+      if (changed) {
+        state = AsyncData(
+          prev.copyWith(activeUnacknowledgedAlarms: nextAlarms),
+        );
+      }
+    });
+
+    ref.listen<AsyncValue<PagedListState<TbAlarmInfo>>>(
+      alarmsListProvider(const TbAlarmFilter()),
+      (_, next) {
+        if (state.isLoading || !state.hasValue) return;
+        final items = next.valueOrNull?.items;
+        final prev = state.valueOrNull;
+        if (items == null || prev == null) return;
+        final overlay = ref.read(alarmMutationOverlayProvider);
+        final merged = overlay.isEmpty
+            ? items
+            : [
+                for (final a in items)
+                  if (overlay[a.id] case final m?)
+                    a.copyWith(
+                      acknowledged: a.acknowledged || m.acknowledged,
+                      cleared: a.cleared || m.cleared,
+                    )
+                  else
+                    a,
+              ];
+        final activeUnack = _prioritizeActiveUnacknowledged(merged);
+        state = AsyncData(
+          prev.copyWith(activeUnacknowledgedAlarms: activeUnack),
+        );
+      },
+    );
+
     List<TbAlarmInfo> allAlarms = const <TbAlarmInfo>[];
     try {
-      final alarmsPage = await ref.watch(
+      final alarmsPage = await ref.read(
         alarmsListProvider(const TbAlarmFilter()).future,
       );
       allAlarms = alarmsPage.items;
     } catch (_) {}
+
+    final overlay = ref.read(alarmMutationOverlayProvider);
+    if (overlay.isNotEmpty && allAlarms.isNotEmpty) {
+      allAlarms = [
+        for (final a in allAlarms)
+          if (overlay[a.id] case final mutated?)
+            a.copyWith(
+              acknowledged: a.acknowledged || mutated.acknowledged,
+              cleared: a.cleared || mutated.cleared,
+            )
+          else
+            a,
+      ];
+    }
 
     final osGranted = await gateway.areNotificationsEnabled();
     TbUserNotificationSettings settings;
@@ -128,7 +199,7 @@ class AlarmNotificationController
   /// Requests OS notification permission AND enables ThingsBoard `ALARM` delivery.
   Future<bool> grantAlarmAuthority() async {
     final prev = state.valueOrNull;
-    if (prev != null) {
+    if (prev != null && !state.isLoading && state.hasValue) {
       state = AsyncData(prev.copyWith(isUpdating: true));
     }
 
@@ -174,14 +245,16 @@ class AlarmNotificationController
       tbAlarmDeliveryEnabled: tbEnabled,
       activeUnacknowledgedAlarms: activeUnack,
     );
-    state = AsyncData(updated);
+    if (!state.isLoading && state.hasValue) {
+      state = AsyncData(updated);
+    }
     return updated.isFullyAuthorized;
   }
 
   /// Toggles ThingsBoard `/api/notification/settings/user` `ALARM` delivery.
   Future<void> setThingsBoardAlarmDelivery(bool enabled) async {
     final prev = state.valueOrNull;
-    if (prev == null) return;
+    if (prev == null || state.isLoading || !state.hasValue) return;
 
     state = AsyncData(prev.copyWith(isUpdating: true));
     final notifRepo = ref.read(notificationRepositoryProvider);
@@ -206,19 +279,33 @@ class AlarmNotificationController
         await _dispatchNewAlarms(gateway, prev.activeUnacknowledgedAlarms);
       }
 
-      state = AsyncData(
-        prev.copyWith(tbAlarmDeliveryEnabled: confirmed, isUpdating: false),
-      );
+      if (!state.isLoading && state.hasValue) {
+        state = AsyncData(
+          prev.copyWith(tbAlarmDeliveryEnabled: confirmed, isUpdating: false),
+        );
+      }
     } catch (_) {
-      state = AsyncData(prev.copyWith(isUpdating: false));
+      if (!state.isLoading && state.hasValue) {
+        state = AsyncData(prev.copyWith(isUpdating: false));
+      }
       rethrow;
     }
   }
 
-  /// Acknowledges an active alarm and updates the banner & alarm list optimistically.
+  /// Acknowledges an active alarm and updates the banner & alarm lists optimistically.
   Future<void> acknowledgeAlarm(String alarmId) async {
     final prev = state.valueOrNull;
-    if (prev != null) {
+    final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
+    final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
+    final repo = ref.read(alarmRepositoryProvider);
+
+    final target =
+        prev?.activeUnacknowledgedAlarms
+            .where((a) => a.id == alarmId)
+            .firstOrNull ??
+        ref.read(alarmMutationOverlayProvider)[alarmId];
+
+    if (prev != null && !state.isLoading && state.hasValue) {
       state = AsyncData(
         prev.copyWith(
           activeUnacknowledgedAlarms: prev.activeUnacknowledgedAlarms
@@ -227,9 +314,32 @@ class AlarmNotificationController
         ),
       );
     }
-    await ref
-        .read(alarmsListProvider(const TbAlarmFilter()).notifier)
-        .acknowledge(alarmId);
+
+    if (target != null) {
+      final optimistic = target.copyWith(acknowledged: true);
+      overlayNotifier.put(optimistic);
+      mapNotifier.applyAlarmMutation(optimistic);
+    }
+
+    try {
+      final rawConfirmed = await repo.ackAlarm(alarmId);
+      final confirmed = target != null && rawConfirmed.type.isEmpty
+          ? target.copyWith(
+              acknowledged: true,
+              cleared: rawConfirmed.cleared || target.cleared,
+              status: rawConfirmed.status,
+              ackTs: rawConfirmed.ackTs > 0 ? rawConfirmed.ackTs : target.ackTs,
+            )
+          : rawConfirmed;
+      overlayNotifier.put(confirmed);
+      mapNotifier.applyAlarmMutation(confirmed);
+      ref.invalidate(alarmDetailsProvider(alarmId));
+    } catch (_) {
+      overlayNotifier.remove(alarmId);
+      ref.invalidateSelf();
+      ref.invalidate(alarmsListProvider);
+      rethrow;
+    }
   }
 }
 

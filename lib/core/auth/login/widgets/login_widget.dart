@@ -4,6 +4,7 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reactive_forms/reactive_forms.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/constants/app_constants.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
@@ -26,6 +27,7 @@ class LoginWidget extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final submitting = useState(false);
     final serverConfig = ref.watch(serverConfigProvider);
     final authAsync = ref.watch(authSessionProvider);
@@ -99,7 +101,9 @@ class LoginWidget extends HookConsumerWidget {
                         ),
                       ),
                       Text(
-                        'Login to your account',
+                        l10n.isVi
+                            ? 'Đăng nhập vào tài khoản'
+                            : 'Login to your account',
                         textAlign: TextAlign.center,
                         style: textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w600,
@@ -142,7 +146,9 @@ class LoginWidget extends HookConsumerWidget {
                           spacing: DesignTokens.spacing12,
                           children: [
                             Text(
-                              'Or log in with',
+                              l10n.isVi
+                                  ? 'Hoặc đăng nhập bằng'
+                                  : 'Or log in with',
                               textAlign: TextAlign.center,
                               style: textTheme.labelMedium?.copyWith(
                                 color: scheme.onSurfaceVariant,
@@ -158,26 +164,30 @@ class LoginWidget extends HookConsumerWidget {
                                   ),
                               clients: oauthClients,
                             ),
-                            const TextDivider(text: 'OR'),
-                            const TbTextField(
+                            TextDivider(text: l10n.isVi ? 'HOẶC' : 'OR'),
+                            TbTextField(
                               formControlName: 'email',
-                              label: 'Email',
-                              hint: 'Email',
+                              label: l10n.emailLabel,
+                              hint: l10n.emailLabel,
                               type: TextInputType.emailAddress,
-                              autoFillHints: [AutofillHints.email],
+                              autoFillHints: const [AutofillHints.email],
                             ),
-                            const TbTextField(
+                            TbTextField(
                               formControlName: 'password',
-                              label: 'Password',
-                              hint: 'Password',
+                              label: l10n.passwordLabel,
+                              hint: l10n.passwordLabel,
                               obscureText: true,
-                              autoFillHints: [AutofillHints.password],
+                              autoFillHints: const [AutofillHints.password],
                             ),
                             Align(
                               alignment: Alignment.centerRight,
                               child: TextButton(
                                 onPressed: () => onForgotPassword(context),
-                                child: const Text('Forgot Password?'),
+                                child: Text(
+                                  l10n.isVi
+                                      ? 'Quên mật khẩu?'
+                                      : 'Forgot Password?',
+                                ),
                               ),
                             ),
                           ],
@@ -203,7 +213,7 @@ class LoginWidget extends HookConsumerWidget {
                                           submitting,
                                         );
                                       },
-                                child: const Text('Log In'),
+                                child: Text(l10n.isVi ? 'Đăng nhập' : 'Log In'),
                               ),
                               FilledButton.tonalIcon(
                                 key: const Key('try-demo-mode-button'),
@@ -228,7 +238,7 @@ class LoginWidget extends HookConsumerWidget {
                                   size: DesignTokens.iconSmall,
                                   color: scheme.onSecondaryContainer,
                                 ),
-                                label: const Text('Try Demo Mode'),
+                                label: Text(l10n.tryDemoMode),
                               ),
                               const LoginFooter(),
                             ],
@@ -255,6 +265,7 @@ class LoginWidget extends HookConsumerWidget {
     WidgetRef ref,
     String currentUrl,
   ) async {
+    final l10n = context.l10n;
     final controller = TextEditingController(text: currentUrl);
     await showModalBottomSheet<void>(
       context: context,
@@ -275,7 +286,7 @@ class LoginWidget extends HookConsumerWidget {
             spacing: DesignTokens.spacing12,
             children: [
               Text(
-                'ThingsBoard Server',
+                l10n.thingsboardServer,
                 style: Theme.of(
                   sheetCtx,
                 ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
@@ -285,10 +296,12 @@ class LoginWidget extends HookConsumerWidget {
                 controller: controller,
                 keyboardType: TextInputType.url,
                 decoration: InputDecoration(
-                  labelText: 'Server URL',
+                  labelText: l10n.isVi ? 'Địa chỉ máy chủ' : 'Server URL',
                   hintText: 'https://thingsboard.democloud.xyz/',
                   suffixIcon: IconButton(
-                    tooltip: 'Paste from clipboard',
+                    tooltip: l10n.isVi
+                        ? 'Dán từ bộ nhớ tạm'
+                        : 'Paste from clipboard',
                     icon: const Icon(Icons.content_paste_rounded),
                     onPressed: () async {
                       final clip = await Clipboard.getData(
@@ -309,7 +322,7 @@ class LoginWidget extends HookConsumerWidget {
                 children: [
                   OutlinedButton.icon(
                     icon: const Icon(Icons.paste_rounded, size: 16),
-                    label: const Text('Paste link'),
+                    label: Text(l10n.isVi ? 'Dán liên kết' : 'Paste link'),
                     onPressed: () async {
                       final clip = await Clipboard.getData(
                         Clipboard.kTextPlain,
@@ -325,7 +338,9 @@ class LoginWidget extends HookConsumerWidget {
                       controller.text =
                           ThingsboardAppConstants.defaultApiEndpoint;
                     },
-                    child: const Text('Reset default'),
+                    child: Text(
+                      l10n.isVi ? 'Đặt lại mặc định' : 'Reset default',
+                    ),
                   ),
                   FilledButton(
                     key: const Key('save-server-url-button'),
@@ -336,7 +351,7 @@ class LoginWidget extends HookConsumerWidget {
                           .read(serverConfigProvider.notifier)
                           .switchServerUrl(nextUrl);
                     },
-                    child: const Text('Save server'),
+                    child: Text(l10n.isVi ? 'Lưu máy chủ' : 'Save server'),
                   ),
                 ],
               ),

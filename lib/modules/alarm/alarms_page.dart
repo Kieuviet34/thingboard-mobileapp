@@ -1,7 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -15,6 +16,7 @@ import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_tone.dart'
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/user_info_avatar_widget.dart';
 import 'package:thingsboard_democloud_app/widgets/alarm_quick_actions.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -63,7 +65,10 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
 
   /// Originator pages ignore the Alarms chips; the main page follows them.
   TbAlarmFilter get _listFilter => widget.originatorId != null
-      ? TbAlarmFilter(originatorId: widget.originatorId)
+      ? TbAlarmFilter(
+          originatorId: widget.originatorId,
+          statusList: const {AlarmSearchStatus.active},
+        )
       : ref.read(alarmFilterProvider);
 
   void _onScroll() {
@@ -81,10 +86,30 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
 
   void _toggleStatus(AlarmSearchStatus status) {
     _updateFilter((current) {
-      final next = Set<AlarmSearchStatus>.from(current.statusList);
-      if (!next.remove(status)) {
-        next.add(status);
+      if (status == AlarmSearchStatus.any) {
+        return current.copyWith(statusList: const {});
       }
+      final next = Set<AlarmSearchStatus>.from(current.statusList)
+        ..remove(AlarmSearchStatus.any);
+      if (next.remove(status)) {
+        return current.copyWith(statusList: next);
+      }
+      if (status == AlarmSearchStatus.active) {
+        next.remove(AlarmSearchStatus.cleared);
+      } else if (status == AlarmSearchStatus.cleared) {
+        if (setEquals(
+          current.statusList,
+          TbAlarmFilter.defaultActiveUnack.statusList,
+        )) {
+          next.remove(AlarmSearchStatus.unack);
+        }
+        next.remove(AlarmSearchStatus.active);
+      } else if (status == AlarmSearchStatus.ack) {
+        next.remove(AlarmSearchStatus.unack);
+      } else if (status == AlarmSearchStatus.unack) {
+        next.remove(AlarmSearchStatus.ack);
+      }
+      next.add(status);
       return current.copyWith(statusList: next);
     });
   }
@@ -100,10 +125,12 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
   }
 
   void _clearAllFilters() {
-    ref.read(alarmFilterProvider.notifier).state = const TbAlarmFilter();
+    ref.read(alarmFilterProvider.notifier).state =
+        TbAlarmFilter.defaultActiveUnack;
   }
 
   Future<void> _quickAck(String alarmId) async {
+    final ackMsg = context.l10n.alarmAcknowledged;
     try {
       await ref
           .read(alarmsListProvider(_listFilter).notifier)
@@ -111,7 +138,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Alarm acknowledged')));
+        ..showSnackBar(SnackBar(content: Text(ackMsg)));
     } catch (e) {
       if (!mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
@@ -122,12 +149,13 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
   }
 
   Future<void> _quickClear(String alarmId) async {
+    final clearMsg = context.l10n.alarmCleared;
     try {
       await ref.read(alarmsListProvider(_listFilter).notifier).clear(alarmId);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Alarm cleared')));
+        ..showSnackBar(SnackBar(content: Text(clearMsg)));
     } catch (e) {
       if (!mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
@@ -148,6 +176,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final filter = ref.watch(alarmFilterProvider);
     final alarmsAsync = ref.watch(alarmsListProvider(_listFilter));
     final width = MediaQuery.sizeOf(context).width;
@@ -156,16 +185,19 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
     final bottomPadding = DesignTokens.bottomScrollPadding(context);
 
     final hasFilters =
-        filter.statusList.isNotEmpty ||
+        !setEquals(
+          filter.statusList,
+          TbAlarmFilter.defaultActiveUnack.statusList,
+        ) ||
         filter.severityList.isNotEmpty ||
         (filter.textSearch != null && filter.textSearch!.isNotEmpty);
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search alarms',
+            searchHint: l10n.searchAlarms,
             leading: IconButton(
               key: const Key('alarms-search-close-button'),
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -191,11 +223,11 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
           )
         : TbAppBar(
             canGoBack: widget.originatorId != null,
-            title: const Text('Alarms'),
+            title: Text(l10n.alarmsTitle),
             actions: [
               IconButton(
                 key: const Key('alarms-search-toggle-button'),
-                tooltip: 'Search alarms',
+                tooltip: l10n.searchAlarms,
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -217,6 +249,14 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
             child: Row(
               spacing: DesignTokens.spacing8,
               children: [
+                FilterChip(
+                  key: Key(
+                    'alarm-status-chip-${AlarmSearchStatus.any.wireValue}',
+                  ),
+                  label: Text(l10n.statusChipLabel(AlarmSearchStatus.any)),
+                  selected: filter.statusList.isEmpty,
+                  onSelected: (_) => _toggleStatus(AlarmSearchStatus.any),
+                ),
                 for (final status in const [
                   AlarmSearchStatus.active,
                   AlarmSearchStatus.unack,
@@ -225,7 +265,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
                 ])
                   FilterChip(
                     key: Key('alarm-status-chip-${status.wireValue}'),
-                    label: Text(status.label),
+                    label: Text(l10n.statusChipLabel(status)),
                     selected: filter.statusList.contains(status),
                     onSelected: (_) => _toggleStatus(status),
                   ),
@@ -236,14 +276,14 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
                       TbIcons.kindForSeverity(severity),
                       size: DesignTokens.iconXs,
                     ),
-                    label: Text(severity.label),
+                    label: Text(l10n.severityChipLabel(severity)),
                     selected: filter.severityList.contains(severity),
                     onSelected: (_) => _toggleSeverity(severity),
                   ),
                 if (hasFilters)
                   ActionChip(
                     key: const Key('alarm-clear-filters-chip'),
-                    label: const Text('Reset'),
+                    label: Text(l10n.reset),
                     onPressed: _clearAllFilters,
                   ),
               ],
@@ -277,12 +317,12 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
         return wrapWithFilters(
           TbEmptyState(
             icon: TbIconKind.severityCritical,
-            title: is403 ? 'Access Restricted' : 'Failed to load alarms',
+            title: is403 ? l10n.accessRestricted : l10n.failedToLoadAlarms,
             subtitle: is403
-                ? 'You do not have permission to view alarms.'
+                ? l10n.noAlarmPermission
                 : (err is TbFailure ? err.message : err.toString()),
             isError: true,
-            actionLabel: is403 ? null : 'Retry',
+            actionLabel: is403 ? null : l10n.retry,
             onAction: is403
                 ? null
                 : () => ref
@@ -310,9 +350,9 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
           return wrapWithFilters(
             TbEmptyState(
               icon: TbIconKind.statusCleared,
-              title: 'No alarms',
+              title: l10n.noAlarms,
               isError: true,
-              actionLabel: 'Retry',
+              actionLabel: l10n.retry,
               onAction: () => ref
                   .read(alarmsListProvider(_listFilter).notifier)
                   .loadNextPage(),
@@ -323,11 +363,11 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
           return wrapWithFilters(
             TbEmptyState(
               icon: TbIconKind.statusCleared,
-              title: 'No alarms',
+              title: l10n.noAlarms,
               subtitle: hasFilters
-                  ? 'Adjust filters to see alarms'
-                  : 'All systems nominal',
-              actionLabel: hasFilters ? 'Clear filters' : 'Refresh',
+                  ? l10n.adjustFiltersToSeeAlarms
+                  : l10n.allSystemsNominal,
+              actionLabel: hasFilters ? l10n.clearFilters : l10n.refresh,
               onAction: hasFilters
                   ? _clearAllFilters
                   : () => ref
@@ -369,7 +409,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
                             onPressed: () => ref
                                 .read(alarmsListProvider(_listFilter).notifier)
                                 .loadNextPage(),
-                            child: const Text('Retry loading more'),
+                            child: Text(l10n.retryLoadingMore),
                           )
                         : const TbShimmer(width: 140, height: 18),
                   ),
@@ -380,6 +420,7 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
               return Padding(
                 padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
                 child: TbStaggeredEntry(
+                  key: ValueKey<String>('alarm-entry-${alarm.id}'),
                   index: index,
                   child: _AlarmRowCard(
                     alarm: alarm,

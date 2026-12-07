@@ -193,7 +193,10 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
         await ref
             .read(
               alarmsListProvider(
-                TbAlarmFilter(originatorId: _entityId),
+                TbAlarmFilter(
+                  originatorId: _entityId,
+                  statusList: const {AlarmSearchStatus.active},
+                ),
               ).notifier,
             )
             .refresh();
@@ -2845,14 +2848,24 @@ class _DeviceAlarmsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final alarmsAsync = ref.watch(
-      alarmsListProvider(TbAlarmFilter(originatorId: entityId)),
+      alarmsListProvider(
+        TbAlarmFilter(
+          originatorId: entityId,
+          statusList: const {AlarmSearchStatus.active},
+        ),
+      ),
     );
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
     Future<void> refreshAlarms() => ref
         .read(
-          alarmsListProvider(TbAlarmFilter(originatorId: entityId)).notifier,
+          alarmsListProvider(
+            TbAlarmFilter(
+              originatorId: entityId,
+              statusList: const {AlarmSearchStatus.active},
+            ),
+          ).notifier,
         )
         .refresh();
 
@@ -2948,7 +2961,12 @@ class _DeviceAlarmsSection extends ConsumerWidget {
                               : () => ref
                                     .read(
                                       alarmsListProvider(
-                                        TbAlarmFilter(originatorId: entityId),
+                                        TbAlarmFilter(
+                                          originatorId: entityId,
+                                          statusList: const {
+                                            AlarmSearchStatus.active,
+                                          },
+                                        ),
                                       ).notifier,
                                     )
                                     .acknowledge(alarm.id),
@@ -2957,7 +2975,12 @@ class _DeviceAlarmsSection extends ConsumerWidget {
                               : () => ref
                                     .read(
                                       alarmsListProvider(
-                                        TbAlarmFilter(originatorId: entityId),
+                                        TbAlarmFilter(
+                                          originatorId: entityId,
+                                          statusList: const {
+                                            AlarmSearchStatus.active,
+                                          },
+                                        ),
                                       ).notifier,
                                     )
                                     .clear(alarm.id),

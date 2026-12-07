@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -23,6 +24,7 @@ class TbCriticalAlarmBanner extends ConsumerWidget {
       return const SizedBox.shrink();
     }
 
+    final l10n = context.l10n;
     final statusColors = TbStatusColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final isCritical =
@@ -42,7 +44,7 @@ class TbCriticalAlarmBanner extends ConsumerWidget {
     final originator = topAlarm.displayOriginator.isNotEmpty
         ? topAlarm.displayOriginator
         : 'Sensor';
-    final headline = 'ALERT: $originator (${topAlarm.type})';
+    final headline = l10n.alarmAlertHeadline(originator, topAlarm.type);
 
     return Semantics(
       container: true,
@@ -117,13 +119,11 @@ class TbCriticalAlarmBanner extends ConsumerWidget {
                       } catch (_) {
                         if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Could not acknowledge alarm'),
-                          ),
+                          SnackBar(content: Text(l10n.couldNotAckAlarm)),
                         );
                       }
                     },
-                    child: const Text('Acknowledge'),
+                    child: Text(l10n.acknowledge),
                   ),
                 ),
               ],

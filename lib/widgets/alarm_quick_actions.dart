@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 
 /// Ack and Clear as labelled buttons, shared by the Alarms list and a device's
@@ -20,6 +21,7 @@ class AlarmQuickActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (onAck == null && onClear == null) return const SizedBox.shrink();
+    final l10n = context.l10n;
     const minimumSize = Size(
       DesignTokens.minTouchTarget,
       DesignTokens.minTouchTarget,
@@ -35,7 +37,7 @@ class AlarmQuickActions extends StatelessWidget {
             style: TextButton.styleFrom(minimumSize: minimumSize),
             onPressed: onAck,
             icon: const Icon(Icons.check, size: DesignTokens.iconSmall),
-            label: const Text('Ack'),
+            label: Text(l10n.ackShort),
           ),
         if (onClear != null)
           TextButton.icon(
@@ -43,7 +45,7 @@ class AlarmQuickActions extends StatelessWidget {
             style: TextButton.styleFrom(minimumSize: minimumSize),
             onPressed: onClear,
             icon: const Icon(Icons.done_all, size: DesignTokens.iconSmall),
-            label: const Text('Clear'),
+            label: Text(l10n.clearShort),
           ),
       ],
     );

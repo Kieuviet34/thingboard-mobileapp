@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
@@ -50,6 +51,16 @@ class NavigationPage extends ConsumerWidget {
     ),
   ];
 
+  static String _localizedNavTitle(TbStrings l10n, int index) =>
+      switch (index) {
+        0 => l10n.navHome,
+        1 => l10n.navAlarms,
+        2 => l10n.navDevices,
+        3 => l10n.navOta,
+        4 => l10n.navMore,
+        _ => destinations[index].title,
+      };
+
   int _indexForLocation(String location) {
     if (location.startsWith('/alarms')) return 1;
     if (location.startsWith('/devices')) return 2;
@@ -84,13 +95,14 @@ class NavigationPage extends ConsumerWidget {
   }) {
     final scheme = Theme.of(context).colorScheme;
     final item = destinations[index];
+    final title = _localizedNavTitle(context.l10n, index);
     final icon = TbIcon(
       item.tbIconKind,
       size: DesignTokens.iconMedium,
       filled: filled,
       semanticLabel: badgeCount > 0
-          ? '${item.title}, $badgeCount ${item.badgeSemantics}'.trim()
-          : item.title,
+          ? '$title, $badgeCount ${item.badgeSemantics}'.trim()
+          : title,
     );
     if (badgeCount <= 0) return icon;
     return Badge.count(
@@ -103,6 +115,7 @@ class NavigationPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final routerState = GoRouter.maybeOf(context);
     final location = routerState != null
         ? GoRouterState.of(context).uri.toString()
@@ -115,7 +128,8 @@ class NavigationPage extends ConsumerWidget {
         .watch(alarmsListProvider(const TbAlarmFilter()))
         .valueOrNull;
     final activeAlarmCount =
-        alarmsState?.items.where((a) => !a.cleared).length ?? 0;
+        alarmsState?.items.where((a) => !a.cleared && !a.acknowledged).length ??
+        0;
     final unreadNotifications = mode == SessionMode.demo
         ? (ref
                   .watch(notificationsListProvider(false))
@@ -179,7 +193,7 @@ class NavigationPage extends ConsumerWidget {
                                 filled: true,
                                 badgeCount: badgeCounts[i],
                               ),
-                              label: Text(destinations[i].title),
+                              label: Text(_localizedNavTitle(l10n, i)),
                             ),
                         ],
                       ),
@@ -219,7 +233,7 @@ class NavigationPage extends ConsumerWidget {
                         destinations: [
                           for (var i = 0; i < destinations.length; i++)
                             TbNavDestination(
-                              label: destinations[i].title,
+                              label: _localizedNavTitle(l10n, i),
                               icon: destinations[i].tbIconKind,
                               badgeCount: badgeCounts[i],
                               badgeSemantics: destinations[i].badgeSemantics,

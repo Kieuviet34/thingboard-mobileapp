@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -24,6 +25,7 @@ class MorePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final authAsync = ref.watch(authProvider);
     final serverConfig = ref.watch(serverConfigProvider);
@@ -61,7 +63,7 @@ class MorePage extends ConsumerWidget {
     );
 
     return Scaffold(
-      appBar: TbAppBar(canGoBack: false, title: const Text('More')),
+      appBar: TbAppBar(canGoBack: false, title: Text(l10n.navMore)),
       body: SafeArea(
         bottom: false,
         child: Center(
@@ -95,7 +97,7 @@ class MorePage extends ConsumerWidget {
                   TbStaggeredEntry(
                     index: 1,
                     child: TbSectionCard(
-                      title: 'Entities',
+                      title: l10n.entitiesTitle,
                       child: Column(
                         children: [
                           if (showTenant)
@@ -103,34 +105,34 @@ class MorePage extends ConsumerWidget {
                               tone: primaryTone,
                               icon: TbIconKind.gateway,
                               title: authority == Authority.sysAdmin
-                                  ? 'Tenants'
-                                  : 'Tenant',
+                                  ? l10n.tenantsTitle
+                                  : l10n.tenantTitle,
                               meta: authority == Authority.sysAdmin
-                                  ? 'Tenants & profiles'
-                                  : 'Workspace, views & edges',
+                                  ? l10n.tenantsMeta
+                                  : l10n.tenantMeta,
                               onTap: () => _navigate(context, AppRoutes.tenant),
                             ),
                           if (showCustomers)
                             _MoreRow(
                               tone: tertiaryTone,
                               icon: TbIconKind.customerOrg,
-                              title: 'Customers',
-                              meta: 'Organizations & contacts',
+                              title: l10n.customersTitle,
+                              meta: l10n.customersMeta,
                               onTap: () =>
                                   _navigate(context, AppRoutes.customers),
                             ),
                           _MoreRow(
                             tone: secondaryTone,
                             icon: TbIconKind.assetBuilding,
-                            title: 'Assets',
-                            meta: 'Sites, telemetry & relations',
+                            title: l10n.assetsTitle,
+                            meta: l10n.assetsMeta,
                             onTap: () => _navigate(context, AppRoutes.assets),
                           ),
                           _MoreRow(
                             tone: auditTone,
                             icon: TbIconKind.auditLog,
-                            title: 'Audit Logs',
-                            meta: 'Activity timeline',
+                            title: l10n.auditLogsTitle,
+                            meta: l10n.auditLogsMeta,
                             onTap: () =>
                                 _navigate(context, AppRoutes.auditLogs),
                           ),
@@ -142,16 +144,16 @@ class MorePage extends ConsumerWidget {
                   TbStaggeredEntry(
                     index: 2,
                     child: TbSectionCard(
-                      title: 'Account',
+                      title: l10n.accountTitle,
                       child: Column(
                         children: [
                           _MoreRow(
                             tone: notifyTone,
                             icon: TbIconKind.notificationInbox,
-                            title: 'Notifications',
+                            title: l10n.notificationsTitle,
                             meta: unreadCount > 0
-                                ? '$unreadCount unread'
-                                : 'Inbox & alerts',
+                                ? l10n.unreadCountMeta(unreadCount)
+                                : l10n.notificationsMeta,
                             badge: unreadCount > 0
                                 ? _UnreadCountPill(count: unreadCount)
                                 : null,
@@ -161,8 +163,8 @@ class MorePage extends ConsumerWidget {
                           _MoreRow(
                             tone: primaryTone,
                             materialIcon: Icons.tune_rounded,
-                            title: 'Profile & Settings',
-                            meta: 'Theme, password & server',
+                            title: l10n.profileAndSettings,
+                            meta: l10n.profileSettingsMeta,
                             onTap: () => _navigate(context, AppRoutes.profile),
                           ),
                         ],
@@ -174,7 +176,7 @@ class MorePage extends ConsumerWidget {
                     index: 3,
                     child: Semantics(
                       button: true,
-                      label: 'Log out',
+                      label: l10n.logOut,
                       child: OutlinedButton.icon(
                         key: const Key('more_logout_button'),
                         style: OutlinedButton.styleFrom(
@@ -186,7 +188,7 @@ class MorePage extends ConsumerWidget {
                           side: BorderSide(color: scheme.error),
                         ),
                         icon: const Icon(Icons.logout_rounded),
-                        label: const Text('Log out'),
+                        label: Text(l10n.logOut),
                         onPressed: () => _confirmLogout(context, ref),
                       ),
                     ),
@@ -208,17 +210,18 @@ class MorePage extends ConsumerWidget {
   }
 
   Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Log out?'),
-          content: const Text('End the active ThingsBoard session.'),
+          title: Text(l10n.logOutQuestion),
+          content: Text(l10n.endActiveSession),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             FilledButton(
               style: FilledButton.styleFrom(
@@ -226,7 +229,7 @@ class MorePage extends ConsumerWidget {
                 foregroundColor: scheme.onError,
               ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Log out'),
+              child: Text(l10n.logOut),
             ),
           ],
         );

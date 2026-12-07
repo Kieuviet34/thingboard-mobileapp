@@ -83,13 +83,16 @@ DeviceLiveSnapshot applyDeviceLiveFrame(
     final previous = next[id] ?? const LiveDevice();
 
     final ts = (activePoint?['ts'] as num?)?.toInt();
-    final value = activePoint?['value'];
+    final parsedBool = _tryParseBool(activePoint?['value']);
+    final prevTs = previous.activeTs;
     final takeActive =
-        value != null &&
-        (previous.activeTs == null || ts == null || ts >= previous.activeTs!);
+        parsedBool != null &&
+        (prevTs == null ||
+            prevTs == 0 ||
+            (ts != null && ts > 0 && ts >= prevTs));
     next[id] = LiveDevice(
       type: typePoint?['value']?.toString() ?? previous.type,
-      active: takeActive ? _asBool(value) : previous.active,
+      active: takeActive ? parsedBool : previous.active,
       activeTs: takeActive ? ts : previous.activeTs,
     );
   }
@@ -107,8 +110,17 @@ Map<String, dynamic>? _point(
   return point is Map<String, dynamic> ? point : null;
 }
 
-bool _asBool(Object value) =>
-    value is bool ? value : value.toString().toLowerCase() == 'true';
+/// Parses wire boolean values while ignoring empty placeholder `""` strings
+/// returned by ThingsBoard `ENTITY_DATA` when an attribute is unset (`ts: 0`).
+bool? _tryParseBool(Object? value) {
+  if (value is bool) return value;
+  if (value is String) {
+    final normalized = value.trim().toLowerCase();
+    if (normalized == 'true') return true;
+    if (normalized == 'false') return false;
+  }
+  return null;
+}
 
 /// Ids of loaded rows whose live `active` contradicts the stored one, sorted.
 /// A filtered Online or Offline list was fetched before the change, so these

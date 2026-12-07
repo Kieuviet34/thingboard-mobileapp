@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
@@ -82,8 +83,29 @@ class TbStatusBadge extends StatelessWidget {
   final TbStatusTone tone;
   final bool compact;
 
+  String _displayLabel(TbStrings l10n) {
+    if (!l10n.isVi) return label;
+    return switch (label.toUpperCase()) {
+      'ONLINE' => 'TRỰC TUYẾN',
+      'OFFLINE' => 'NGOẠI TUYẾN',
+      'LIVE' => 'TRỰC TIẾP',
+      'ACTIVE' => 'ĐANG BẬT',
+      'CLEARED' => 'ĐÃ XÓA',
+      'ACK' => 'ĐÃ XN',
+      'UNACK' => 'CHƯA XN',
+      'CRITICAL' => 'NGHIÊM TRỌNG',
+      'MAJOR' => 'CAO',
+      'MINOR' => 'NHỎ',
+      'WARNING' => 'CẢNH BÁO',
+      'INDETERMINATE' => 'CHƯA RÕ',
+      _ => label,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final shownLabel = _displayLabel(l10n);
     final statusColors = TbStatusColors.of(context);
     final (bg, fg, accent) = switch (tone) {
       TbStatusTone.critical => (
@@ -135,7 +157,7 @@ class TbStatusBadge extends StatelessWidget {
 
     final textTheme = Theme.of(context).textTheme;
     return Semantics(
-      label: label,
+      label: shownLabel,
       child: Container(
         padding: EdgeInsets.symmetric(
           horizontal: compact ? DesignTokens.spacing8 : DesignTokens.spacing12,
@@ -157,7 +179,7 @@ class TbStatusBadge extends StatelessWidget {
             const SizedBox(width: DesignTokens.spacing4),
             Flexible(
               child: Text(
-                label,
+                shownLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.labelSmall?.copyWith(

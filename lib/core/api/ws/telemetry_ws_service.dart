@@ -88,6 +88,7 @@ class TbWebSocketService {
   StreamSubscription<dynamic>? _socketSub;
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
+  Timer? _stabilityTimer;
 
   int _socketGeneration = 0;
   int _nextCmdId = 1;
@@ -131,6 +132,7 @@ class TbWebSocketService {
       return;
     }
     _manuallyPausedOrClosed = false;
+    _reconnectAttempt = 0;
     await _openSocket(isReconnect: false);
   }
 
@@ -175,6 +177,7 @@ class TbWebSocketService {
     _manuallyPausedOrClosed = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _reconnectAttempt = 0;
     if (!preserveSubscriptions) {
       final controllers = _activeSubscriptions.values
           .map((e) => e.controller)
@@ -204,6 +207,7 @@ class TbWebSocketService {
     } else if (state == AppLifecycleState.resumed &&
         _activeSubscriptions.isNotEmpty) {
       _manuallyPausedOrClosed = false;
+      _reconnectAttempt = 0;
       await _openSocket(isReconnect: true);
     }
   }
@@ -219,6 +223,7 @@ class TbWebSocketService {
     }
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _reconnectAttempt = 0;
     await _openSocket(isReconnect: true);
   }
 
@@ -301,9 +306,18 @@ class TbWebSocketService {
         });
       }
 
-      _reconnectAttempt = 0;
       _setState(WsConnectionState.authenticated);
       _startHeartbeat(gen);
+      if (isReconnect && _reconnectAttempt > 0) {
+        _stabilityTimer?.cancel();
+        _stabilityTimer = Timer(const Duration(seconds: 5), () {
+          if (gen == _socketGeneration &&
+              !_disposed &&
+              _currentState == WsConnectionState.authenticated) {
+            _reconnectAttempt = 0;
+          }
+        });
+      }
 
       // Replay active subscriptions.
       if (_activeSubscriptions.isNotEmpty) {
@@ -334,13 +348,19 @@ class TbWebSocketService {
       return;
     }
 
+    final errorCode = (decoded['errorCode'] as num?)?.toInt() ?? 0;
+    if (errorCode == 0) {
+      _reconnectAttempt = 0;
+      _stabilityTimer?.cancel();
+      _stabilityTimer = null;
+    }
+
     final cmdId = (decoded['cmdId'] as num?)?.toInt();
     if (cmdId == null || cmdId == 0) return;
 
     final sub = _activeSubscriptions[cmdId];
     if (sub == null || sub.controller.isClosed) return;
 
-    final errorCode = (decoded['errorCode'] as num?)?.toInt() ?? 0;
     if (errorCode != 0) {
       final failure = TbErrorMapper.fromWsErrorCode(
         errorCode,
@@ -362,6 +382,8 @@ class TbWebSocketService {
     }
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    _stabilityTimer?.cancel();
+    _stabilityTimer = null;
     if (_activeSubscriptions.isEmpty) {
       _setState(WsConnectionState.disconnected);
       return;
@@ -543,6 +565,8 @@ class TbWebSocketService {
   Future<void> _closeSocketOnly() async {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    _stabilityTimer?.cancel();
+    _stabilityTimer = null;
     await _socketSub?.cancel();
     _socketSub = null;
     final ch = _channel;

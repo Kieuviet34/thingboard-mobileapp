@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
@@ -45,6 +46,7 @@ class DevicesMainPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final profilesAsync = ref.watch(liveDeviceProfilesProvider);
     final width = MediaQuery.sizeOf(context).width;
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
@@ -59,11 +61,11 @@ class DevicesMainPage extends ConsumerWidget {
     return Scaffold(
       appBar: TbAppBar(
         canGoBack: false,
-        title: const Text('Devices'),
+        title: Text(l10n.devicesTitle),
         actions: [
           IconButton(
             key: const Key('devices-main-search-button'),
-            tooltip: 'Search devices',
+            tooltip: l10n.searchDevices,
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,
@@ -73,7 +75,9 @@ class DevicesMainPage extends ConsumerWidget {
           ),
           IconButton(
             key: const Key('devices-main-qr-button'),
-            tooltip: 'Scan QR to claim device',
+            tooltip: l10n.isVi
+                ? 'Quét QR nhận thiết bị'
+                : 'Scan QR to claim device',
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,
@@ -100,12 +104,18 @@ class DevicesMainPage extends ConsumerWidget {
                 err is TbFailure && err.type == TbFailureType.permissionDenied;
             return TbEmptyState(
               icon: TbIconKind.severityCritical,
-              title: is403 ? 'Access Restricted' : 'Failed to load devices',
+              title: is403
+                  ? l10n.accessRestricted
+                  : (l10n.isVi
+                        ? 'Không tải được thiết bị'
+                        : 'Failed to load devices'),
               subtitle: is403
-                  ? 'You do not have permission to view devices.'
+                  ? (l10n.isVi
+                        ? 'Bạn không có quyền xem thiết bị.'
+                        : 'You do not have permission to view devices.')
                   : (err is TbFailure ? err.message : err.toString()),
               isError: true,
-              actionLabel: is403 ? null : 'Retry',
+              actionLabel: is403 ? null : l10n.retry,
               onAction: is403
                   ? null
                   : () =>
@@ -116,9 +126,13 @@ class DevicesMainPage extends ConsumerWidget {
             if (paged.items.isEmpty) {
               return TbEmptyState(
                 icon: TbIconKind.navDevices,
-                title: 'No device profiles',
-                subtitle: 'Claim or add a device to get started',
-                actionLabel: 'Refresh',
+                title: l10n.isVi
+                    ? 'Không có cấu hình thiết bị'
+                    : 'No device profiles',
+                subtitle: l10n.isVi
+                    ? 'Thêm hoặc nhận thiết bị để bắt đầu'
+                    : 'Claim or add a device to get started',
+                actionLabel: l10n.refresh,
                 onAction: () =>
                     ref.read(deviceProfilesListProvider.notifier).refresh(),
               );
@@ -222,6 +236,7 @@ class _AllDevicesSummaryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final statusColors = TbStatusColors.of(context);
@@ -277,7 +292,7 @@ class _AllDevicesSummaryTile extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'All devices',
+                              l10n.allDevices,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: textTheme.titleSmall?.copyWith(
@@ -288,7 +303,7 @@ class _AllDevicesSummaryTile extends StatelessWidget {
                             TbAnimatedNumber(
                               key: const Key('all-devices-total-number'),
                               value: total,
-                              suffix: ' total',
+                              suffix: l10n.isVi ? ' tổng' : ' total',
                               style:
                                   (textTheme.headlineSmall ??
                                           TbTextStyles.titleMedium)
@@ -334,7 +349,7 @@ class _AllDevicesSummaryTile extends StatelessWidget {
                         key: const Key('all-devices-online-pill'),
                         icon: TbIconKind.livePulse,
                         value: activeCount,
-                        word: 'Online',
+                        word: l10n.onlineLabel,
                         bg: statusColors.onlineContainer,
                         fg: statusColors.onOnlineContainer,
                         accent: statusColors.online,
@@ -344,7 +359,7 @@ class _AllDevicesSummaryTile extends StatelessWidget {
                         key: const Key('all-devices-offline-pill'),
                         icon: TbIconKind.offlineNode,
                         value: inactiveCount,
-                        word: 'Offline',
+                        word: l10n.offlineLabel,
                         bg: statusColors.offlineContainer,
                         fg: statusColors.onOfflineContainer,
                         accent: statusColors.offline,

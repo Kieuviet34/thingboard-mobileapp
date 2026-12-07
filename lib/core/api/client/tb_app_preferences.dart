@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:thingsboard_democloud_app/constants/app_constants.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 
-/// Non-secret host & UI preferences boundary (server URL, session mode, theme mode, map provider).
+/// Non-secret host & UI preferences boundary (server URL, session mode, theme mode, language, map provider).
 abstract interface class TbAppPreferences {
   Future<String> getServerBaseUrl();
   Future<void> setServerBaseUrl(String url);
@@ -15,6 +15,10 @@ abstract interface class TbAppPreferences {
 
   Future<ThemeMode> getThemeMode();
   Future<void> setThemeMode(ThemeMode mode);
+
+  /// Persisted UI language code (`en` or `vi`).
+  Future<String?> getAppLanguage();
+  Future<void> setAppLanguage(String languageCode);
 
   /// User-chosen names for telemetry and attribute keys (this device only).
   Future<Map<String, String>> getKeyLabels();
@@ -42,6 +46,7 @@ abstract final class TbPrefKeys {
   static const serverBaseUrl = 'tb_server_base_url';
   static const sessionMode = 'tb_session_mode';
   static const themeMode = 'tb_theme_mode';
+  static const appLanguage = 'tb_app_language';
   static const keyLabels = 'tb_key_labels';
   static const deviceInfosAllMissingAt = 'tb_device_infos_all_missing_at';
   static const mapTileProvider = 'tb_map_tile_provider';
@@ -90,6 +95,13 @@ final class SharedPreferencesImpl implements TbAppPreferences {
   @override
   Future<void> setThemeMode(ThemeMode mode) =>
       _prefs.setString(TbPrefKeys.themeMode, mode.name);
+
+  @override
+  Future<String?> getAppLanguage() => _prefs.getString(TbPrefKeys.appLanguage);
+
+  @override
+  Future<void> setAppLanguage(String languageCode) =>
+      _prefs.setString(TbPrefKeys.appLanguage, languageCode);
 
   @override
   Future<bool> getDeviceInfosAllMissing(String host) async {

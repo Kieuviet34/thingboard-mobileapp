@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/map_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/map_config_models.dart';
@@ -65,14 +66,17 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
   }
 
   Future<void> _save() async {
+    final l10n = context.l10n;
     final keyText = _apiKeyController.text.trim();
     final lightText = _customLightController.text.trim();
     final darkText = _customDarkController.text.trim();
 
     if (_selectedProvider.requiresApiKey && keyText.isEmpty) {
       setState(() {
-        _validationError =
-            '${_selectedProvider.displayLabel} requires an API key';
+        _validationError = l10n.tr(
+          '${_selectedProvider.displayLabel} yêu cầu khóa API',
+          '${_selectedProvider.displayLabel} requires an API key',
+        );
       });
       return;
     }
@@ -80,23 +84,30 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
     if (_selectedProvider == MapTileProviderType.custom) {
       if (!MapConfigState.isValidTileTemplate(lightText)) {
         setState(() {
-          _validationError =
-              'Tile URL must start with https:// and include {z}, {x}, and {y}';
+          _validationError = l10n.tr(
+            'URL bản đồ phải bắt đầu bằng https:// và chứa {z}, {x}, {y}',
+            'Tile URL must start with https:// and include {z}, {x}, and {y}',
+          );
         });
         return;
       }
       if (darkText.isNotEmpty &&
           !MapConfigState.isValidTileTemplate(darkText)) {
         setState(() {
-          _validationError =
-              'Dark tile URL must start with https:// and include {z}, {x}, and {y}';
+          _validationError = l10n.tr(
+            'URL bản đồ tối phải bắt đầu bằng https:// và chứa {z}, {x}, {y}',
+            'Dark tile URL must start with https:// and include {z}, {x}, and {y}',
+          );
         });
         return;
       }
       if ((lightText.contains('{apiKey}') || darkText.contains('{apiKey}')) &&
           keyText.isEmpty) {
         setState(() {
-          _validationError = 'Enter an API key for the {apiKey} placeholder';
+          _validationError = l10n.tr(
+            'Vui lòng nhập khóa API cho biến {apiKey}',
+            'Enter an API key for the {apiKey} placeholder',
+          );
         });
         return;
       }
@@ -122,13 +133,22 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _validationError = 'Could not save map configuration';
+        _validationError = l10n.tr(
+          'Không thể lưu cấu hình bản đồ',
+          'Could not save map configuration',
+        );
       });
     }
   }
 
+  String _providerLabel(MapTileProviderType p, TbStrings l10n) => switch (p) {
+    MapTileProviderType.custom => l10n.tr('URL tùy chỉnh', p.displayLabel),
+    _ => p.displayLabel,
+  };
+
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -155,7 +175,7 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
                   const SizedBox(width: DesignTokens.spacing12),
                   Expanded(
                     child: Text(
-                      'Map Provider & API',
+                      l10n.mapProviderAndApi,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.titleMedium?.copyWith(
@@ -173,7 +193,7 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
                   for (final p in MapTileProviderType.values)
                     ChoiceChip(
                       key: Key('map-provider-chip-${p.storageId}'),
-                      label: Text(p.displayLabel),
+                      label: Text(_providerLabel(p, l10n)),
                       selected: _selectedProvider == p,
                       onSelected: (_) {
                         setState(() {
@@ -194,16 +214,24 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
                   autocorrect: false,
                   decoration: InputDecoration(
                     labelText: _selectedProvider.requiresApiKey
-                        ? 'Map API Key / Token'
-                        : 'Map API Key (optional)',
+                        ? l10n.tr(
+                            'Khóa API / Token bản đồ',
+                            'Map API Key / Token',
+                          )
+                        : l10n.tr(
+                            'Khóa API bản đồ (tùy chọn)',
+                            'Map API Key (optional)',
+                          ),
                     hintText: _selectedProvider == MapTileProviderType.mapbox
                         ? 'pk.eyJ1Ijoi...'
-                        : 'Enter provider API key',
+                        : l10n.tr('Nhập khóa API', 'Enter provider API key'),
                     suffixIcon: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          tooltip: _obscureApiKey ? 'Show key' : 'Hide key',
+                          tooltip: _obscureApiKey
+                              ? l10n.tr('Hiện khóa', 'Show key')
+                              : l10n.tr('Ẩn khóa', 'Hide key'),
                           constraints: const BoxConstraints(
                             minWidth: DesignTokens.minTouchTarget,
                             minHeight: DesignTokens.minTouchTarget,
@@ -218,7 +246,7 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
                           },
                         ),
                         IconButton(
-                          tooltip: 'Paste key',
+                          tooltip: l10n.tr('Dán khóa', 'Paste key'),
                           constraints: const BoxConstraints(
                             minWidth: DesignTokens.minTouchTarget,
                             minHeight: DesignTokens.minTouchTarget,
@@ -238,8 +266,8 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
                   controller: _customLightController,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Tile URL Template',
+                  decoration: InputDecoration(
+                    labelText: l10n.tr('Mẫu URL bản đồ', 'Tile URL Template'),
                     hintText:
                         'https://tiles.example.com/{z}/{x}/{y}.png?key={apiKey}',
                   ),
@@ -250,8 +278,11 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
                   controller: _customDarkController,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Dark Tile URL (optional)',
+                  decoration: InputDecoration(
+                    labelText: l10n.tr(
+                      'URL bản đồ tối (tùy chọn)',
+                      'Dark Tile URL (optional)',
+                    ),
                     hintText:
                         'https://tiles.example.com/dark/{z}/{x}/{y}.png?key={apiKey}',
                   ),
@@ -273,7 +304,11 @@ class _TbMapConfigSheetState extends ConsumerState<_TbMapConfigSheet> {
                   key: const Key('map-config-save-btn'),
                   onPressed: _saving ? null : _save,
                   icon: const Icon(Icons.check_rounded),
-                  label: Text(_saving ? 'Saving...' : 'Save Map API'),
+                  label: Text(
+                    _saving
+                        ? l10n.tr('Đang lưu...', 'Saving...')
+                        : l10n.tr('Lưu cấu hình bản đồ', 'Save Map API'),
+                  ),
                 ),
               ),
             ],

@@ -185,6 +185,101 @@ void main() {
         );
       },
     );
+
+    test(
+      'interprets SmartFlood doc_v1.md telemetry, dynamic thresholds, and Vietnamese labels',
+      () {
+        const now = 1731840000000;
+        const latest = <String, TbTsPoint>{
+          'water_level_cm': TbTsPoint(
+            ts: now,
+            rawValue: 152,
+            numericValue: 152,
+          ),
+          'water_level_pct': TbTsPoint(ts: now, rawValue: 76, numericValue: 76),
+          'water_distance_cm': TbTsPoint(
+            ts: now,
+            rawValue: 48,
+            numericValue: 48,
+          ),
+          'rate_of_rise_cm_per_min': TbTsPoint(
+            ts: now,
+            rawValue: 1.8,
+            numericValue: 1.8,
+          ),
+          'battery_pct': TbTsPoint(ts: now, rawValue: 84, numericValue: 84),
+          'battery_mv': TbTsPoint(ts: now, rawValue: 3980, numericValue: 3980),
+          'rssi_dbm': TbTsPoint(ts: now, rawValue: -64, numericValue: -64),
+          'report_type': TbTsPoint(ts: now, rawValue: 'event'),
+          'temperature_c': TbTsPoint(
+            ts: now,
+            rawValue: 29.4,
+            numericValue: 29.4,
+          ),
+          'current_fw_title': TbTsPoint(ts: now, rawValue: 'SmartFlood'),
+          'current_fw_version': TbTsPoint(ts: now, rawValue: '1.11.4'),
+        };
+
+        const history = <String, List<TbTsPoint>>{
+          'water_level_cm': [
+            TbTsPoint(ts: now - 300000, rawValue: 140, numericValue: 140),
+            TbTsPoint(ts: now, rawValue: 152, numericValue: 152),
+          ],
+          'error_1_count': [
+            TbTsPoint(ts: now - 300000, rawValue: 0, numericValue: 0),
+            TbTsPoint(ts: now, rawValue: 1, numericValue: 1),
+          ],
+        };
+
+        final snapshot = SensorTelemetryInterpreter.interpret(
+          latest: latest,
+          history: history,
+          attributes: const {
+            'install_height_cm': 200,
+            'threshold_pct': 90,
+            'watch_enter_pct_of_threshold': 80,
+          },
+          isVi: true,
+        );
+
+        // Dynamic thresholds: danger = 200 * 90% = 180 cm; watch = 180 * 80% = 144 cm.
+        // report_type == 'event' escalates tone to critical.
+        expect(snapshot.waterLevel, isNotNull);
+        expect(snapshot.waterLevel!.formattedLevel, '152 cm');
+        expect(snapshot.waterLevel!.dangerThreshold, closeTo(180.0, 0.01));
+        expect(snapshot.waterLevel!.watchThreshold, closeTo(144.0, 0.01));
+        expect(snapshot.waterLevel!.formattedRisingRate, '+1.8 cm/phút');
+        expect(snapshot.waterLevel!.tone, SensorReadingTone.critical);
+
+        // Battery uses direct battery_pct + companion battery_mv subtitle
+        expect(snapshot.battery, isNotNull);
+        expect(snapshot.battery!.percent, 84);
+        expect(snapshot.battery!.formattedPercent, '84%');
+        expect(snapshot.battery!.formattedVoltageSubtitle, '3980 mV');
+
+        // Signal localized in Vietnamese
+        expect(snapshot.signal, isNotNull);
+        expect(snapshot.signal!.qualityLabel, 'Tốt');
+        expect(snapshot.signal!.rawDbm, -64);
+
+        // Firmware extracted from current_fw_title / current_fw_version
+        expect(snapshot.firmware, isNotNull);
+        expect(snapshot.firmware!.title, 'SmartFlood');
+        expect(snapshot.firmware!.displayVersion, 'v1.11.4');
+
+        // Vietnamese KPI labels present, and diagnostic error_1_count excluded from primaryTrends
+        final labels = snapshot.kpiItems.map((k) => '${k.label}: ${k.value}');
+        expect(labels, containsAll(['Pin: 84%', 'Tín hiệu: Tốt']));
+        expect(
+          snapshot.primaryTrends.any((s) => s.key == 'water_level_cm'),
+          isTrue,
+        );
+        expect(
+          snapshot.primaryTrends.any((s) => s.key == 'error_1_count'),
+          isFalse,
+        );
+      },
+    );
   });
 
   group('SensorMapController (Demo mode)', () {

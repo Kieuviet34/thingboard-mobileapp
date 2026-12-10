@@ -7,11 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/key_labels_controller.dart';
-import 'package:thingsboard_democloud_app/modules/device/telemetry_format.dart';
-import 'package:thingsboard_democloud_app/widgets/alarm_quick_actions.dart';
-import 'package:thingsboard_democloud_app/modules/profile/key_label_dialog.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -19,6 +15,8 @@ import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/key_labels_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/ota_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/rpc_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
@@ -26,6 +24,10 @@ import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_control
 import 'package:thingsboard_democloud_app/core/models/history_plan.dart';
 import 'package:thingsboard_democloud_app/core/models/models.dart';
 import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
+import 'package:thingsboard_democloud_app/modules/device/telemetry_format.dart';
+import 'package:thingsboard_democloud_app/modules/device/widgets/device_config_section.dart';
+import 'package:thingsboard_democloud_app/modules/profile/key_label_dialog.dart';
+import 'package:thingsboard_democloud_app/widgets/alarm_quick_actions.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_location_sheet.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_simplified_telemetry_view.dart';
@@ -41,6 +43,7 @@ import 'package:thingsboard_democloud_app/widgets/tb_trend_chart.dart';
 enum _DeviceSection {
   telemetry('Telemetry', TbIconKind.temperature),
   attributes('Attributes', TbIconKind.attributesTag),
+  config('Config', TbIconKind.rpcCommand),
   firmware('Firmware', TbIconKind.navOta),
   rpc('RPC', TbIconKind.rpcCommand),
   alarms('Alarms', TbIconKind.navAlarms),
@@ -50,7 +53,25 @@ enum _DeviceSection {
   const _DeviceSection(this.label, this.icon);
   final String label;
   final TbIconKind icon;
+
+  String localizedLabel(TbStrings l10n) => switch (this) {
+    _DeviceSection.telemetry => l10n.telemetrySectionTitle,
+    _DeviceSection.attributes => l10n.attributesSectionTitle,
+    _DeviceSection.config => l10n.configSectionTitle,
+    _DeviceSection.firmware => l10n.firmwareSectionTitle,
+    _DeviceSection.rpc => l10n.rpcSectionTitle,
+    _DeviceSection.alarms => l10n.alarmsTitle,
+    _DeviceSection.history => l10n.historySectionTitle,
+    _DeviceSection.info => l10n.infoSectionTitle,
+  };
 }
+
+String _localizedScopeLabel(TbAttributeScope scope, TbStrings l10n) =>
+    switch (scope) {
+      TbAttributeScope.serverScope => l10n.tr('Máy chủ', 'Server'),
+      TbAttributeScope.sharedScope => l10n.tr('Chia sẻ', 'Shared'),
+      TbAttributeScope.clientScope => l10n.tr('Thiết bị', 'Client'),
+    };
 
 enum _TelemetryWindow {
   hour1('1h', Duration(hours: 1)),
@@ -122,8 +143,8 @@ class _BottomSafeStatePane extends StatelessWidget {
   }
 }
 
-/// Material 3 Device Detail screen with Hero transition and 6 tabbed sections:
-/// Telemetry, Attributes, Firmware, RPC, Alarms, and Info.
+/// Material 3 Device Detail screen with Hero transition and tabbed sections:
+/// Telemetry, Attributes, Config (`SmartFlood`), Firmware, RPC, Alarms, History, and Info.
 class DeviceDetailsPage extends ConsumerStatefulWidget {
   const DeviceDetailsPage({
     super.key,
@@ -157,6 +178,20 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
     }
   }
 
+  Future<void> _openEditDeviceSheet(TbDeviceInfo device) async {
+    final l10n = context.l10n;
+    final saved = await showEditDeviceDetailsSheet(
+      context: context,
+      device: device,
+    );
+    if (saved == true && mounted) {
+      _showDeviceSnackBar(
+        context,
+        l10n.tr('Đã cập nhật thông tin thiết bị', 'Device details updated'),
+      );
+    }
+  }
+
   Future<void> _refreshSection() async {
     final currentDevice = ref
         .read(deviceDetailsProvider(widget.deviceId))
@@ -168,6 +203,19 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
       case _DeviceSection.attributes:
         ref.invalidate(
           entityAttributesProvider((id: _entityId, scope: _attrScope)),
+        );
+      case _DeviceSection.config:
+        ref.invalidate(
+          entityAttributesProvider((
+            id: _entityId,
+            scope: TbAttributeScope.sharedScope,
+          )),
+        );
+        ref.invalidate(
+          entityAttributesProvider((
+            id: _entityId,
+            scope: TbAttributeScope.clientScope,
+          )),
         );
       case _DeviceSection.firmware:
         final fwId = currentDevice?.firmwareId;
@@ -265,19 +313,22 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
   }
 
   /// Explains averaged buckets under the chips; null when the read is raw.
-  String? _bucketNote() {
+  String? _bucketNote(TbStrings l10n) {
     final bounds = _bounds();
     final plan = HistoryPlan.forSpan(bounds.startTs, bounds.endTs);
     if (!plan.isAveraged) return null;
-    return 'Averages per ${describeBucket(plan.intervalMs)}';
+    final bucket = describeBucket(plan.intervalMs);
+    return l10n.tr('Trung bình mỗi $bucket', 'Averages per $bucket');
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final deviceAsync = ref.watch(deviceDetailsProvider(widget.deviceId));
     final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
     final scheme = Theme.of(context).colorScheme;
-    final titleText = deviceAsync.valueOrNull?.name ?? 'Device';
+    final currentDevice = deviceAsync.valueOrNull;
+    final titleText = currentDevice?.name ?? l10n.tr('Thiết bị', 'Device');
 
     final bodyContent = SafeArea(
       top: !widget.embedded,
@@ -298,12 +349,17 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
           return _BottomSafeStatePane(
             child: TbEmptyState(
               icon: TbIconKind.severityCritical,
-              title: is403 ? 'Access Restricted' : 'Failed to load device',
+              title: is403
+                  ? l10n.accessRestricted
+                  : l10n.tr('Không tải được thiết bị', 'Failed to load device'),
               subtitle: is403
-                  ? 'You do not have permission to view this device.'
+                  ? l10n.tr(
+                      'Bạn không có quyền xem thiết bị này.',
+                      'You do not have permission to view this device.',
+                    )
                   : (err is TbFailure ? err.message : err.toString()),
               isError: true,
-              actionLabel: is403 ? null : 'Retry',
+              actionLabel: is403 ? null : l10n.retry,
               onAction: is403
                   ? null
                   : () =>
@@ -333,7 +389,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                   ),
                 ),
               ),
-              // Horizontally scrollable M3 SegmentedButton for 6 sections
+              // Horizontally scrollable M3 SegmentedButton for sections
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(
@@ -348,7 +404,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                       ButtonSegment<_DeviceSection>(
                         value: sec,
                         icon: TbIcon(sec.icon, size: DesignTokens.iconSmall),
-                        label: Text(sec.label),
+                        label: Text(sec.localizedLabel(l10n)),
                       ),
                   ],
                   selected: {_section},
@@ -369,13 +425,19 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                     stableKeys: _liveKeys,
                     windowLabel: _customRange == null
                         ? _window.label
-                        : 'custom range',
+                        : l10n.tr('tùy chọn', 'custom range'),
                     onReloadHistory: _loadHistory,
                   ),
                   _DeviceSection.attributes => _AttributesSection(
                     entityId: _entityId,
                     scope: _attrScope,
                     onScopeChanged: (s) => setState(() => _attrScope = s),
+                  ),
+                  _DeviceSection.config => DeviceConfigSection(
+                    deviceId: device.id,
+                    device: device,
+                    onShowFeedback: (msg) => _showDeviceSnackBar(context, msg),
+                    onEditDeviceInfo: () => _openEditDeviceSheet(device),
                   ),
                   _DeviceSection.firmware => _DeviceFirmwareSection(
                     device: device,
@@ -389,7 +451,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                     entityId: _entityId,
                     window: _window,
                     customRange: _customRange,
-                    bucketNote: _bucketNote(),
+                    bucketNote: _bucketNote(l10n),
                     onWindowSelected: _selectWindow,
                     onPickCustom: _pickCustomRange,
                     onReload: _loadHistory,
@@ -403,6 +465,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                     showTechnical: _showTechnical,
                     onToggleTechnical: () =>
                         setState(() => _showTechnical = !_showTechnical),
+                    onEditDeviceInfo: () => _openEditDeviceSheet(device),
                   ),
                 },
               ),
@@ -420,9 +483,20 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
       appBar: TbAppBar(
         title: Text(titleText),
         actions: [
+          if (currentDevice != null)
+            IconButton(
+              key: const Key('device-details-edit-button'),
+              tooltip: l10n.editDeviceInfo,
+              constraints: const BoxConstraints(
+                minWidth: DesignTokens.minTouchTarget,
+                minHeight: DesignTokens.minTouchTarget,
+              ),
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () => _openEditDeviceSheet(currentDevice),
+            ),
           IconButton(
             key: const Key('device-details-refresh-button'),
-            tooltip: 'Refresh device',
+            tooltip: l10n.tr('Làm mới thiết bị', 'Refresh device'),
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,
@@ -454,6 +528,7 @@ class _DeviceHeaderCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final status = TbStatusColors.of(context);
@@ -492,8 +567,10 @@ class _DeviceHeaderCard extends ConsumerWidget {
 
     final onColor = scheme.onPrimaryContainer;
     final liveLabel = mode == SessionMode.demo
-        ? 'Demo stream'
-        : (device.active ? 'Live' : 'Offline');
+        ? l10n.tr('Luồng demo', 'Demo stream')
+        : (device.active
+              ? l10n.tr('Trực tiếp', 'Live')
+              : l10n.tr('Ngoại tuyến', 'Offline'));
 
     return Container(
       key: const Key('device-header-card'),
@@ -513,93 +590,107 @@ class _DeviceHeaderCard extends ConsumerWidget {
         borderRadius: DesignTokens.borderRadiusXl,
         border: Border.all(color: scheme.outlineVariant),
       ),
-      child: Row(
-        children: [
-          heroIcon,
-          const SizedBox(width: DesignTokens.spacing12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: DesignTokens.spacing2,
-              children: [
-                Text(
-                  device.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.titleMedium?.copyWith(
-                    color: onColor,
-                    fontWeight: FontWeight.w700,
-                  ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxBadgeWidth = math.max(72.0, constraints.maxWidth * 0.42);
+          return Row(
+            children: [
+              heroIcon,
+              const SizedBox(width: DesignTokens.spacing12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: DesignTokens.spacing2,
+                  children: [
+                    Text(
+                      device.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleMedium?.copyWith(
+                        color: onColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      device.label.isNotEmpty
+                          ? '${device.type} · ${device.label}'
+                          : device.type,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(color: onColor),
+                    ),
+                    // Scales down (never overflows) at 2x text on narrow cards.
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          LivePulseDot(
+                            active: device.active,
+                            semanticLabel: device.active
+                                ? l10n.tr('Luồng trực tiếp', 'Live stream')
+                                : l10n.tr('Ngoại tuyến', 'Offline'),
+                          ),
+                          const SizedBox(width: DesignTokens.spacing8),
+                          Text(
+                            liveLabel,
+                            key: const Key('device-header-live-label'),
+                            maxLines: 1,
+                            style: textTheme.labelMedium?.copyWith(
+                              color: onColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: DesignTokens.spacing12),
+                          TbAnimatedNumber(
+                            key: const Key('device-header-metric-count'),
+                            value: metricCount,
+                            style: textTheme.labelLarge?.copyWith(
+                              color: onColor,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: DesignTokens.spacing4),
+                          Text(
+                            l10n.tr('chỉ số', 'metrics'),
+                            maxLines: 1,
+                            style: textTheme.labelMedium?.copyWith(
+                              color: onColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                Text(
-                  device.label.isNotEmpty
-                      ? '${device.type} · ${device.label}'
-                      : device.type,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(color: onColor),
-                ),
-                // Scales down (never overflows) at 2x text on narrow cards.
-                FittedBox(
+              ),
+              const SizedBox(width: DesignTokens.spacing8),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxBadgeWidth),
+                child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      LivePulseDot(
-                        active: device.active,
-                        semanticLabel: device.active
-                            ? 'Live stream'
-                            : 'Offline',
-                      ),
-                      const SizedBox(width: DesignTokens.spacing8),
-                      Text(
-                        liveLabel,
-                        key: const Key('device-header-live-label'),
-                        maxLines: 1,
-                        style: textTheme.labelMedium?.copyWith(
-                          color: onColor,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: DesignTokens.spacing12),
-                      TbAnimatedNumber(
-                        key: const Key('device-header-metric-count'),
-                        value: metricCount,
-                        style: textTheme.labelLarge?.copyWith(
-                          color: onColor,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(width: DesignTokens.spacing4),
-                      Text(
-                        'metrics',
-                        maxLines: 1,
-                        style: textTheme.labelMedium?.copyWith(color: onColor),
-                      ),
-                    ],
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TbStatusBadge.online(device.active, compact: true),
+                ),
+              ),
+              if (embedded) ...[
+                const SizedBox(width: DesignTokens.spacing4),
+                IconButton(
+                  tooltip: l10n.tr('Làm mới thiết bị', 'Refresh device'),
+                  color: onColor,
+                  constraints: const BoxConstraints(
+                    minWidth: DesignTokens.minTouchTarget,
+                    minHeight: DesignTokens.minTouchTarget,
                   ),
+                  padding: DesignTokens.paddingZero,
+                  icon: const Icon(Icons.refresh),
+                  onPressed: onRefresh,
                 ),
               ],
-            ),
-          ),
-          const SizedBox(width: DesignTokens.spacing8),
-          TbStatusBadge.online(device.active, compact: true),
-          if (embedded) ...[
-            const SizedBox(width: DesignTokens.spacing4),
-            IconButton(
-              tooltip: 'Refresh device',
-              color: onColor,
-              constraints: const BoxConstraints(
-                minWidth: DesignTokens.minTouchTarget,
-                minHeight: DesignTokens.minTouchTarget,
-              ),
-              padding: DesignTokens.paddingZero,
-              icon: const Icon(Icons.refresh),
-              onPressed: onRefresh,
-            ),
-          ],
-        ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -631,6 +722,7 @@ class _TelemetrySection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final latestAsync = ref.watch(entityLatestTelemetryProvider(entityId));
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
     final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
@@ -650,6 +742,16 @@ class _TelemetrySection extends ConsumerWidget {
               entityAttributesProvider((
                 id: entityId,
                 scope: TbAttributeScope.sharedScope,
+              )),
+            )
+            .valueOrNull ??
+        const <TbAttributeEntry>[];
+    final clientAttrs =
+        ref
+            .watch(
+              entityAttributesProvider((
+                id: entityId,
+                scope: TbAttributeScope.clientScope,
               )),
             )
             .valueOrNull ??
@@ -696,6 +798,7 @@ class _TelemetrySection extends ConsumerWidget {
     // The Firmware tab owns OTA controls; drop the static SERVER_SCOPE
     // firmwareVersion so non-OTA sensors do not show a firmware card here.
     final attributesMap = <String, Object?>{
+      for (final a in clientAttrs) a.key: a.value,
       for (final a in sharedAttrs) a.key: a.value,
       for (final a in serverAttrs)
         if (a.key.toLowerCase() != 'firmwareversion') a.key: a.value,
@@ -705,6 +808,7 @@ class _TelemetrySection extends ConsumerWidget {
       history: historyAsync.valueOrNull ?? const <String, List<TbTsPoint>>{},
       attributes: attributesMap,
       fallbackLabel: device.label,
+      isVi: l10n.isVi,
     );
     final hasSensorView =
         snapshot.waterLevel != null ||
@@ -725,6 +829,12 @@ class _TelemetrySection extends ConsumerWidget {
         entityAttributesProvider((
           id: entityId,
           scope: TbAttributeScope.sharedScope,
+        )),
+      );
+      ref.invalidate(
+        entityAttributesProvider((
+          id: entityId,
+          scope: TbAttributeScope.clientScope,
         )),
       );
       // Reload with the chosen range; a plain invalidate resets it to 24h.
@@ -756,10 +866,13 @@ class _TelemetrySection extends ConsumerWidget {
               child: TbShimmerList(itemCount: 1),
             ),
           if (combinedLatest.isEmpty && !latestAsync.isLoading)
-            const TbEmptyState(
+            TbEmptyState(
               icon: TbIconKind.temperature,
-              title: 'No telemetry yet',
-              subtitle: 'Values appear here once the device reports them.',
+              title: l10n.tr('Chưa có dữ liệu đo', 'No telemetry yet'),
+              subtitle: l10n.tr(
+                'Giá trị sẽ hiển thị khi thiết bị gửi dữ liệu.',
+                'Values appear here once the device reports them.',
+              ),
             ),
           if (hasSensorView)
             Padding(
@@ -832,20 +945,28 @@ class _SensorLocationBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final hasCoords = geoPoint != null;
+    final emptyText = l10n.tr(
+      'Đặt tọa độ bản đồ cảm biến',
+      'Set sensor map location',
+    );
     final subtitle = hasCoords
         ? (geoPoint!.address != null && geoPoint!.address!.isNotEmpty
               ? '${geoPoint!.address!} (${geoPoint!.formattedCoordinates})'
               : geoPoint!.formattedCoordinates)
-        : 'Tap to set latitude & longitude for Sensor Map';
+        : emptyText;
 
     return Semantics(
       button: true,
       label: hasCoords
-          ? 'Sensor map location: $subtitle. Tap to edit'
-          : 'Set sensor map location',
+          ? l10n.tr(
+              'Vị trí cảm biến: $subtitle. Chạm để sửa',
+              'Sensor map location: $subtitle. Tap to edit',
+            )
+          : emptyText,
       child: Material(
         key: const Key('device-sensor-location-bar'),
         color: scheme.surfaceContainerLow,
@@ -883,7 +1004,7 @@ class _SensorLocationBar extends StatelessWidget {
                   const SizedBox(width: DesignTokens.spacing8),
                   Expanded(
                     child: Text(
-                      hasCoords ? subtitle : 'Set sensor map location',
+                      hasCoords ? subtitle : emptyText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodySmall?.copyWith(
@@ -928,6 +1049,7 @@ class _CurrentValuesHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final textTheme = Theme.of(context).textTheme;
     final muted = textTheme.bodySmall?.copyWith(
       color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -943,13 +1065,14 @@ class _CurrentValuesHeader extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              '$count values now',
+              l10n.tr('$count chỉ số hiện tại', '$count values now'),
               style: textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          if (time != null) Text('Updated $time', style: muted),
+          if (time != null)
+            Text(l10n.tr('Cập nhật $time', 'Updated $time'), style: muted),
         ],
       ),
     );
@@ -974,9 +1097,10 @@ class _TelemetryWindowChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final custom = customRange;
     final customLabel = custom == null
-        ? 'Dates'
+        ? l10n.tr('Chọn ngày', 'Dates')
         : '${_dayFormat.format(custom.start)} – ${_dayFormat.format(custom.end)}';
     return Padding(
       padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
@@ -1034,6 +1158,7 @@ class _HistorySection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(entityId));
     final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
     final muted = Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -1066,10 +1191,10 @@ class _HistorySection extends ConsumerWidget {
             loading: () => const TbShimmerList(itemCount: 2),
             error: (err, _) => TbEmptyState(
               icon: TbIconKind.severityCritical,
-              title: 'History unavailable',
+              title: l10n.tr('Không tải được lịch sử', 'History unavailable'),
               subtitle: err is TbFailure ? err.message : err.toString(),
               isError: true,
-              actionLabel: 'Retry',
+              actionLabel: l10n.retry,
               onAction: onReload,
             ),
             data: (series) {
@@ -1078,9 +1203,12 @@ class _HistorySection extends ConsumerWidget {
                   if (e.value.isNotEmpty) e,
               ]..sort((a, b) => a.key.compareTo(b.key));
               if (keys.isEmpty) {
-                return const TbEmptyState(
+                return TbEmptyState(
                   icon: TbIconKind.historyClock,
-                  title: 'No history in this range',
+                  title: l10n.tr(
+                    'Không có lịch sử trong khoảng này',
+                    'No history in this range',
+                  ),
                 );
               }
               return Column(
@@ -1128,6 +1256,7 @@ class _HistoryKeyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final textTheme = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final tone = TbTelemetryTile.toneFor(context, seriesKey);
@@ -1135,7 +1264,7 @@ class _HistoryKeyCard extends StatelessWidget {
       children: [
         Expanded(
           child: Text(
-            '${points.length} points',
+            l10n.tr('${points.length} mẫu', '${points.length} points'),
             style: textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -1144,7 +1273,7 @@ class _HistoryKeyCard extends StatelessWidget {
         TextButton(
           key: Key('history-table-$seriesKey'),
           onPressed: () => _openTable(context),
-          child: const Text('View table'),
+          child: Text(l10n.tr('Xem bảng', 'View table')),
         ),
       ],
     );
@@ -1253,20 +1382,23 @@ class _HistoryKeyCard extends StatelessWidget {
             samples: samples,
             color: tone.accent,
             formatValue: formatTelemetryNumber,
-            semanticLabel: '$label trend, ${samples.length} points',
+            semanticLabel: l10n.tr(
+              'Xu hướng $label, ${samples.length} mẫu',
+              '$label trend, ${samples.length} points',
+            ),
           ),
           Row(
             children: [
               _StatBlock(
-                label: 'Min',
+                label: l10n.tr('Thấp', 'Min'),
                 value: formatTelemetryNumber(stats.min!),
               ),
               _StatBlock(
-                label: 'Avg',
+                label: l10n.tr('TB', 'Avg'),
                 value: formatTelemetryNumber(stats.avg!),
               ),
               _StatBlock(
-                label: 'Max',
+                label: l10n.tr('Cao', 'Max'),
                 value: formatTelemetryNumber(stats.max!),
               ),
             ],
@@ -1330,6 +1462,7 @@ class _HistoryTableSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final textTheme = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final muted = textTheme.labelMedium?.copyWith(
@@ -1338,8 +1471,14 @@ class _HistoryTableSheet extends StatelessWidget {
     final newest = [...points]..sort((a, b) => b.ts.compareTo(a.ts));
     final rows = newest.take(_maxRows).toList(growable: false);
     final note = points.length > _maxRows
-        ? 'Newest $_maxRows of ${points.length} points'
-        : '${points.length} points, newest first';
+        ? l10n.tr(
+            '$_maxRows mẫu mới nhất / ${points.length}',
+            'Newest $_maxRows of ${points.length} points',
+          )
+        : l10n.tr(
+            '${points.length} mẫu, mới nhất trước',
+            '${points.length} points, newest first',
+          );
 
     return SafeArea(
       child: SizedBox(
@@ -1385,7 +1524,7 @@ class _HistoryTableSheet extends StatelessWidget {
                   ),
                   IconButton(
                     key: const Key('history-table-close'),
-                    tooltip: 'Close',
+                    tooltip: l10n.close,
                     icon: const Icon(Icons.close),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
@@ -1399,8 +1538,10 @@ class _HistoryTableSheet extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Expanded(child: Text('Time', style: muted)),
-                  Text('Value', style: muted),
+                  Expanded(
+                    child: Text(l10n.tr('Thời gian', 'Time'), style: muted),
+                  ),
+                  Text(l10n.tr('Giá trị', 'Value'), style: muted),
                 ],
               ),
             ),
@@ -1607,6 +1748,7 @@ class _AttributesSection extends ConsumerWidget {
     WidgetRef ref, {
     TbAttributeEntry? existing,
   }) async {
+    final l10n = context.l10n;
     final saved = await showModalBottomSheet<({String key, Object value})>(
       context: context,
       useRootNavigator: true,
@@ -1621,7 +1763,10 @@ class _AttributesSection extends ConsumerWidget {
           .read(entityAttributesProvider((id: entityId, scope: scope)).notifier)
           .saveAttributes(<String, dynamic>{saved.key: saved.value});
       if (!context.mounted) return;
-      _showDeviceSnackBar(context, 'Saved ${saved.key}');
+      _showDeviceSnackBar(
+        context,
+        l10n.tr('Đã lưu ${saved.key}', 'Saved ${saved.key}'),
+      );
     } catch (e) {
       if (!context.mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
@@ -1634,12 +1779,13 @@ class _AttributesSection extends ConsumerWidget {
     WidgetRef ref,
     String key,
   ) async {
+    final l10n = context.l10n;
     try {
       await ref
           .read(entityAttributesProvider((id: entityId, scope: scope)).notifier)
           .deleteAttributes([key]);
       if (!context.mounted) return;
-      _showDeviceSnackBar(context, 'Deleted $key');
+      _showDeviceSnackBar(context, l10n.tr('Đã xóa $key', 'Deleted $key'));
     } catch (e) {
       if (!context.mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
@@ -1649,6 +1795,7 @@ class _AttributesSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
     final provider = entityAttributesProvider((id: entityId, scope: scope));
     final attrsAsync = ref.watch(provider);
@@ -1676,7 +1823,7 @@ class _AttributesSection extends ConsumerWidget {
                       for (final s in TbAttributeScope.values)
                         ChoiceChip(
                           key: Key('attr-scope-${s.wireValue}'),
-                          label: Text(s.label),
+                          label: Text(_localizedScopeLabel(s, l10n)),
                           selected: scope == s,
                           onSelected: (_) => onScopeChanged(s),
                         ),
@@ -1697,7 +1844,7 @@ class _AttributesSection extends ConsumerWidget {
                   ),
                   onPressed: () => _openEditor(context, ref),
                   icon: const Icon(Icons.add, size: DesignTokens.iconSmall),
-                  label: const Text('Add'),
+                  label: Text(l10n.tr('Thêm', 'Add')),
                 ),
               ],
             ],
@@ -1719,22 +1866,32 @@ class _AttributesSection extends ConsumerWidget {
               onRefresh: refreshAttributes,
               child: TbEmptyState(
                 icon: TbIconKind.severityCritical,
-                title: 'Attributes unavailable',
+                title: l10n.tr(
+                  'Không tải được thuộc tính',
+                  'Attributes unavailable',
+                ),
                 subtitle: err is TbFailure ? err.message : err.toString(),
                 isError: true,
-                actionLabel: 'Retry',
+                actionLabel: l10n.retry,
                 onAction: () => ref.invalidate(provider),
               ),
             ),
             data: (entries) {
               if (entries.isEmpty) {
+                final scopeText = _localizedScopeLabel(
+                  scope,
+                  l10n,
+                ).toLowerCase();
                 return _BottomSafeStatePane(
                   onRefresh: refreshAttributes,
                   child: TbEmptyState(
                     icon: TbIconKind.attributesTag,
-                    title: 'No ${scope.label.toLowerCase()} attributes',
+                    title: l10n.tr(
+                      'Chưa có thuộc tính $scopeText',
+                      'No ${scope.label.toLowerCase()} attributes',
+                    ),
                     actionLabel: scope.isWritableViaRest
-                        ? 'Add attribute'
+                        ? l10n.tr('Thêm thuộc tính', 'Add attribute')
                         : null,
                     onAction: scope.isWritableViaRest
                         ? () => _openEditor(context, ref)
@@ -1805,7 +1962,10 @@ class _AttributesSection extends ConsumerWidget {
                           if (scope.isWritableViaRest) ...[
                             IconButton(
                               key: Key('attr-edit-${entry.key}'),
-                              tooltip: 'Edit ${entry.key}',
+                              tooltip: l10n.tr(
+                                'Sửa ${entry.key}',
+                                'Edit ${entry.key}',
+                              ),
                               constraints: const BoxConstraints(
                                 minWidth: DesignTokens.minTouchTarget,
                                 minHeight: DesignTokens.minTouchTarget,
@@ -1817,7 +1977,10 @@ class _AttributesSection extends ConsumerWidget {
                             ),
                             IconButton(
                               key: Key('attr-delete-${entry.key}'),
-                              tooltip: 'Delete ${entry.key}',
+                              tooltip: l10n.tr(
+                                'Xóa ${entry.key}',
+                                'Delete ${entry.key}',
+                              ),
                               constraints: const BoxConstraints(
                                 minWidth: DesignTokens.minTouchTarget,
                                 minHeight: DesignTokens.minTouchTarget,
@@ -1903,21 +2066,26 @@ class _DeviceFirmwareSectionState
     BuildContext context,
     TbOtaPackageInfo pkg,
   ) async {
+    final l10n = context.l10n;
+    final fallbackFile = l10n.tr('gói OTA', 'OTA package');
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        title: const Text('Assign firmware?'),
+        title: Text(l10n.tr('Gán firmware?', 'Assign firmware?')),
         content: Text(
-          'Assign ${pkg.displayTag} (${pkg.fileName ?? 'OTA package'}) to ${widget.device.name}?',
+          l10n.tr(
+            'Gán ${pkg.displayTag} (${pkg.fileName ?? fallbackFile}) cho ${widget.device.name}?',
+            'Assign ${pkg.displayTag} (${pkg.fileName ?? fallbackFile}) to ${widget.device.name}?',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Assign'),
+            child: Text(l10n.tr('Gán', 'Assign')),
           ),
         ],
       ),
@@ -1932,7 +2100,10 @@ class _DeviceFirmwareSectionState
       ref.invalidate(deviceDetailsProvider(widget.device.id));
       await ref.read(deviceDetailsProvider(widget.device.id).future);
       if (!context.mounted) return;
-      _showDeviceSnackBar(context, 'Assigned ${pkg.displayTag}');
+      _showDeviceSnackBar(
+        context,
+        l10n.tr('Đã gán ${pkg.displayTag}', 'Assigned ${pkg.displayTag}'),
+      );
     } catch (e) {
       if (!context.mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
@@ -1943,18 +2114,22 @@ class _DeviceFirmwareSectionState
   }
 
   Future<void> _confirmClearFirmware(BuildContext context) async {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        title: const Text('Clear target firmware?'),
+        title: Text(l10n.tr('Bỏ gán firmware?', 'Clear target firmware?')),
         content: Text(
-          'Remove target firmware assignment from ${widget.device.name}?',
+          l10n.tr(
+            'Bỏ gán firmware mục tiêu khỏi ${widget.device.name}?',
+            'Remove target firmware assignment from ${widget.device.name}?',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -1962,7 +2137,7 @@ class _DeviceFirmwareSectionState
               foregroundColor: scheme.onError,
             ),
             onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Clear'),
+            child: Text(l10n.tr('Bỏ gán', 'Clear')),
           ),
         ],
       ),
@@ -1977,7 +2152,10 @@ class _DeviceFirmwareSectionState
       ref.invalidate(deviceDetailsProvider(widget.device.id));
       await ref.read(deviceDetailsProvider(widget.device.id).future);
       if (!context.mounted) return;
-      _showDeviceSnackBar(context, 'Firmware cleared');
+      _showDeviceSnackBar(
+        context,
+        l10n.tr('Đã bỏ gán firmware', 'Firmware cleared'),
+      );
     } catch (e) {
       if (!context.mounted) return;
       final msg = e is TbFailure ? e.message : e.toString();
@@ -1989,6 +2167,7 @@ class _DeviceFirmwareSectionState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final assignedId = widget.device.firmwareId?.trim() ?? '';
@@ -2088,7 +2267,7 @@ class _DeviceFirmwareSectionState
         ),
         children: [
           TbSectionCard(
-            title: 'Assigned Firmware',
+            title: l10n.tr('Firmware đã gán', 'Assigned Firmware'),
             trailing: hasAssigned
                 ? TextButton(
                     key: const Key('clear-device-firmware-button'),
@@ -2102,7 +2281,7 @@ class _DeviceFirmwareSectionState
                     onPressed: _busy
                         ? null
                         : () => _confirmClearFirmware(context),
-                    child: const Text('Clear'),
+                    child: Text(l10n.tr('Bỏ gán', 'Clear')),
                   )
                 : null,
             child: Column(
@@ -2120,7 +2299,10 @@ class _DeviceFirmwareSectionState
                       const SizedBox(width: DesignTokens.spacing8),
                       Expanded(
                         child: Text(
-                          'No target firmware assigned',
+                          l10n.tr(
+                            'Chưa gán firmware mục tiêu',
+                            'No target firmware assigned',
+                          ),
                           style: textTheme.bodyMedium?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -2131,8 +2313,10 @@ class _DeviceFirmwareSectionState
                 else
                   assignedPkgAsync!.when(
                     loading: () => const TbShimmer(height: 36),
-                    error: (_, _) =>
-                        TbKvRow(label: 'Package ID', value: assignedId),
+                    error: (_, _) => TbKvRow(
+                      label: l10n.tr('Mã gói', 'Package ID'),
+                      value: assignedId,
+                    ),
                     data: (pkg) => Row(
                       children: [
                         Container(
@@ -2166,7 +2350,9 @@ class _DeviceFirmwareSectionState
                               ),
                               Text(
                                 [
-                                  pkg.fileName ?? pkg.url ?? 'OTA binary',
+                                  pkg.fileName ??
+                                      pkg.url ??
+                                      l10n.tr('Tệp OTA', 'OTA binary'),
                                   if (pkg.formattedSize.isNotEmpty)
                                     pkg.formattedSize,
                                 ].join(' · '),
@@ -2189,7 +2375,7 @@ class _DeviceFirmwareSectionState
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          'State',
+                          l10n.tr('Trạng thái', 'State'),
                           style: textTheme.labelMedium?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -2224,7 +2410,10 @@ class _DeviceFirmwareSectionState
                       ],
                     ),
                   if (runningFw != null)
-                    TbKvRow(label: 'Current', value: runningFw),
+                    TbKvRow(
+                      label: l10n.tr('Đang chạy', 'Current'),
+                      value: runningFw,
+                    ),
                   if (fwError != null)
                     Container(
                       padding: DesignTokens.paddingSmall,
@@ -2257,7 +2446,7 @@ class _DeviceFirmwareSectionState
           ),
           const SizedBox(height: DesignTokens.spacing12),
           TbSectionCard(
-            title: 'Available Firmware',
+            title: l10n.tr('Firmware khả dụng', 'Available Firmware'),
             trailing: Flexible(
               child: Text(
                 profileLabel,
@@ -2270,7 +2459,10 @@ class _DeviceFirmwareSectionState
             ),
             child: profileId.isEmpty
                 ? Text(
-                    'No device profile linked',
+                    l10n.tr(
+                      'Chưa liên kết hồ sơ thiết bị',
+                      'No device profile linked',
+                    ),
                     style: textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -2279,10 +2471,13 @@ class _DeviceFirmwareSectionState
                     loading: () => const TbShimmerList(itemCount: 2),
                     error: (err, _) => TbEmptyState(
                       icon: TbIconKind.severityCritical,
-                      title: 'Firmware list unavailable',
+                      title: l10n.tr(
+                        'Không tải được danh sách firmware',
+                        'Firmware list unavailable',
+                      ),
                       subtitle: err is TbFailure ? err.message : err.toString(),
                       isError: true,
-                      actionLabel: 'Retry',
+                      actionLabel: l10n.retry,
                       onAction: () => ref.invalidate(
                         compatibleOtaPackagesProvider(compatibleKey),
                       ),
@@ -2293,7 +2488,10 @@ class _DeviceFirmwareSectionState
                           .toList(growable: false);
                       if (uploaded.isEmpty) {
                         return Text(
-                          'No uploaded firmware for $profileLabel',
+                          l10n.tr(
+                            'Chưa có firmware tải lên cho $profileLabel',
+                            'No uploaded firmware for $profileLabel',
+                          ),
                           style: textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -2324,7 +2522,10 @@ class _DeviceFirmwareSectionState
                               controller: _filterController,
                               onChanged: (v) => setState(() => _filter = v),
                               decoration: InputDecoration(
-                                hintText: 'Filter version or file…',
+                                hintText: l10n.tr(
+                                  'Lọc phiên bản hoặc tệp…',
+                                  'Filter version or file…',
+                                ),
                                 isDense: true,
                                 prefixIcon: const Icon(
                                   Icons.search,
@@ -2332,7 +2533,10 @@ class _DeviceFirmwareSectionState
                                 ),
                                 suffixIcon: _filter.isNotEmpty
                                     ? IconButton(
-                                        tooltip: 'Clear filter',
+                                        tooltip: l10n.tr(
+                                          'Xóa lọc',
+                                          'Clear filter',
+                                        ),
                                         icon: const Icon(
                                           Icons.clear,
                                           size: DesignTokens.iconSmall,
@@ -2351,7 +2555,10 @@ class _DeviceFirmwareSectionState
                                 vertical: DesignTokens.spacing8,
                               ),
                               child: Text(
-                                'No matching firmware packages',
+                                l10n.tr(
+                                  'Không có gói firmware phù hợp',
+                                  'No matching firmware packages',
+                                ),
                                 style: textTheme.bodySmall?.copyWith(
                                   color: scheme.onSurfaceVariant,
                                 ),
@@ -2392,10 +2599,11 @@ class _AvailableFirmwareRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final fileSummary = [
-      pkg.fileName ?? pkg.url ?? 'OTA binary',
+      pkg.fileName ?? pkg.url ?? l10n.tr('Tệp OTA', 'OTA binary'),
       if (pkg.formattedSize.isNotEmpty) pkg.formattedSize,
     ].join(' · ');
 
@@ -2485,8 +2693,8 @@ class _AvailableFirmwareRow extends StatelessWidget {
           ),
           const SizedBox(width: DesignTokens.spacing8),
           if (isAssigned)
-            const TbStatusBadge(
-              label: 'ASSIGNED',
+            TbStatusBadge(
+              label: l10n.tr('ĐÃ GÁN', 'ASSIGNED'),
               icon: TbIconKind.statusCleared,
               tone: TbStatusTone.online,
               compact: true,
@@ -2505,7 +2713,7 @@ class _AvailableFirmwareRow extends StatelessWidget {
                 ),
               ),
               onPressed: busy ? null : onSelect,
-              child: const Text('Select'),
+              child: Text(l10n.tr('Chọn', 'Select')),
             ),
         ],
       ),
@@ -2544,9 +2752,15 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
   }
 
   Future<void> _sendRpc() async {
+    final l10n = context.l10n;
     final method = _methodController.text.trim();
     if (method.isEmpty) {
-      setState(() => _validationError = 'Method name required');
+      setState(
+        () => _validationError = l10n.tr(
+          'Cần nhập tên phương thức',
+          'Method name required',
+        ),
+      );
       return;
     }
 
@@ -2556,12 +2770,22 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
       try {
         final decoded = jsonDecode(rawParams);
         if (decoded is! Map<String, dynamic>) {
-          setState(() => _validationError = 'Params must be a JSON object');
+          setState(
+            () => _validationError = l10n.tr(
+              'Tham số phải là đối tượng JSON',
+              'Params must be a JSON object',
+            ),
+          );
           return;
         }
         params = decoded;
       } catch (_) {
-        setState(() => _validationError = 'Invalid JSON params');
+        setState(
+          () => _validationError = l10n.tr(
+            'JSON tham số không hợp lệ',
+            'Invalid JSON params',
+          ),
+        );
         return;
       }
     }
@@ -2581,6 +2805,7 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final rpcAsync = ref.watch(rpcControllerProvider(widget.deviceId));
     final persistentAsync = ref.watch(persistentRpcsProvider(widget.deviceId));
     final scheme = Theme.of(context).colorScheme;
@@ -2614,14 +2839,14 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                     SegmentedButton<bool>(
                       key: const Key('rpc-mode-segmented'),
                       showSelectedIcon: false,
-                      segments: const [
+                      segments: [
                         ButtonSegment<bool>(
                           value: true,
-                          label: Text('Two-way'),
+                          label: Text(l10n.tr('Hai chiều', 'Two-way')),
                         ),
                         ButtonSegment<bool>(
                           value: false,
-                          label: Text('One-way'),
+                          label: Text(l10n.tr('Một chiều', 'One-way')),
                         ),
                       ],
                       selected: {_twoWay},
@@ -2631,8 +2856,8 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                     TextField(
                       key: const Key('rpc-method-input'),
                       controller: _methodController,
-                      decoration: const InputDecoration(
-                        labelText: 'Method',
+                      decoration: InputDecoration(
+                        labelText: l10n.tr('Phương thức', 'Method'),
                         isDense: true,
                       ),
                     ),
@@ -2642,7 +2867,7 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                       maxLines: 3,
                       minLines: 1,
                       decoration: InputDecoration(
-                        labelText: 'Params (JSON)',
+                        labelText: l10n.tr('Tham số (JSON)', 'Params (JSON)'),
                         errorText: _validationError,
                         isDense: true,
                       ),
@@ -2650,7 +2875,9 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                     SwitchListTile(
                       key: const Key('rpc-persistent-switch'),
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Persistent'),
+                      title: Text(
+                        l10n.tr('Lưu hàng đợi (Persistent)', 'Persistent'),
+                      ),
                       value: _persistent,
                       onChanged: (v) => setState(() => _persistent = v),
                     ),
@@ -2662,7 +2889,7 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                         size: DesignTokens.iconSmall,
                         color: scheme.onPrimary,
                       ),
-                      label: const Text('Send RPC'),
+                      label: Text(l10n.tr('Gửi RPC', 'Send RPC')),
                     ),
                   ],
                 ),
@@ -2711,7 +2938,7 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                   spacing: DesignTokens.spacing4,
                   children: [
                     Text(
-                      'Response',
+                      l10n.tr('Phản hồi', 'Response'),
                       style: textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
@@ -2734,7 +2961,7 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
           spacing: DesignTokens.spacing8,
           children: [
             Text(
-              'Persistent RPCs',
+              l10n.tr('RPC lưu hàng đợi', 'Persistent RPCs'),
               style: textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -2743,18 +2970,21 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
               loading: () => const TbShimmerList(itemCount: 2),
               error: (err, _) => TbEmptyState(
                 icon: TbIconKind.severityCritical,
-                title: 'Queue unavailable',
+                title: l10n.tr('Không tải được hàng đợi', 'Queue unavailable'),
                 subtitle: err is TbFailure ? err.message : err.toString(),
                 isError: true,
-                actionLabel: 'Retry',
+                actionLabel: l10n.retry,
                 onAction: () =>
                     ref.invalidate(persistentRpcsProvider(widget.deviceId)),
               ),
               data: (paged) {
                 if (paged.items.isEmpty) {
-                  return const TbEmptyState(
+                  return TbEmptyState(
                     icon: TbIconKind.rpcCommand,
-                    title: 'No persistent RPCs',
+                    title: l10n.tr(
+                      'Không có RPC chờ xử lý',
+                      'No persistent RPCs',
+                    ),
                   );
                 }
                 return Column(
@@ -2805,7 +3035,10 @@ class _RpcSectionState extends ConsumerState<_RpcSection> {
                             ),
                             IconButton(
                               key: Key('cancel-rpc-${rpc.id}'),
-                              tooltip: 'Delete persistent RPC',
+                              tooltip: l10n.tr(
+                                'Xóa RPC hàng đợi',
+                                'Delete persistent RPC',
+                              ),
                               constraints: const BoxConstraints(
                                 minWidth: DesignTokens.minTouchTarget,
                                 minHeight: DesignTokens.minTouchTarget,
@@ -2847,6 +3080,7 @@ class _DeviceAlarmsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final alarmsAsync = ref.watch(
       alarmsListProvider(
         TbAlarmFilter(
@@ -2883,10 +3117,10 @@ class _DeviceAlarmsSection extends ConsumerWidget {
         onRefresh: refreshAlarms,
         child: TbEmptyState(
           icon: TbIconKind.severityCritical,
-          title: 'Alarms unavailable',
+          title: l10n.tr('Không tải được cảnh báo', 'Alarms unavailable'),
           subtitle: err is TbFailure ? err.message : err.toString(),
           isError: true,
-          actionLabel: 'Retry',
+          actionLabel: l10n.retry,
           onAction: refreshAlarms,
         ),
       ),
@@ -2894,9 +3128,9 @@ class _DeviceAlarmsSection extends ConsumerWidget {
         if (paged.items.isEmpty) {
           return _BottomSafeStatePane(
             onRefresh: refreshAlarms,
-            child: const TbEmptyState(
+            child: TbEmptyState(
               icon: TbIconKind.statusCleared,
-              title: 'No device alarms',
+              title: l10n.tr('Không có cảnh báo thiết bị', 'No device alarms'),
             ),
           );
         }
@@ -3009,6 +3243,7 @@ class _DeviceInfoSection extends ConsumerWidget {
     required this.onToggleCredentials,
     required this.showTechnical,
     required this.onToggleTechnical,
+    required this.onEditDeviceInfo,
   });
 
   final TbDeviceInfo device;
@@ -3017,6 +3252,7 @@ class _DeviceInfoSection extends ConsumerWidget {
   final VoidCallback onToggleCredentials;
   final bool showTechnical;
   final VoidCallback onToggleTechnical;
+  final VoidCallback onEditDeviceInfo;
 
   static final DateFormat _dateFormat = DateFormat('yyyy-MM-dd HH:mm');
 
@@ -3046,6 +3282,7 @@ class _DeviceInfoSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final outgoingAsync = ref.watch(
@@ -3080,37 +3317,58 @@ class _DeviceInfoSection extends ConsumerWidget {
       ),
       children: [
         TbSectionCard(
-          title: 'Overview',
-          trailing: TbStatusBadge.online(
-            device.active,
-            key: const Key('info-status-badge'),
-            compact: true,
+          title: l10n.tr('Tổng quan', 'Overview'),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                key: const Key('info-edit-device-button'),
+                tooltip: l10n.editDeviceInfo,
+                constraints: const BoxConstraints(
+                  minWidth: DesignTokens.minTouchTarget,
+                  minHeight: DesignTokens.minTouchTarget,
+                ),
+                padding: DesignTokens.paddingZero,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                onPressed: onEditDeviceInfo,
+              ),
+              TbStatusBadge.online(
+                device.active,
+                key: const Key('info-status-badge'),
+                compact: true,
+              ),
+            ],
           ),
           child: Column(
             children: [
               TbKvRow(
-                label: 'Profile',
+                label: l10n.tr('Tên thiết bị', 'Name'),
+                value: device.name,
+                valueKey: const Key('info-name-value'),
+              ),
+              TbKvRow(
+                label: l10n.tr('Hồ sơ', 'Profile'),
                 value: device.deviceProfileName,
                 valueKey: const Key('info-profile-value'),
               ),
               TbKvRow(
-                label: 'Label',
+                label: l10n.tr('Nhãn', 'Label'),
                 value: device.label,
                 valueKey: const Key('info-label-value'),
               ),
               if (device.additionalInfo['gateway'] case true || 'true')
-                const TbKvRow(
+                TbKvRow(
                   label: 'Gateway',
-                  value: 'Yes',
-                  valueKey: Key('info-gateway-value'),
+                  value: l10n.tr('Có', 'Yes'),
+                  valueKey: const Key('info-gateway-value'),
                 ),
               TbKvRow(
-                label: 'Owner',
+                label: l10n.tr('Chủ sở hữu', 'Owner'),
                 value: device.ownerName,
                 valueKey: const Key('info-owner-value'),
               ),
               TbKvRow(
-                label: 'Created',
+                label: l10n.tr('Ngày tạo', 'Created'),
                 value: createdStr,
                 valueKey: const Key('info-created-value'),
               ),
@@ -3119,27 +3377,29 @@ class _DeviceInfoSection extends ConsumerWidget {
         ),
         const SizedBox(height: DesignTokens.spacing12),
         TbSectionCard(
-          title: 'Technical',
+          title: l10n.tr('Kỹ thuật', 'Technical'),
           trailing: TextButton(
             key: const Key('info-technical-toggle'),
             onPressed: onToggleTechnical,
-            child: Text(showTechnical ? 'Hide' : 'Show'),
+            child: Text(
+              showTechnical ? l10n.tr('Ẩn', 'Hide') : l10n.tr('Hiện', 'Show'),
+            ),
           ),
           child: showTechnical
               ? Column(
                   children: [
                     TbKvRow(
-                      label: 'Device ID',
+                      label: l10n.tr('Mã thiết bị', 'Device ID'),
                       value: device.id,
                       valueKey: const Key('info-id-value'),
                     ),
                     TbKvRow(
-                      label: 'Customer ID',
+                      label: l10n.tr('Mã khách hàng', 'Customer ID'),
                       value: device.customerId ?? '—',
                       valueKey: const Key('info-customer-id-value'),
                     ),
                     TbKvRow(
-                      label: 'Tenant ID',
+                      label: l10n.tr('Mã thuê bao', 'Tenant ID'),
                       value: device.tenantId ?? '—',
                       valueKey: const Key('info-tenant-id-value'),
                     ),
@@ -3149,19 +3409,22 @@ class _DeviceInfoSection extends ConsumerWidget {
                       valueKey: const Key('info-firmware-value'),
                     ),
                     TbKvRow(
-                      label: 'Software',
+                      label: l10n.tr('Phần mềm', 'Software'),
                       value: device.softwareId ?? '—',
                       valueKey: const Key('info-software-value'),
                     ),
                   ],
                 )
               : Text(
-                  'Device ID, customer, firmware and software',
+                  l10n.tr(
+                    'Mã thiết bị, khách hàng, firmware và phần mềm',
+                    'Device ID, customer, firmware and software',
+                  ),
                   style: textTheme.bodySmall,
                 ),
         ),
         TbSectionCard(
-          title: 'Credentials',
+          title: l10n.tr('Thông tin xác thực', 'Credentials'),
           trailing: TextButton(
             key: const Key('toggle-credentials-button'),
             style: TextButton.styleFrom(
@@ -3171,25 +3434,28 @@ class _DeviceInfoSection extends ConsumerWidget {
               ),
             ),
             onPressed: onToggleCredentials,
-            child: Text(showCredentials ? 'Hide' : 'Show'),
+            child: Text(
+              showCredentials ? l10n.tr('Ẩn', 'Hide') : l10n.tr('Hiện', 'Show'),
+            ),
           ),
           child: credsAsync == null
               ? const SizedBox.shrink()
               : credsAsync.when(
                   loading: () => const TbShimmer(height: 24),
-                  error: (err, _) => _credentialsError(scheme, textTheme, err),
+                  error: (err, _) =>
+                      _credentialsError(l10n, scheme, textTheme, err),
                   data: (creds) =>
-                      _credentialsRow(context, textTheme, scheme, creds),
+                      _credentialsRow(context, l10n, textTheme, scheme, creds),
                 ),
         ),
         const SizedBox(height: DesignTokens.spacing12),
         TbSectionCard(
-          title: 'Relations',
+          title: l10n.tr('Quan hệ liên kết', 'Relations'),
           child: outgoingAsync.isLoading && incomingAsync.isLoading
               ? const TbShimmerList(itemCount: 2)
               : combinedRelations.isEmpty
               ? Text(
-                  'No linked entities',
+                  l10n.tr('Không có thực thể liên kết', 'No linked entities'),
                   style: textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -3209,6 +3475,7 @@ class _DeviceInfoSection extends ConsumerWidget {
   }
 
   Widget _credentialsError(
+    TbStrings l10n,
     ColorScheme scheme,
     TextTheme textTheme,
     Object err,
@@ -3224,7 +3491,10 @@ class _DeviceInfoSection extends ConsumerWidget {
       ),
       child: Text(
         isForbidden
-            ? 'Restricted — insufficient permissions'
+            ? l10n.tr(
+                'Bị hạn chế — không đủ quyền truy cập',
+                'Restricted — insufficient permissions',
+              )
             : (err is TbFailure ? err.message : err.toString()),
         style: textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer),
       ),
@@ -3233,6 +3503,7 @@ class _DeviceInfoSection extends ConsumerWidget {
 
   Widget _credentialsRow(
     BuildContext context,
+    TbStrings l10n,
     TextTheme textTheme,
     ColorScheme scheme,
     TbDeviceCredentials creds,
@@ -3260,7 +3531,7 @@ class _DeviceInfoSection extends ConsumerWidget {
           ),
         ),
         IconButton(
-          tooltip: 'Copy credentials',
+          tooltip: l10n.tr('Sao chép thông tin xác thực', 'Copy credentials'),
           constraints: const BoxConstraints(
             minWidth: DesignTokens.minTouchTarget,
             minHeight: DesignTokens.minTouchTarget,
@@ -3270,7 +3541,10 @@ class _DeviceInfoSection extends ConsumerWidget {
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: creds.credentialsId));
             if (!context.mounted) return;
-            _showDeviceSnackBar(context, 'Credentials copied');
+            _showDeviceSnackBar(
+              context,
+              l10n.tr('Đã sao chép thông tin xác thực', 'Credentials copied'),
+            );
           },
         ),
       ],
@@ -3346,8 +3620,10 @@ class _AttributeEditorSheetState extends State<_AttributeEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final scopeText = _localizedScopeLabel(widget.scope, l10n);
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         DesignTokens.spacing16,
@@ -3362,8 +3638,14 @@ class _AttributeEditorSheetState extends State<_AttributeEditorSheet> {
         children: [
           Text(
             widget.existing == null
-                ? 'Add ${widget.scope.label} attribute'
-                : 'Edit ${widget.existing!.key}',
+                ? l10n.tr(
+                    'Thêm thuộc tính $scopeText',
+                    'Add ${widget.scope.label} attribute',
+                  )
+                : l10n.tr(
+                    'Sửa ${widget.existing!.key}',
+                    'Edit ${widget.existing!.key}',
+                  ),
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
@@ -3372,12 +3654,12 @@ class _AttributeEditorSheetState extends State<_AttributeEditorSheet> {
             key: const Key('attr-key-input'),
             controller: _keyController,
             readOnly: widget.existing != null,
-            decoration: const InputDecoration(labelText: 'Key'),
+            decoration: InputDecoration(labelText: l10n.tr('Khóa', 'Key')),
           ),
           TextField(
             key: const Key('attr-value-input'),
             controller: _valueController,
-            decoration: const InputDecoration(labelText: 'Value'),
+            decoration: InputDecoration(labelText: l10n.tr('Giá trị', 'Value')),
           ),
           Wrap(
             alignment: WrapAlignment.end,
@@ -3385,7 +3667,7 @@ class _AttributeEditorSheetState extends State<_AttributeEditorSheet> {
             children: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Cancel'),
+                child: Text(l10n.cancel),
               ),
               FilledButton(
                 key: const Key('attr-save-button'),
@@ -3396,7 +3678,7 @@ class _AttributeEditorSheetState extends State<_AttributeEditorSheet> {
                   final Object parsed = _parseAttrValue(raw);
                   Navigator.of(context).pop((key: k, value: parsed));
                 },
-                child: const Text('Save'),
+                child: Text(l10n.save),
               ),
             ],
           ),

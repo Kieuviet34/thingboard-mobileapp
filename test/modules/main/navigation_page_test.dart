@@ -151,17 +151,17 @@ void main() {
         // Labels only show on the selected tab, so tap by tooltip.
         expect(find.byTooltip('OTA'), findsOneWidget);
 
-        await tester.tap(find.byTooltip('Alarms'));
+        await tester.tap(find.byTooltip('Cảnh báo'));
         await tester.pumpAndSettle();
-        expect(find.text('Alarms'), findsWidgets);
+        expect(find.text('Cảnh báo'), findsWidgets);
 
-        await tester.tap(find.byTooltip('Devices'));
+        await tester.tap(find.byTooltip('Thiết bị'));
         await tester.pumpAndSettle();
-        expect(find.text('Devices'), findsWidgets);
+        expect(find.text('Thiết bị'), findsWidgets);
 
         await tester.tap(find.byTooltip('OTA'));
         await tester.pumpAndSettle();
-        expect(find.text('OTA Packages'), findsOneWidget);
+        expect(find.text('Gói OTA'), findsOneWidget);
         expect(
           tester
               .widget<TbFloatingNavBar>(find.byType(TbFloatingNavBar))
@@ -169,9 +169,9 @@ void main() {
           3,
         );
 
-        await tester.tap(find.byTooltip('More'));
+        await tester.tap(find.byTooltip('Thêm'));
         await tester.pumpAndSettle();
-        expect(find.text('More'), findsWidgets);
+        expect(find.text('Thêm'), findsWidgets);
 
         // System back from non-home tab returns to tab 0 (Home).
         await tester.binding.handlePopRoute();
@@ -207,22 +207,22 @@ void main() {
       await tester.tap(find.byKey(const Key('try-demo-mode-button')));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('More'));
+      await tester.tap(find.byTooltip('Thêm'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Profile & Settings'));
+      await tester.tap(find.text('Hồ sơ & Cài đặt'));
       await tester.pumpAndSettle();
 
       final pill = find.byKey(const Key('floating-nav-pill'));
       expect(pill.hitTestable(), findsOneWidget, reason: 'nav is usable');
 
       await tester.scrollUntilVisible(
-        find.text('Network & Data Inspector'),
+        find.text('Kiểm tra Mạng & Dữ liệu'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('Network & Data Inspector'));
+      await tester.tap(find.text('Kiểm tra Mạng & Dữ liệu'));
       await tester.pumpAndSettle();
-      expect(find.text('Data Traffic Inspector'), findsOneWidget);
+      expect(find.text('Kiểm tra lưu lượng dữ liệu'), findsOneWidget);
 
       // A sheet on the tab's own navigator would leave the nav on top of its
       // bottom edge (and over its action buttons).

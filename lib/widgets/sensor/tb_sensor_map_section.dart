@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -10,6 +11,7 @@ import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/map_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dart';
@@ -21,8 +23,8 @@ import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 /// Interactive Sensor Map Command Center:
 /// - 4 Status Counter Cards (`Active`, `Alarm`, `Watch`, `Offline`)
-/// - Category filter chips + quick station search
-/// - `FlutterMap` with configurable tile API providers + live WebSocket pins
+/// - Category filter chips + accent-insensitive station & VN 34-province search
+/// - `FlutterMap` with configurable tile API providers + live WebSocket pins (name + status)
 /// - "Action required" priority station list
 class TbSensorMapSection extends ConsumerStatefulWidget {
   const TbSensorMapSection({
@@ -44,6 +46,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
   SensorNodeStatus? _statusFilter;
   String? _selectedType;
   String _searchQuery = '';
+  VietnamAdminUnit? _focusedProvince;
 
   static const LatLng _defaultCenter = LatLng(21.0168, 105.7960);
 
@@ -63,6 +66,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
   }
 
   LatLng _computeCenter(List<SensorMapNode> mapped) {
+    if (_focusedProvince != null) {
+      return LatLng(_focusedProvince!.latitude, _focusedProvince!.longitude);
+    }
     if (mapped.isEmpty) return _defaultCenter;
     var sumLat = 0.0;
     var sumLon = 0.0;
@@ -73,8 +79,42 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     return LatLng(sumLat / mapped.length, sumLon / mapped.length);
   }
 
+  void _focusProvince(VietnamAdminUnit unit) {
+    setState(() {
+      _focusedProvince = unit;
+      _searchQuery = '';
+      _searchController.clear();
+    });
+    _mapController.move(
+      LatLng(unit.latitude, unit.longitude),
+      unit.defaultZoom,
+    );
+  }
+
+  void _focusSensorNode(SensorMapNode node) {
+    final geo = node.geoPoint;
+    if (geo == null) return;
+    setState(() {
+      _focusedProvince = node.provinceUnit;
+    });
+    _mapController.move(LatLng(geo.latitude, geo.longitude), 15.0);
+  }
+
+  Future<void> _openProvincePicker(BuildContext context) async {
+    final selected = await showModalBottomSheet<VietnamAdminUnit>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const _VietnamProvincePickerSheet(),
+    );
+    if (!mounted || selected == null) return;
+    _focusProvince(selected);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final mapAsync = ref.watch(sensorMapControllerProvider);
     final snapshot = mapAsync.valueOrNull;
 
@@ -90,11 +130,8 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
           if (_selectedType != null && node.device.type != _selectedType) {
             return false;
           }
-          if (_searchQuery.isNotEmpty) {
-            final q = _searchQuery.toLowerCase();
-            final matchName = node.device.name.toLowerCase().contains(q);
-            final matchSub = node.subtitle.toLowerCase().contains(q);
-            if (!matchName && !matchSub) return false;
+          if (_searchQuery.isNotEmpty && !node.matchesSearch(_searchQuery)) {
+            return false;
           }
           return true;
         })
@@ -103,15 +140,16 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final mappedFiltered = filteredNodes
         .where((n) => n.hasCoordinates)
         .toList(growable: false);
+    final matchingProvinces = _searchQuery.isEmpty
+        ? const <VietnamAdminUnit>[]
+        : searchVietnamAdminUnits(_searchQuery).take(5).toList(growable: false);
     final priorityNodes = snapshot.actionRequiredNodes
         .where((n) {
           if (_selectedType != null && n.device.type != _selectedType) {
             return false;
           }
-          if (_searchQuery.isNotEmpty) {
-            final q = _searchQuery.toLowerCase();
-            return n.device.name.toLowerCase().contains(q) ||
-                n.subtitle.toLowerCase().contains(q);
+          if (_searchQuery.isNotEmpty && !n.matchesSearch(_searchQuery)) {
+            return false;
           }
           return true;
         })
@@ -161,7 +199,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
               children: [
                 FilterChip(
                   key: const Key('sensor-type-all'),
-                  label: const Text('All Sensors'),
+                  label: Text(l10n.tr('Tất cả cảm biến', 'All Sensors')),
                   selected: _selectedType == null,
                   onSelected: (_) => setState(() => _selectedType = null),
                 ),
@@ -182,36 +220,129 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
           const SizedBox(height: DesignTokens.spacing8),
         ],
 
-        // 3. Inline Search Bar (optional)
+        // 3. Inline Search Bar + VN 34-Province Quick-Jump (optional)
         if (widget.showSearchField) ...[
-          TextField(
-            key: const Key('sensor-map-search-input'),
-            controller: _searchController,
-            onChanged: (v) => setState(() => _searchQuery = v.trim()),
-            decoration: InputDecoration(
-              hintText: 'Search sensors or streets...',
-              prefixIcon: const Icon(Icons.search),
-              isDense: true,
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      tooltip: 'Clear',
-                      constraints: const BoxConstraints(
-                        minWidth: DesignTokens.minTouchTarget,
-                        minHeight: DesignTokens.minTouchTarget,
-                      ),
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    )
-                  : null,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('sensor-map-search-input'),
+                  controller: _searchController,
+                  onChanged: (v) => setState(() => _searchQuery = v.trim()),
+                  decoration: InputDecoration(
+                    hintText: l10n.tr(
+                      'Tìm cảm biến, tuyến đường, tỉnh/TP...',
+                      'Search sensors, streets, or VN province...',
+                    ),
+                    prefixIcon: const Icon(Icons.search),
+                    isDense: true,
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            tooltip: l10n.tr('Xóa', 'Clear'),
+                            constraints: const BoxConstraints(
+                              minWidth: DesignTokens.minTouchTarget,
+                              minHeight: DesignTokens.minTouchTarget,
+                            ),
+                            icon: const Icon(Icons.clear),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+              const SizedBox(width: DesignTokens.spacing8),
+              Semantics(
+                button: true,
+                label: l10n.tr(
+                  'Chọn 34 tỉnh/thành phố Việt Nam',
+                  'Browse 34 Vietnam provinces and cities',
+                ),
+                child: IconButton.filledTonal(
+                  key: const Key('sensor-map-province-picker-btn'),
+                  tooltip: l10n.tr(
+                    '34 tỉnh / thành phố VN',
+                    'VN Provinces (34)',
+                  ),
+                  constraints: const BoxConstraints(
+                    minWidth: DesignTokens.minTouchTarget,
+                    minHeight: DesignTokens.minTouchTarget,
+                  ),
+                  icon: const Icon(Icons.location_city_outlined),
+                  onPressed: () => _openProvincePicker(context),
+                ),
+              ),
+            ],
           ),
+          if (_searchQuery.isNotEmpty &&
+              (matchingProvinces.isNotEmpty || mappedFiltered.isNotEmpty)) ...[
+            const SizedBox(height: DesignTokens.spacing8),
+            SingleChildScrollView(
+              key: const Key('sensor-map-search-results'),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final unit in matchingProvinces) ...[
+                    ActionChip(
+                      key: Key('map-province-suggestion-${unit.code}'),
+                      avatar: Icon(
+                        unit.isMunicipality
+                            ? Icons.location_city
+                            : Icons.place_outlined,
+                        size: DesignTokens.iconXs,
+                        color: scheme.primary,
+                      ),
+                      label: Text(unit.localizedName(isVi: l10n.isVi)),
+                      onPressed: () => _focusProvince(unit),
+                    ),
+                    const SizedBox(width: DesignTokens.spacing8),
+                  ],
+                  for (final node in mappedFiltered.take(4)) ...[
+                    ActionChip(
+                      key: Key('map-sensor-suggestion-${node.device.id}'),
+                      avatar: TbIcon(
+                        TbIcons.kindForDeviceType(node.device.type),
+                        size: DesignTokens.iconXs,
+                        color: scheme.secondary,
+                      ),
+                      label: Text(
+                        '${node.device.name} · ${node.localizedStatus(isVi: l10n.isVi)}',
+                      ),
+                      onPressed: () => _focusSensorNode(node),
+                    ),
+                    const SizedBox(width: DesignTokens.spacing8),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          if (_focusedProvince != null) ...[
+            const SizedBox(height: DesignTokens.spacing8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: InputChip(
+                key: const Key('sensor-map-focused-province-chip'),
+                avatar: Icon(
+                  Icons.place,
+                  size: DesignTokens.iconXs,
+                  color: scheme.primary,
+                ),
+                label: Text(_focusedProvince!.localizedName(isVi: l10n.isVi)),
+                onDeleted: () {
+                  setState(() => _focusedProvince = null);
+                  if (mappedFiltered.isNotEmpty) {
+                    _mapController.move(_computeCenter(mappedFiltered), 12.6);
+                  }
+                },
+              ),
+            ),
+          ],
           const SizedBox(height: DesignTokens.spacing12),
         ],
 
-        // 4. Interactive Street Map with Floating Sensor Value Pins
+        // 4. Interactive Street Map with Floating Sensor Name + Status Pins
         DecoratedBox(
           decoration: BoxDecoration(
             color: scheme.surfaceContainerLow,
@@ -222,14 +353,16 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
             borderRadius: DesignTokens.borderRadiusLarge,
             child: SizedBox(
               key: const Key('sensor-map-canvas'),
-              height: 248,
+              height: 264,
               child: Stack(
                 children: [
                   FlutterMap(
                     mapController: _mapController,
                     options: MapOptions(
                       initialCenter: _computeCenter(mappedFiltered),
-                      initialZoom: mappedFiltered.isEmpty ? 11.5 : 12.6,
+                      initialZoom: _focusedProvince != null
+                          ? _focusedProvince!.defaultZoom
+                          : (mappedFiltered.isEmpty ? 11.5 : 12.6),
                       minZoom: 3,
                       maxZoom: 18,
                     ),
@@ -248,8 +381,8 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                                 node.geoPoint!.latitude,
                                 node.geoPoint!.longitude,
                               ),
-                              width: 112,
-                              height: 52,
+                              width: 156,
+                              height: 68,
                               alignment: Alignment.topCenter,
                               child: _SensorMapPin(
                                 key: Key('sensor-pin-${node.device.id}'),
@@ -279,7 +412,10 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                                 ),
                                 const SizedBox(height: DesignTokens.spacing8),
                                 Text(
-                                  'No mapped sensors match current filter',
+                                  l10n.tr(
+                                    'Không có cảm biến có tọa độ khớp bộ lọc',
+                                    'No mapped sensors match current filter',
+                                  ),
                                   textAlign: TextAlign.center,
                                   style: Theme.of(context).textTheme.bodyMedium,
                                 ),
@@ -298,7 +434,12 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                                     icon: const Icon(
                                       Icons.add_location_alt_outlined,
                                     ),
-                                    label: const Text('Assign Sensor Location'),
+                                    label: Text(
+                                      l10n.tr(
+                                        'Gán vị trí cảm biến',
+                                        'Assign Sensor Location',
+                                      ),
+                                    ),
                                   ),
                                 ],
                               ],
@@ -319,9 +460,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           child: Align(
                             alignment: Alignment.topLeft,
                             child: tileSpec.usingFallback
-                                ? const TbStatusBadge(
-                                    key: Key('sensor-map-fallback-badge'),
-                                    label: 'NO KEY',
+                                ? TbStatusBadge(
+                                    key: const Key('sensor-map-fallback-badge'),
+                                    label: l10n.tr('THIẾU KHÓA', 'NO KEY'),
                                     icon: TbIconKind.severityWarning,
                                     tone: TbStatusTone.warning,
                                     compact: true,
@@ -341,9 +482,10 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                         if (mappedFiltered.isNotEmpty) ...[
                           _MapOverlayIconButton(
                             key: const Key('sensor-map-recenter-btn'),
-                            tooltip: 'Fit sensors',
+                            tooltip: l10n.tr('Căn vừa cảm biến', 'Fit sensors'),
                             icon: Icons.center_focus_strong_outlined,
                             onPressed: () {
+                              setState(() => _focusedProvince = null);
                               _mapController.move(
                                 _computeCenter(mappedFiltered),
                                 12.6,
@@ -354,7 +496,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                         ],
                         _MapOverlayIconButton(
                           key: const Key('sensor-map-provider-btn'),
-                          tooltip: 'Map provider',
+                          tooltip: l10n.tr('Nguồn bản đồ', 'Map provider'),
                           icon: Icons.layers_outlined,
                           onPressed: () => showTbMapConfigSheet(context),
                         ),
@@ -369,7 +511,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _MapOverlayIconButton(
-                          tooltip: 'Zoom in',
+                          tooltip: l10n.tr('Phóng to', 'Zoom in'),
                           icon: Icons.add,
                           onPressed: () {
                             final cam = _mapController.camera;
@@ -378,7 +520,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                         ),
                         const SizedBox(height: DesignTokens.spacing4),
                         _MapOverlayIconButton(
-                          tooltip: 'Zoom out',
+                          tooltip: l10n.tr('Thu nhỏ', 'Zoom out'),
                           icon: Icons.remove,
                           onPressed: () {
                             final cam = _mapController.camera;
@@ -410,7 +552,10 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                                 color: statusColors.warning,
                               ),
                               label: Text(
-                                '${snapshot.unmappedNodes.length} unmapped',
+                                l10n.tr(
+                                  '${snapshot.unmappedNodes.length} chưa có tọa độ',
+                                  '${snapshot.unmappedNodes.length} unmapped',
+                                ),
                               ),
                               onPressed: () {
                                 final target = snapshot.unmappedNodes.first;
@@ -455,7 +600,10 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
           const SizedBox(height: DesignTokens.spacing12),
           TbSectionCard(
             key: const Key('sensor-priority-section'),
-            title: 'Action required (${priorityNodes.length})',
+            title: l10n.tr(
+              'Cần xử lý (${priorityNodes.length})',
+              'Action required (${priorityNodes.length})',
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -497,12 +645,13 @@ class _StatusCountersGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final statusColors = TbStatusColors.of(context);
 
     final cards = [
       _StatusCounterTile(
         key: const Key('sensor-counter-active'),
-        label: 'Active',
+        label: l10n.tr('Hoạt động', 'Active'),
         count: activeCount,
         icon: TbIconKind.livePulse,
         accent: statusColors.online,
@@ -513,7 +662,7 @@ class _StatusCountersGrid extends StatelessWidget {
       ),
       _StatusCounterTile(
         key: const Key('sensor-counter-alarm'),
-        label: 'Alarm',
+        label: l10n.tr('Báo động', 'Alarm'),
         count: alarmCount,
         icon: TbIconKind.severityCritical,
         accent: statusColors.critical,
@@ -524,7 +673,7 @@ class _StatusCountersGrid extends StatelessWidget {
       ),
       _StatusCounterTile(
         key: const Key('sensor-counter-watch'),
-        label: 'Watch',
+        label: l10n.tr('Theo dõi', 'Watch'),
         count: watchCount,
         icon: TbIconKind.severityWarning,
         accent: statusColors.warning,
@@ -535,7 +684,7 @@ class _StatusCountersGrid extends StatelessWidget {
       ),
       _StatusCounterTile(
         key: const Key('sensor-counter-offline'),
-        label: 'Offline',
+        label: l10n.offlineLabel,
         count: offlineCount,
         icon: TbIconKind.offlineNode,
         accent: statusColors.offline,
@@ -621,13 +770,14 @@ class _StatusCounterTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
     return Semantics(
       button: true,
       selected: selected,
-      label: '$label sensors: $count',
+      label: l10n.tr('Cảm biến $label: $count', '$label sensors: $count'),
       child: Material(
         color: selected
             ? containerColor
@@ -701,9 +851,11 @@ class _SensorMapPin extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final statusColors = TbStatusColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final statusText = node.localizedStatus(isVi: l10n.isVi);
 
     final (bg, fg, icon) = switch (node.status) {
       SensorNodeStatus.alarm => (
@@ -728,30 +880,37 @@ class _SensorMapPin extends StatelessWidget {
       ),
     };
 
-    final valueText = Text(
-      node.badgeValue,
-      key: ValueKey<String>(node.badgeValue),
+    final readingBadge = node.badgeValue.trim();
+    final statusSummary = readingBadge.isEmpty
+        ? statusText
+        : '$statusText · $readingBadge';
+
+    final statusLine = Text(
+      statusSummary,
+      key: ValueKey<String>('${node.status.name}-$readingBadge'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TbTextStyles.tabular(
-        textTheme.labelSmall ?? const TextStyle(),
-      ).copyWith(color: fg, fontWeight: FontWeight.w800),
+      style: TbTextStyles.tabular(textTheme.labelSmall ?? const TextStyle())
+          .copyWith(
+            color: fg.withValues(alpha: 0.94),
+            fontWeight: FontWeight.w700,
+          ),
     );
 
     return Semantics(
       button: true,
-      label: '${node.device.name}, ${node.badgeValue}, ${node.status.name}',
+      label: '${node.device.name}, $statusText, ${node.badgeValue}',
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: SizedBox(
-          width: 112,
-          height: 52,
+          width: 156,
+          height: 68,
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.bottomCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 112),
+              constraints: const BoxConstraints(maxWidth: 156),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -762,7 +921,7 @@ class _SensorMapPin extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: bg,
-                      borderRadius: DesignTokens.borderRadiusRound,
+                      borderRadius: DesignTokens.borderRadiusMedium,
                       boxShadow: [
                         BoxShadow(
                           color: bg.withValues(alpha: 0.35),
@@ -771,23 +930,41 @@ class _SensorMapPin extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: Row(
+                    child: Column(
                       mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        TbIcon(icon, size: 12, color: fg),
-                        const SizedBox(width: DesignTokens.spacing4),
-                        Flexible(
-                          child: disableAnimations
-                              ? valueText
-                              : AnimatedSwitcher(
-                                  duration: DesignTokens.motionFast,
-                                  child: valueText,
-                                ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TbIcon(icon, size: 11, color: fg),
+                            const SizedBox(width: DesignTokens.spacing4),
+                            Flexible(
+                              child: Text(
+                                node.device.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    (textTheme.labelSmall ?? const TextStyle())
+                                        .copyWith(
+                                          color: fg,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                              ),
+                            ),
+                          ],
                         ),
+                        const SizedBox(height: 1),
+                        disableAnimations
+                            ? statusLine
+                            : AnimatedSwitcher(
+                                duration: DesignTokens.motionFast,
+                                child: statusLine,
+                              ),
                       ],
                     ),
                   ),
-                  Container(width: 2.5, height: 8, color: bg),
+                  Container(width: 2.5, height: 6, color: bg),
                   Container(
                     width: 7,
                     height: 7,
@@ -848,9 +1025,11 @@ class _PrioritySensorCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final statusLabel = node.localizedStatus(isVi: l10n.isVi);
 
     final (accent, bg, icon) = switch (node.status) {
       SensorNodeStatus.alarm => (
@@ -923,23 +1102,223 @@ class _PrioritySensorCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: DesignTokens.spacing8),
-                Row(
+                Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          node.badgeValue,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              TbTextStyles.tabular(
+                                textTheme.titleSmall ?? const TextStyle(),
+                              ).copyWith(
+                                color: accent,
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                        const SizedBox(width: DesignTokens.spacing4),
+                        TbIcon(
+                          icon,
+                          size: DesignTokens.iconSmall,
+                          color: accent,
+                        ),
+                      ],
+                    ),
                     Text(
-                      node.badgeValue,
+                      statusLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TbTextStyles.tabular(
-                        textTheme.titleSmall ?? const TextStyle(),
-                      ).copyWith(color: accent, fontWeight: FontWeight.w800),
+                      style: textTheme.labelSmall?.copyWith(
+                        color: accent,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                    const SizedBox(width: DesignTokens.spacing4),
-                    TbIcon(icon, size: DesignTokens.iconSmall, color: accent),
                   ],
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VietnamProvincePickerSheet extends StatefulWidget {
+  const _VietnamProvincePickerSheet();
+
+  @override
+  State<_VietnamProvincePickerSheet> createState() =>
+      _VietnamProvincePickerSheetState();
+}
+
+class _VietnamProvincePickerSheetState
+    extends State<_VietnamProvincePickerSheet> {
+  final TextEditingController _filterController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _filterController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final matches = searchVietnamAdminUnits(_query);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            DesignTokens.spacing16,
+            DesignTokens.spacing4,
+            DesignTokens.spacing16,
+            MediaQuery.viewInsetsOf(context).bottom + DesignTokens.spacing16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.location_city_outlined,
+                    size: DesignTokens.iconMedium,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: DesignTokens.spacing12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.tr(
+                            'Tỉnh / Thành phố Việt Nam (${vietnamAdminUnits.length})',
+                            'Vietnam Provinces & Cities (${vietnamAdminUnits.length})',
+                          ),
+                          style: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          l10n.tr(
+                            'Nghị quyết 202/2025/QH15 (6 TP & 28 tỉnh)',
+                            'Resolution 202/2025/QH15 (6 cities & 28 provinces)',
+                          ),
+                          style: textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: DesignTokens.spacing12),
+              TextField(
+                key: const Key('vn-province-picker-search-input'),
+                controller: _filterController,
+                onChanged: (v) => setState(() => _query = v.trim()),
+                decoration: InputDecoration(
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: l10n.tr(
+                    'Tìm tỉnh, TP hoặc tên cũ...',
+                    'Search province, city, or former name...',
+                  ),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          tooltip: l10n.tr('Xóa', 'Clear'),
+                          constraints: const BoxConstraints(
+                            minWidth: DesignTokens.minTouchTarget,
+                            minHeight: DesignTokens.minTouchTarget,
+                          ),
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _filterController.clear();
+                            setState(() => _query = '');
+                          },
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: DesignTokens.spacing12),
+              Flexible(
+                child: matches.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: DesignTokens.spacing24,
+                        ),
+                        child: Text(
+                          l10n.tr(
+                            'Không tìm thấy tỉnh/thành phố phù hợp',
+                            'No matching province or city',
+                          ),
+                          textAlign: TextAlign.center,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: matches.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final unit = matches[index];
+                          final mergedNote = unit.localizedMergedNote(
+                            isVi: l10n.isVi,
+                          );
+                          return ListTile(
+                            key: Key('vn-province-item-${unit.code}'),
+                            minVerticalPadding: DesignTokens.spacing8,
+                            leading: CircleAvatar(
+                              backgroundColor: unit.isMunicipality
+                                  ? scheme.primaryContainer
+                                  : scheme.surfaceContainerHighest,
+                              foregroundColor: unit.isMunicipality
+                                  ? scheme.onPrimaryContainer
+                                  : scheme.onSurfaceVariant,
+                              child: Icon(
+                                unit.isMunicipality
+                                    ? Icons.location_city
+                                    : Icons.place_outlined,
+                                size: DesignTokens.iconSmall,
+                              ),
+                            ),
+                            title: Text(
+                              unit.localizedName(isVi: l10n.isVi),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: mergedNote != null
+                                ? Text(
+                                    mergedNote,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  )
+                                : null,
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).pop(unit),
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
         ),
       ),

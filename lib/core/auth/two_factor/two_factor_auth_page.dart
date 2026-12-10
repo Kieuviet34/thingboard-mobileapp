@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/constants/assets_path.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
@@ -52,10 +53,14 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
   }
 
   Future<void> _submitOtp(String providerType) async {
+    final l10n = context.l10n;
     final code = _codeController.text.trim();
     if (code.length < 6) {
       setState(() {
-        _errorMessage = 'Enter the 6-digit verification code';
+        _errorMessage = l10n.tr(
+          'Nhập mã xác thực gồm 6 chữ số',
+          'Enter the 6-digit verification code',
+        );
       });
       return;
     }
@@ -119,6 +124,7 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final authState = ref.watch(authSessionProvider).valueOrNull;
     final providers = _resolveProviders(authState);
     final activeProvider = _activeProvider(providers);
@@ -134,10 +140,10 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
       },
       child: Scaffold(
         appBar: TbAppBar(
-          title: const Text('Two-Factor Verification'),
+          title: Text(l10n.tr('Xác thực 2 lớp', 'Two-Factor Verification')),
           showLoadingIndicator: _submitting,
           leading: IconButton(
-            tooltip: 'Back to login',
+            tooltip: l10n.tr('Quay lại đăng nhập', 'Back to login'),
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,
@@ -163,7 +169,7 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
                       ),
                     ),
                     Text(
-                      'Enter verification code',
+                      l10n.tr('Nhập mã xác thực', 'Enter verification code'),
                       textAlign: TextAlign.center,
                       style: textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w600,
@@ -224,7 +230,10 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
                       textAlign: TextAlign.center,
                       onSubmitted: (_) => _submitOtp(activeProvider),
                       decoration: InputDecoration(
-                        labelText: '$activeProvider code',
+                        labelText: l10n.tr(
+                          'Mã $activeProvider',
+                          '$activeProvider code',
+                        ),
                         hintText: '000000',
                       ),
                     ),
@@ -233,7 +242,7 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
                       onPressed: _submitting
                           ? null
                           : () => _submitOtp(activeProvider),
-                      child: const Text('Verify'),
+                      child: Text(l10n.tr('Xác thực', 'Verify')),
                     ),
                     if (activeProvider != 'TOTP' &&
                         activeProvider != 'BACKUP_CODE')
@@ -244,8 +253,11 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
                             : () => _resendCode(activeProvider),
                         child: Text(
                           _resendCooldown > 0
-                              ? 'Resend code (${_resendCooldown}s)'
-                              : 'Resend code',
+                              ? l10n.tr(
+                                  'Gửi lại mã (${_resendCooldown}s)',
+                                  'Resend code (${_resendCooldown}s)',
+                                )
+                              : l10n.tr('Gửi lại mã', 'Resend code'),
                         ),
                       ),
                   ],

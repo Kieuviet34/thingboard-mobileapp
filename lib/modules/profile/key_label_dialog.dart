@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/key_labels_controller.dart';
 
 /// Asks for a display name for [rawKey]. Saving a blank name, or Reset, falls
@@ -43,6 +44,7 @@ class _KeyLabelDialogState extends State<_KeyLabelDialog> {
   }
 
   Future<void> _save(String label) async {
+    final l10n = context.l10n;
     try {
       await widget.ref
           .read(keyLabelsProvider.notifier)
@@ -50,7 +52,14 @@ class _KeyLabelDialogState extends State<_KeyLabelDialog> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save the name. Try again.')),
+          SnackBar(
+            content: Text(
+              l10n.tr(
+                'Không thể lưu tên. Vui lòng thử lại.',
+                'Could not save the name. Try again.',
+              ),
+            ),
+          ),
         );
       }
       return;
@@ -60,16 +69,20 @@ class _KeyLabelDialogState extends State<_KeyLabelDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
-      title: const Text('Display name'),
+      title: Text(l10n.tr('Tên hiển thị', 'Display name')),
       content: TextField(
         key: const Key('key-label-field'),
         controller: _controller,
         autofocus: true,
         maxLength: 40,
         decoration: InputDecoration(
-          labelText: 'Name',
-          helperText: 'Key: ${widget.rawKey}',
+          labelText: l10n.nameLabel,
+          helperText: l10n.tr(
+            'Khóa: ${widget.rawKey}',
+            'Key: ${widget.rawKey}',
+          ),
         ),
         onSubmitted: _save,
       ),
@@ -77,16 +90,16 @@ class _KeyLabelDialogState extends State<_KeyLabelDialog> {
         TextButton(
           key: const Key('key-label-reset'),
           onPressed: () => _save(''),
-          child: const Text('Reset'),
+          child: Text(l10n.reset),
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           key: const Key('key-label-save'),
           onPressed: () => _save(_controller.text),
-          child: const Text('Save'),
+          child: Text(l10n.save),
         ),
       ],
     );

@@ -120,5 +120,117 @@ void main() {
         expect(prefs.mapTileProvider, 'mapbox');
       },
     );
+
+    testWidgets(
+      'displays sensor name and status on map pins, supports accent-insensitive search and 34 Vietnam provinces picker at 2.0x scale',
+      (tester) async {
+        final prefs = FakeAppPreferences(sessionMode: SessionMode.demo);
+        final storage = FakeSecureStorage();
+
+        final seedContainer = ProviderContainer();
+        final mockDevices = seedContainer.read(devicesProvider);
+        final mockAlarms = seedContainer.read(alarmsProvider);
+        seedContainer.dispose();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              tbAppPreferencesProvider.overrideWithValue(prefs),
+              tbStorageProvider.overrideWithValue(storage),
+              serverConfigProvider.overrideWith(
+                _DemoServerConfigController.new,
+              ),
+              deviceRepositoryProvider.overrideWithValue(
+                DemoDeviceRepository(mockDevices),
+              ),
+              telemetryRepositoryProvider.overrideWithValue(
+                DemoTelemetryRepository(mockDevices),
+              ),
+              alarmRepositoryProvider.overrideWithValue(
+                DemoAlarmRepository(mockAlarms),
+              ),
+            ],
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                textScaler: TextScaler.linear(2.0),
+                disableAnimations: true,
+              ),
+              child: MaterialApp(
+                theme: tbDarkTheme(),
+                home: const Scaffold(
+                  body: SingleChildScrollView(child: TbSensorMapSection()),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+
+        // Sensor pins show both sensor name AND status
+        final underpassPin = find.byKey(const Key('sensor-pin-dev-7'));
+        expect(underpassPin, findsOneWidget);
+        expect(
+          find.descendant(
+            of: underpassPin,
+            matching: find.text('Flood-Sensor-Underpass-01'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: underpassPin,
+            matching: find.textContaining('Alarm'),
+          ),
+          findsOneWidget,
+        );
+
+        // Accent-insensitive search matches province & sensor suggestions
+        await tester.enterText(
+          find.byKey(const Key('sensor-map-search-input')),
+          'ha noi',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('sensor-map-search-results')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('map-province-suggestion-HN')),
+          findsOneWidget,
+        );
+
+        // Open 34 Vietnam provinces picker & search merged former province alias
+        final pickerBtn = find.byKey(
+          const Key('sensor-map-province-picker-btn'),
+        );
+        expect(tester.getSize(pickerBtn).width, greaterThanOrEqualTo(48.0));
+        expect(tester.getSize(pickerBtn).height, greaterThanOrEqualTo(48.0));
+
+        await tester.tap(pickerBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Vietnam Provinces & Cities (34)'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const Key('vn-province-picker-search-input')),
+          'Binh Duong',
+        );
+        await tester.pumpAndSettle();
+
+        final hcmItem = find.byKey(const Key('vn-province-item-HCM'));
+        expect(hcmItem, findsOneWidget);
+        await tester.tap(hcmItem);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('sensor-map-focused-province-chip')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

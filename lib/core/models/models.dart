@@ -9,6 +9,7 @@ export 'entity_id.dart';
 export 'notification_models.dart';
 export 'ota_models.dart';
 export 'pagination.dart';
+export 'smart_flood_config.dart';
 export 'tb_failure.dart';
 export 'telemetry_models.dart';
 export 'tenant_models.dart';

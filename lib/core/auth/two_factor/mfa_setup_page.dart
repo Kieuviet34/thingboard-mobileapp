@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/constants/assets_path.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
@@ -47,6 +48,7 @@ class _MfaSetupPageState extends ConsumerState<MfaSetupPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -59,10 +61,10 @@ class _MfaSetupPageState extends ConsumerState<MfaSetupPage> {
       },
       child: Scaffold(
         appBar: TbAppBar(
-          title: const Text('2FA Setup'),
+          title: Text(l10n.tr('Thiết lập 2FA', '2FA Setup')),
           showLoadingIndicator: _submitting,
           leading: IconButton(
-            tooltip: 'Back to login',
+            tooltip: l10n.tr('Quay lại đăng nhập', 'Back to login'),
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,
@@ -90,14 +92,17 @@ class _MfaSetupPageState extends ConsumerState<MfaSetupPage> {
                       ),
                     ),
                     Text(
-                      '2FA setup required',
+                      l10n.tr('Yêu cầu thiết lập 2FA', '2FA setup required'),
                       textAlign: TextAlign.center,
                       style: textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     Text(
-                      'Configure two-factor authentication for your account',
+                      l10n.tr(
+                        'Cấu hình xác thực hai yếu tố cho tài khoản của bạn',
+                        'Configure two-factor authentication for your account',
+                      ),
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -133,12 +138,14 @@ class _MfaSetupPageState extends ConsumerState<MfaSetupPage> {
                     FilledButton(
                       key: const Key('mfa-setup-continue-button'),
                       onPressed: _submitting ? null : _completeSetup,
-                      child: const Text('Continue'),
+                      child: Text(l10n.tr('Tiếp tục', 'Continue')),
                     ),
                     OutlinedButton(
                       key: const Key('mfa-setup-cancel-button'),
                       onPressed: _submitting ? null : _cancelSetup,
-                      child: const Text('Back to login'),
+                      child: Text(
+                        l10n.tr('Quay lại đăng nhập', 'Back to login'),
+                      ),
                     ),
                   ],
                 ),

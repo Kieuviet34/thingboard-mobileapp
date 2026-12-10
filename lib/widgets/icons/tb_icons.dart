@@ -96,11 +96,24 @@ abstract final class TbIcons {
     if (k.contains('fw') || k.contains('firmware') || k.contains('software')) {
       return TbIconKind.navOta;
     }
+    if (k.contains('error') || k.contains('outlier')) {
+      return TbIconKind.severityWarning;
+    }
+    if (k.contains('report')) {
+      return TbIconKind.livePulse;
+    }
+    if (k.contains('valid')) {
+      return TbIconKind.statusCleared;
+    }
     if (k.contains('temp')) return TbIconKind.temperature;
     if (k.contains('humid') || k.contains('rain') || k.contains('precip')) {
       return TbIconKind.humidity;
     }
-    if (k.contains('level') || k.contains('depth') || k.contains('rising')) {
+    if (k.contains('level') ||
+        k.contains('depth') ||
+        k.contains('rising') ||
+        k.contains('rise') ||
+        k.contains('distance')) {
       return TbIconKind.waterSensor;
     }
     if (k.contains('flow') || k.contains('water') || k.contains('pressure')) {

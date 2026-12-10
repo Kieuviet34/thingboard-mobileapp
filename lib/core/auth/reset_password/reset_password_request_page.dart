@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:reactive_forms/reactive_forms.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/widgets/full_screen_loader.dart';
@@ -17,6 +18,7 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final form = useMemoized(
       () => FormGroup({
         'email': FormControl<String>(
@@ -31,7 +33,9 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      appBar: TbAppBar(title: const Text('Reset password')),
+      appBar: TbAppBar(
+        title: Text(l10n.tr('Đặt lại mật khẩu', 'Reset password')),
+      ),
       body: Stack(
         children: [
           SafeArea(
@@ -44,7 +48,10 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
                   spacing: DesignTokens.spacing16,
                   children: [
                     Text(
-                      'Send a password reset link to your account email',
+                      l10n.tr(
+                        'Gửi liên kết đặt lại mật khẩu đến email tài khoản của bạn',
+                        'Send a password reset link to your account email',
+                      ),
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -82,7 +89,10 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
                             const SizedBox(width: DesignTokens.spacing12),
                             Expanded(
                               child: Text(
-                                'Reset link sent',
+                                l10n.tr(
+                                  'Đã gửi liên kết đặt lại',
+                                  'Reset link sent',
+                                ),
                                 style: textTheme.titleSmall?.copyWith(
                                   color: scheme.onSecondaryContainer,
                                 ),
@@ -91,10 +101,10 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
                           ],
                         ),
                       ),
-                    const TbTextField(
+                    TbTextField(
                       formControlName: 'email',
-                      hint: 'Email',
-                      label: 'Email',
+                      hint: l10n.emailLabel,
+                      label: l10n.emailLabel,
                       type: TextInputType.emailAddress,
                     ),
                     ReactiveFormConsumer(
@@ -112,7 +122,12 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
                                   sent,
                                   errorText,
                                 ),
-                          child: const Text('Request password reset'),
+                          child: Text(
+                            l10n.tr(
+                              'Yêu cầu đặt lại mật khẩu',
+                              'Request password reset',
+                            ),
+                          ),
                         );
                       },
                     ),
@@ -152,11 +167,17 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
           .requestPasswordReset(formValue);
       sent.value = true;
       if (context.mounted) {
+        final l10n = context.l10n;
         toastification.show(
           context: context,
           type: ToastificationType.success,
           style: ToastificationStyle.fillColored,
-          title: const Text('Password reset link was successfully sent!'),
+          title: Text(
+            l10n.tr(
+              'Đã gửi liên kết đặt lại mật khẩu thành công!',
+              'Password reset link was successfully sent!',
+            ),
+          ),
           autoCloseDuration: const Duration(seconds: 3),
         );
       }

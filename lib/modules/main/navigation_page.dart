@@ -61,6 +61,13 @@ class NavigationPage extends ConsumerWidget {
         _ => destinations[index].title,
       };
 
+  static String _localizedBadgeSemantics(TbStrings l10n, int index) =>
+      switch (index) {
+        1 => l10n.tr('đang hoạt động', 'active'),
+        4 => l10n.tr('chưa đọc', 'unread'),
+        _ => destinations[index].badgeSemantics,
+      };
+
   int _indexForLocation(String location) {
     if (location.startsWith('/alarms')) return 1;
     if (location.startsWith('/devices')) return 2;
@@ -93,15 +100,17 @@ class NavigationPage extends ConsumerWidget {
     required bool filled,
     required int badgeCount,
   }) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final item = destinations[index];
-    final title = _localizedNavTitle(context.l10n, index);
+    final title = _localizedNavTitle(l10n, index);
+    final badgeSemantics = _localizedBadgeSemantics(l10n, index);
     final icon = TbIcon(
       item.tbIconKind,
       size: DesignTokens.iconMedium,
       filled: filled,
       semanticLabel: badgeCount > 0
-          ? '$title, $badgeCount ${item.badgeSemantics}'.trim()
+          ? '$title, $badgeCount $badgeSemantics'.trim()
           : title,
     );
     if (badgeCount <= 0) return icon;
@@ -236,7 +245,7 @@ class NavigationPage extends ConsumerWidget {
                               label: _localizedNavTitle(l10n, i),
                               icon: destinations[i].tbIconKind,
                               badgeCount: badgeCounts[i],
-                              badgeSemantics: destinations[i].badgeSemantics,
+                              badgeSemantics: _localizedBadgeSemantics(l10n, i),
                             ),
                         ],
                       ),

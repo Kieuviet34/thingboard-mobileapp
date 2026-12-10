@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/constants/assets_path.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/widgets/o_auth_button.dart';
@@ -29,17 +30,19 @@ class OAuthButtons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     if (clients.isEmpty) {
       return const SizedBox.shrink();
     }
 
     if (clients.length == 1 && clients.first.name == 'qr') {
+      final scanLabel = l10n.tr('Quét mã QR', 'Scan QR code');
       return Center(
         child: OAuthButton(
           logo: _getOauth2ButtonLogo(context, clients.first),
           onTap: () => onButtonPressed(clients.first),
-          title: 'Scan QR code',
-          semanticLabel: 'Scan QR code',
+          title: scanLabel,
+          semanticLabel: scanLabel,
         ),
       );
     }
@@ -54,8 +57,11 @@ class OAuthButtons extends StatelessWidget {
               logo: _getOauth2ButtonLogo(context, e),
               title: e.name == 'qr' ? 'QR' : e.name,
               semanticLabel: e.name == 'qr'
-                  ? 'Scan QR code'
-                  : 'Sign in with ${e.name}',
+                  ? l10n.tr('Quét mã QR', 'Scan QR code')
+                  : l10n.tr(
+                      'Đăng nhập với ${e.name}',
+                      'Sign in with ${e.name}',
+                    ),
               onTap: () => onButtonPressed(e),
             ),
           )

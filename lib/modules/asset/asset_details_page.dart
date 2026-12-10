@@ -88,6 +88,7 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final assetAsync = ref.watch(assetDetailsProvider(widget.assetId));
     final scheme = Theme.of(context).colorScheme;
 
@@ -100,11 +101,16 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
         return _bottomSafeState(
           TbEmptyState(
             icon: TbIconKind.assetBuilding,
-            title: is403 ? 'Access Restricted' : 'Failed to load asset',
+            title: is403
+                ? l10n.accessRestricted
+                : l10n.tr('Không tải được tài sản', 'Failed to load asset'),
             subtitle: is403
-                ? 'You do not have permission to view this asset.'
+                ? l10n.tr(
+                    'Bạn không có quyền xem tài sản này.',
+                    'You do not have permission to view this asset.',
+                  )
                 : (failure?.message ?? error.toString()),
-            actionLabel: is403 ? null : 'Retry',
+            actionLabel: is403 ? null : l10n.retry,
             onAction: is403
                 ? null
                 : () => ref.invalidate(assetDetailsProvider(widget.assetId)),
@@ -118,7 +124,9 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
       return Container(color: scheme.surface, child: content);
     }
 
-    final title = assetAsync.valueOrNull?.name ?? 'Asset Details';
+    final title =
+        assetAsync.valueOrNull?.name ??
+        l10n.tr('Chi tiết tài sản', 'Asset Details');
     return Scaffold(
       appBar: TbAppBar(canGoBack: true, title: Text(title)),
       body: SafeArea(bottom: false, child: content),
@@ -126,6 +134,7 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
   }
 
   Widget _buildAssetContent(BuildContext context, TbAssetInfo asset) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final scrollableTabs =
         MediaQuery.textScalerOf(context).scale(1.0) > 1.2 ||
@@ -158,15 +167,24 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
                     ),
                     const SizedBox(height: DesignTokens.spacing12),
                     TbSectionCard(
-                      title: 'Details',
+                      title: l10n.tr('Chi tiết', 'Details'),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          TbKvRow(label: 'Type', value: asset.type),
+                          TbKvRow(
+                            label: l10n.tr('Loại', 'Type'),
+                            value: asset.type,
+                          ),
                           if (asset.label.isNotEmpty)
-                            TbKvRow(label: 'Label', value: asset.label),
+                            TbKvRow(
+                              label: l10n.tr('Nhãn', 'Label'),
+                              value: asset.label,
+                            ),
                           if (asset.ownerName.isNotEmpty)
-                            TbKvRow(label: 'Owner', value: asset.ownerName),
+                            TbKvRow(
+                              label: l10n.tr('Chủ sở hữu', 'Owner'),
+                              value: asset.ownerName,
+                            ),
                         ],
                       ),
                     ),
@@ -186,11 +204,11 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
                   labelColor: scheme.primary,
                   unselectedLabelColor: scheme.onSurfaceVariant,
                   indicatorColor: scheme.primary,
-                  tabs: const [
-                    Tab(text: 'Telemetry'),
-                    Tab(text: 'Attributes'),
-                    Tab(text: 'Alarms'),
-                    Tab(text: 'Relations'),
+                  tabs: [
+                    Tab(text: l10n.telemetry),
+                    Tab(text: l10n.attributes),
+                    Tab(text: l10n.alarmsTitle),
+                    Tab(text: l10n.relations),
                   ],
                 ),
                 color: scheme.surface,
@@ -214,7 +232,7 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
   Widget _errorState(String title, VoidCallback onRetry) => TbEmptyState(
     icon: TbIconKind.assetBuilding,
     title: title,
-    actionLabel: 'Retry',
+    actionLabel: context.l10n.retry,
     onAction: onRetry,
     isError: true,
   );
@@ -233,6 +251,7 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
   );
 
   Widget _buildTelemetryTab() {
+    final l10n = context.l10n;
     final telemetryAsync = ref.watch(entityLatestTelemetryProvider(_entityId));
     final historyAsync = ref.watch(entityTelemetryHistoryProvider(_entityId));
     final scheme = Theme.of(context).colorScheme;
@@ -253,17 +272,17 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
         ),
         children: [
           TbSectionCard(
-            title: 'Latest',
+            title: l10n.tr('Mới nhất', 'Latest'),
             child: telemetryAsync.when(
               error: (e, _) => _errorState(
-                'Failed to load telemetry',
+                l10n.tr('Không tải được đo lường', 'Failed to load telemetry'),
                 () => ref.invalidate(entityLatestTelemetryProvider(_entityId)),
               ),
               loading: () => const TbShimmerList(itemCount: 2),
               data: (latest) {
                 if (latest.isEmpty) {
                   return Text(
-                    'No telemetry values',
+                    l10n.tr('Chưa có dữ liệu đo lường', 'No telemetry values'),
                     style: textTheme.bodyMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -299,17 +318,17 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
           ),
           const SizedBox(height: DesignTokens.spacing12),
           TbSectionCard(
-            title: 'History (24 Hours)',
+            title: l10n.tr('Lịch sử (24 giờ)', 'History (24 Hours)'),
             child: historyAsync.when(
               error: (e, _) => _errorState(
-                'Failed to load history',
+                l10n.tr('Không tải được lịch sử', 'Failed to load history'),
                 () => ref.invalidate(entityTelemetryHistoryProvider(_entityId)),
               ),
               loading: () => const TbShimmer(height: 96),
               data: (history) {
                 if (history.isEmpty) {
                   return Text(
-                    'No history points',
+                    l10n.tr('Chưa có dữ liệu lịch sử', 'No history points'),
                     style: textTheme.bodyMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -337,7 +356,10 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
                               context,
                               entry.key,
                             ).accent,
-                            semanticLabel: '${entry.key} sparkline chart',
+                            semanticLabel: l10n.tr(
+                              'Biểu đồ chuỗi ${entry.key}',
+                              '${entry.key} sparkline chart',
+                            ),
                           ),
                         ],
                       ),
@@ -351,7 +373,14 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
     );
   }
 
+  String _scopeLabel(TbAttributeScope scope, TbStrings l10n) => switch (scope) {
+    TbAttributeScope.clientScope => l10n.tr('Thiết bị', 'Client'),
+    TbAttributeScope.sharedScope => l10n.tr('Chia sẻ', 'Shared'),
+    TbAttributeScope.serverScope => l10n.tr('Máy chủ', 'Server'),
+  };
+
   Widget _buildAttributesTab() {
+    final l10n = context.l10n;
     final provider = entityAttributesProvider((
       id: _entityId,
       scope: _attributeScope,
@@ -374,7 +403,7 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
             children: [
               for (final scope in TbAttributeScope.values)
                 FilterChip(
-                  label: Text(scope.label),
+                  label: Text(_scopeLabel(scope, l10n)),
                   selected: _attributeScope == scope,
                   onSelected: (_) => setState(() => _attributeScope = scope),
                 ),
@@ -385,7 +414,10 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
           child: attributesAsync.when(
             error: (e, _) => _bottomSafeState(
               _errorState(
-                'Failed to load attributes',
+                l10n.tr(
+                  'Không tải được thuộc tính',
+                  'Failed to load attributes',
+                ),
                 () => ref.invalidate(provider),
               ),
             ),
@@ -401,16 +433,22 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
             data: (attributes) {
               if (attributes.isEmpty) {
                 return _bottomSafeState(
-                  const TbEmptyState(
+                  TbEmptyState(
                     icon: TbIconKind.attributesTag,
-                    title: 'No attributes in scope',
-                    subtitle: 'Select another attribute scope above.',
+                    title: l10n.tr(
+                      'Không có thuộc tính trong phạm vi này',
+                      'No attributes in scope',
+                    ),
+                    subtitle: l10n.tr(
+                      'Chọn phạm vi thuộc tính khác ở trên.',
+                      'Select another attribute scope above.',
+                    ),
                   ),
                 );
               }
               return _tabList([
                 TbSectionCard(
-                  title: 'Attributes',
+                  title: l10n.attributes,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -451,10 +489,16 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
       data: (pagedAlarms) {
         if (pagedAlarms.items.isEmpty) {
           return _bottomSafeState(
-            const TbEmptyState(
+            TbEmptyState(
               icon: TbIconKind.severityCritical,
-              title: 'No active alarms',
-              subtitle: 'This asset has no triggered alarms.',
+              title: l10n.tr(
+                'Không có cảnh báo đang hoạt động',
+                'No active alarms',
+              ),
+              subtitle: l10n.tr(
+                'Tài sản này chưa có cảnh báo nào được kích hoạt.',
+                'This asset has no triggered alarms.',
+              ),
             ),
           );
         }
@@ -519,6 +563,7 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
   }
 
   Widget _buildRelationsTab() {
+    final l10n = context.l10n;
     final provider = entityRelationsProvider((
       entity: _entityId,
       outgoing: true,
@@ -528,7 +573,10 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
 
     return relationsAsync.when(
       error: (e, _) => _bottomSafeState(
-        _errorState('Failed to load relations', () => ref.invalidate(provider)),
+        _errorState(
+          l10n.tr('Không tải được quan hệ', 'Failed to load relations'),
+          () => ref.invalidate(provider),
+        ),
       ),
       loading: () => SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
@@ -542,16 +590,19 @@ class _AssetDetailsPageState extends ConsumerState<AssetDetailsPage>
       data: (relations) {
         if (relations.isEmpty) {
           return _bottomSafeState(
-            const TbEmptyState(
+            TbEmptyState(
               icon: TbIconKind.relationsGraph,
-              title: 'No relations found',
-              subtitle: 'Contained devices and assets will appear here.',
+              title: l10n.tr('Không tìm thấy quan hệ', 'No relations found'),
+              subtitle: l10n.tr(
+                'Thiết bị và tài sản trực thuộc sẽ hiển thị tại đây.',
+                'Contained devices and assets will appear here.',
+              ),
             ),
           );
         }
         return _tabList([
           TbSectionCard(
-            title: 'Relations',
+            title: l10n.relations,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -614,6 +665,7 @@ class _AssetHeaderCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final status = TbStatusColors.of(context);
@@ -687,7 +739,12 @@ class _AssetHeaderCard extends ConsumerWidget {
                       ),
                     ),
                     Text(
-                      asset.type.isNotEmpty ? 'Asset · ${asset.type}' : 'Asset',
+                      asset.type.isNotEmpty
+                          ? l10n.tr(
+                              'Tài sản · ${asset.type}',
+                              'Asset · ${asset.type}',
+                            )
+                          : l10n.tr('Tài sản', 'Asset'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodySmall?.copyWith(color: onColor),
@@ -706,7 +763,7 @@ class _AssetHeaderCard extends ConsumerWidget {
                     child: _HeaderStat(
                       key: const Key('asset-header-metrics'),
                       icon: TbIconKind.sensorNode,
-                      label: 'Live metrics',
+                      label: l10n.tr('Chỉ số trực tiếp', 'Live metrics'),
                       value: metrics.length,
                       bg: scheme.tertiaryContainer,
                       fg: scheme.onTertiaryContainer,
@@ -717,7 +774,7 @@ class _AssetHeaderCard extends ConsumerWidget {
                     child: _HeaderStat(
                       key: const Key('asset-header-alarms'),
                       icon: TbIconKind.navAlarms,
-                      label: 'Open alarms',
+                      label: l10n.tr('Cảnh báo mở', 'Open alarms'),
                       value: openAlarms,
                       bg: openAlarms > 0
                           ? status.warningContainer

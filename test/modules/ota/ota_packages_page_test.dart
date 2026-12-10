@@ -169,6 +169,17 @@ class _StubProfilesDeviceRepo implements DeviceRepository {
     String deviceId, {
     String? firmwareId,
   }) async => throw UnimplementedError();
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async => throw UnimplementedError();
 }
 
 void main() {

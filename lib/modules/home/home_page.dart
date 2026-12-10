@@ -99,7 +99,9 @@ class HomePage extends ConsumerWidget {
               child: isDemo
                   ? TbStatusBadge.demo(compact: true)
                   : TbStatusBadge(
-                      label: isWsOnline ? 'LIVE' : 'OFFLINE',
+                      label: isWsOnline
+                          ? l10n.tr('TRỰC TUYẾN', 'LIVE')
+                          : l10n.tr('NGOẠI TUYẾN', 'OFFLINE'),
                       icon: isWsOnline
                           ? TbIconKind.livePulse
                           : TbIconKind.offlineNode,
@@ -334,7 +336,7 @@ class _HomeKpiStrip extends StatelessWidget {
     final totalDevices = onlineDevices + offlineDevices;
 
     return TbSectionCard(
-      title: l10n.isVi ? 'Tổng quan' : 'Overview',
+      title: l10n.tr('Tổng quan', 'Overview'),
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -360,7 +362,10 @@ class _HomeKpiStrip extends StatelessWidget {
                 unit: l10n.isVi
                     ? (activeAlarms > 0 ? 'bật' : 'ổn')
                     : (activeAlarms > 0 ? 'active' : 'clear'),
-                semanticLabel: 'Alarms: $activeAlarms active',
+                semanticLabel: l10n.tr(
+                  'Cảnh báo: $activeAlarms đang hoạt động',
+                  'Alarms: $activeAlarms active',
+                ),
                 isLoading: isLoadingAlarms,
                 onTap: () => context.go(AppRoutes.alarms),
               ),
@@ -388,8 +393,11 @@ class _HomeKpiStrip extends StatelessWidget {
                     : '$onlineDevices/$totalDevices',
                 unit: '',
                 semanticLabel: devicesUnavailable
-                    ? 'Devices unavailable'
-                    : 'Devices: $onlineDevices online, $offlineDevices offline',
+                    ? l10n.tr('Thiết bị không khả dụng', 'Devices unavailable')
+                    : l10n.tr(
+                        'Thiết bị: $onlineDevices trực tuyến, $offlineDevices ngoại tuyến',
+                        'Devices: $onlineDevices online, $offlineDevices offline',
+                      ),
                 isLoading: isLoadingDevices,
                 onTap: () => context.go(AppRoutes.devices),
               ),
@@ -458,8 +466,8 @@ class _HomeHero extends StatelessWidget {
                     value: activeAlarms,
                     isLoading: isLoadingAlarms,
                     chip: activeAlarms > 0
-                        ? const TbStatusBadge(
-                            label: 'ACTIVE',
+                        ? TbStatusBadge(
+                            label: l10n.tr('HOẠT ĐỘNG', 'ACTIVE'),
                             icon: TbIconKind.navAlarms,
                             tone: TbStatusTone.critical,
                             compact: true,
@@ -488,7 +496,10 @@ class _HomeHero extends StatelessWidget {
             ),
             const SizedBox(height: DesignTokens.spacing12),
             Semantics(
-              label: '$onlineDevices of $total devices online',
+              label: l10n.tr(
+                '$onlineDevices trên $total thiết bị trực tuyến',
+                '$onlineDevices of $total devices online',
+              ),
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: ratio),
                 duration: disableAnimations
@@ -747,6 +758,7 @@ class _HomeSpotlight extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final filtered = dashboard.metrics.entries
         .where((e) => !_isMetadataMetricKey(e.key))
@@ -758,7 +770,10 @@ class _HomeSpotlight extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Home dashboard ${dashboard.title}',
+      label: l10n.tr(
+        'Bảng điều khiển chính ${dashboard.title}',
+        'Home dashboard ${dashboard.title}',
+      ),
       child: TbPressScale(
         onTap: onOpen,
         borderRadius: DesignTokens.borderRadiusLarge,
@@ -880,10 +895,13 @@ class _StarButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     return IconButton(
       key: buttonKey,
-      tooltip: starred ? 'Unstar' : 'Star',
+      tooltip: starred
+          ? l10n.tr('Bỏ gắn sao', 'Unstar')
+          : l10n.tr('Gắn sao', 'Star'),
       padding: DesignTokens.paddingZero,
       constraints: const BoxConstraints(
         minWidth: DesignTokens.minTouchTarget,

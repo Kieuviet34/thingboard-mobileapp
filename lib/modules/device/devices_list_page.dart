@@ -9,7 +9,9 @@ import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/device_live_status.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
+import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/device/device_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
@@ -24,7 +26,8 @@ import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 /// Material 3 Devices list with profile filter, Online/Offline FilterChips,
-/// debounced search, pagination, <=3-line telemetry rows, and >=840dp 2-pane layout.
+/// debounced + instant accent-insensitive search, pagination, <=3-line telemetry rows,
+/// and >=840dp 2-pane layout.
 class DevicesListPage extends ConsumerStatefulWidget {
   const DevicesListPage({
     super.key,
@@ -54,7 +57,9 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
   late String? _profileTitle;
   late bool? _activeFilter;
   String _searchText = '';
+  String _draftSearchText = '';
   String? _selectedDeviceId;
+  PagedListState<TbDeviceInfo>? _lastLoadedPage;
 
   @override
   void initState() {
@@ -95,6 +100,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
       _profileTitle = null;
       _activeFilter = null;
       _searchText = '';
+      _draftSearchText = '';
     });
   }
 
@@ -106,11 +112,65 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
     GoRouter.maybeOf(context)?.push(AppRoutes.deviceDetailsPath(device.id));
   }
 
+  static bool _matchesDeviceDraft(TbDeviceInfo d, String query) =>
+      matchesSearchTokens(query, <String?>[
+        d.name,
+        d.label,
+        d.type,
+        d.deviceProfileName,
+        d.ownerName,
+        ...d.telemetry.keys,
+        ...d.telemetry.values,
+      ]);
+
+  PagedListState<TbDeviceInfo> _applyDraftFilter(
+    PagedListState<TbDeviceInfo> source, {
+    required bool isFallbackWhileLoading,
+  }) {
+    final draft = _draftSearchText.trim();
+    final filterLocal =
+        isFallbackWhileLoading || (draft.isNotEmpty && draft != _searchText);
+    if (!filterLocal && !isFallbackWhileLoading) {
+      return source;
+    }
+    final filtered = source.items
+        .where((d) {
+          if (_activeFilter != null && d.active != _activeFilter) return false;
+          if (_profileId != null &&
+              _profileId!.isNotEmpty &&
+              d.deviceProfileId != null &&
+              d.deviceProfileId != _profileId) {
+            return false;
+          }
+          if (_profileTitle != null &&
+              _profileTitle!.isNotEmpty &&
+              d.type != _profileTitle) {
+            return false;
+          }
+          if (draft.isNotEmpty && !_matchesDeviceDraft(d, draft)) {
+            return false;
+          }
+          return true;
+        })
+        .toList(growable: false);
+    return PagedListState<TbDeviceInfo>(
+      items: filtered,
+      hasNext: isFallbackWhileLoading ? false : source.hasNext,
+      totalElements: filtered.length,
+      page: source.page,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final query = _query;
     final devicesAsync = ref.watch(devicesListProvider(query));
+    if (devicesAsync.valueOrNull case final loaded?) {
+      if (loaded.items.isNotEmpty || _searchText.isEmpty) {
+        _lastLoadedPage = loaded;
+      }
+    }
     final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
     // A list filtered by Online or Offline was fetched before live changes:
     // refetch once per change that makes the loaded page disagree with live state.
@@ -142,11 +202,17 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
         _profileId != null ||
         _profileTitle != null ||
         _activeFilter != null ||
-        _searchText.isNotEmpty;
+        _searchText.isNotEmpty ||
+        _draftSearchText.trim().isNotEmpty;
 
     final PreferredSizeWidget appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: l10n.searchDevices,
+            searchHint: l10n.tr(
+              'Tìm theo tên, nhãn, loại thiết bị...',
+              'Search name, label, or type...',
+            ),
+            showLoadingIndicator:
+                devicesAsync.isLoading && _lastLoadedPage != null,
             leading: IconButton(
               key: const Key('devices-search-close-button'),
               tooltip: l10n.closeSearch,
@@ -158,6 +224,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
               onPressed: () {
                 setState(() {
                   _searchText = '';
+                  _draftSearchText = '';
                   _isSearching = false;
                 });
                 if (widget.searchMode) {
@@ -165,7 +232,12 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
                 }
               },
             ),
-            onSearch: (q) => setState(() => _searchText = q.trim()),
+            onChanged: (q) => setState(() => _draftSearchText = q),
+            onSearch: (q) => setState(() {
+              final trimmed = q.trim();
+              _searchText = trimmed;
+              _draftSearchText = q;
+            }),
           )
         : TbAppBar(
             title: Text(
@@ -245,18 +317,131 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
       ],
     );
 
-    final bodyContent = devicesAsync.when(
-      loading: () => wrapWithFilters(
-        SingleChildScrollView(
+    Widget buildLoadedBody(PagedListState<TbDeviceInfo> rawPaged) {
+      final paged = _applyDraftFilter(
+        rawPaged,
+        isFallbackWhileLoading: devicesAsync.isLoading,
+      );
+      if (paged.items.isEmpty) {
+        return wrapWithFilters(
+          TbEmptyState(
+            icon: TbIconKind.navDevices,
+            title: l10n.isVi ? 'Không tìm thấy thiết bị' : 'No devices found',
+            subtitle: hasFilters
+                ? (l10n.isVi ? 'Thử xóa bộ lọc' : 'Try clearing filters')
+                : null,
+            actionLabel: hasFilters ? l10n.clearFilters : l10n.refresh,
+            onAction: hasFilters
+                ? _clearFilters
+                : () => ref.read(devicesListProvider(query).notifier).refresh(),
+          ),
+        );
+      }
+
+      final effectiveSelectedId = useTwoPane
+          ? (_selectedDeviceId != null &&
+                    paged.items.any((d) => d.id == _selectedDeviceId)
+                ? _selectedDeviceId
+                : paged.items.first.id)
+          : _selectedDeviceId;
+
+      final listView = RefreshIndicator(
+        onRefresh: () =>
+            ref.read(devicesListProvider(query).notifier).refresh(),
+        child: ListView.builder(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(
             DesignTokens.spacing16,
             DesignTokens.spacing4,
             DesignTokens.spacing16,
             bottomPadding,
           ),
-          child: const TbShimmerList(itemCount: 5),
+          itemCount: paged.items.length + (paged.hasNext ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (index >= paged.items.length) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: DesignTokens.spacing12,
+                ),
+                child: Center(
+                  child: paged.loadMoreError != null
+                      ? TextButton(
+                          onPressed: () => ref
+                              .read(devicesListProvider(query).notifier)
+                              .loadNextPage(),
+                          child: Text(l10n.retryLoadingMore),
+                        )
+                      : const TbShimmer(width: 140, height: 18),
+                ),
+              );
+            }
+            final device =
+                live?.withStatus(paged.items[index]) ?? paged.items[index];
+            final isSelected = useTwoPane && effectiveSelectedId == device.id;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
+              child: TbStaggeredEntry(
+                key: ValueKey<String>(device.id),
+                index: index,
+                child: _DeviceListRow(
+                  device: device,
+                  selected: isSelected,
+                  enableHero: !useTwoPane,
+                  onTap: () => _openDevice(device, useTwoPane: useTwoPane),
+                ),
+              ),
+            );
+          },
         ),
-      ),
+      );
+
+      if (!useTwoPane) return wrapWithFilters(listView);
+
+      return Row(
+        children: [
+          Expanded(flex: 4, child: wrapWithFilters(listView)),
+          VerticalDivider(width: 1, thickness: 1, color: scheme.outlineVariant),
+          Expanded(
+            flex: 6,
+            child: effectiveSelectedId != null
+                ? DeviceDetailsPage(
+                    key: ValueKey<String>('pane-device-$effectiveSelectedId'),
+                    deviceId: effectiveSelectedId,
+                    embedded: true,
+                  )
+                : TbEmptyState(
+                    icon: TbIconKind.navDevices,
+                    title: l10n.isVi ? 'Chọn thiết bị' : 'Select a device',
+                  ),
+          ),
+        ],
+      );
+    }
+
+    final bodyContent = devicesAsync.when(
+      loading: () {
+        if (_lastLoadedPage != null) {
+          final preview = _applyDraftFilter(
+            _lastLoadedPage!,
+            isFallbackWhileLoading: true,
+          );
+          if (preview.items.isNotEmpty) {
+            return buildLoadedBody(_lastLoadedPage!);
+          }
+        }
+        return wrapWithFilters(
+          SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              DesignTokens.spacing16,
+              DesignTokens.spacing4,
+              DesignTokens.spacing16,
+              bottomPadding,
+            ),
+            child: const TbShimmerList(itemCount: 5),
+          ),
+        );
+      },
       error: (err, _) {
         final is403 =
             err is TbFailure && err.type == TbFailureType.permissionDenied;
@@ -281,108 +466,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
           ),
         );
       },
-      data: (paged) {
-        if (paged.items.isEmpty) {
-          return wrapWithFilters(
-            TbEmptyState(
-              icon: TbIconKind.navDevices,
-              title: l10n.isVi ? 'Không tìm thấy thiết bị' : 'No devices found',
-              subtitle: hasFilters
-                  ? (l10n.isVi ? 'Thử xóa bộ lọc' : 'Try clearing filters')
-                  : null,
-              actionLabel: hasFilters ? l10n.clearFilters : l10n.refresh,
-              onAction: hasFilters
-                  ? _clearFilters
-                  : () =>
-                        ref.read(devicesListProvider(query).notifier).refresh(),
-            ),
-          );
-        }
-
-        final effectiveSelectedId = useTwoPane
-            ? (_selectedDeviceId != null &&
-                      paged.items.any((d) => d.id == _selectedDeviceId)
-                  ? _selectedDeviceId
-                  : paged.items.first.id)
-            : _selectedDeviceId;
-
-        final listView = RefreshIndicator(
-          onRefresh: () =>
-              ref.read(devicesListProvider(query).notifier).refresh(),
-          child: ListView.builder(
-            controller: _scrollController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(
-              DesignTokens.spacing16,
-              DesignTokens.spacing4,
-              DesignTokens.spacing16,
-              bottomPadding,
-            ),
-            itemCount: paged.items.length + (paged.hasNext ? 1 : 0),
-            itemBuilder: (context, index) {
-              if (index >= paged.items.length) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: DesignTokens.spacing12,
-                  ),
-                  child: Center(
-                    child: paged.loadMoreError != null
-                        ? TextButton(
-                            onPressed: () => ref
-                                .read(devicesListProvider(query).notifier)
-                                .loadNextPage(),
-                            child: Text(l10n.retryLoadingMore),
-                          )
-                        : const TbShimmer(width: 140, height: 18),
-                  ),
-                );
-              }
-              final device =
-                  live?.withStatus(paged.items[index]) ?? paged.items[index];
-              final isSelected = useTwoPane && effectiveSelectedId == device.id;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: DesignTokens.spacing8),
-                child: TbStaggeredEntry(
-                  key: ValueKey<String>(device.id),
-                  index: index,
-                  child: _DeviceListRow(
-                    device: device,
-                    selected: isSelected,
-                    enableHero: !useTwoPane,
-                    onTap: () => _openDevice(device, useTwoPane: useTwoPane),
-                  ),
-                ),
-              );
-            },
-          ),
-        );
-
-        if (!useTwoPane) return wrapWithFilters(listView);
-
-        return Row(
-          children: [
-            Expanded(flex: 4, child: wrapWithFilters(listView)),
-            VerticalDivider(
-              width: 1,
-              thickness: 1,
-              color: scheme.outlineVariant,
-            ),
-            Expanded(
-              flex: 6,
-              child: effectiveSelectedId != null
-                  ? DeviceDetailsPage(
-                      key: ValueKey<String>('pane-device-$effectiveSelectedId'),
-                      deviceId: effectiveSelectedId,
-                      embedded: true,
-                    )
-                  : TbEmptyState(
-                      icon: TbIconKind.navDevices,
-                      title: l10n.isVi ? 'Chọn thiết bị' : 'Select a device',
-                    ),
-            ),
-          ],
-        );
-      },
+      data: buildLoadedBody,
     );
 
     return Scaffold(

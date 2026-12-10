@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/asset_controller.dart';
@@ -9,6 +9,7 @@ import 'package:thingsboard_democloud_app/core/models/asset_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/asset/asset_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -77,6 +78,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
     final isTwoPane = width >= DesignTokens.mediumMaxWidth;
@@ -91,10 +93,10 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
 
     final appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search assets...',
+            searchHint: l10n.tr('Tìm tài sản...', 'Search assets...'),
             onSearch: _handleSearch,
             leading: IconButton(
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -105,10 +107,10 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
           )
         : TbAppBar(
             canGoBack: true,
-            title: const Text('Assets'),
+            title: Text(l10n.assetsTitle),
             actions: [
               IconButton(
-                tooltip: 'Search assets',
+                tooltip: l10n.tr('Tìm tài sản', 'Search assets'),
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -137,7 +139,7 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                 spacing: DesignTokens.spacing8,
                 children: [
                   FilterChip(
-                    label: const Text('All'),
+                    label: Text(l10n.all),
                     selected: _selectedProfileId == null,
                     onSelected: (_) =>
                         setState(() => _selectedProfileId = null),
@@ -161,11 +163,19 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
               final is403 = failure?.type == TbFailureType.permissionDenied;
               return TbEmptyState(
                 icon: TbIconKind.assetBuilding,
-                title: is403 ? 'Access Restricted' : 'Failed to load assets',
+                title: is403
+                    ? l10n.accessRestricted
+                    : l10n.tr(
+                        'Không tải được tài sản',
+                        'Failed to load assets',
+                      ),
                 subtitle: is403
-                    ? 'You do not have permission to view assets.'
+                    ? l10n.tr(
+                        'Bạn không có quyền xem tài sản.',
+                        'You do not have permission to view assets.',
+                      )
                     : (failure?.message ?? error.toString()),
-                actionLabel: is403 ? null : 'Retry',
+                actionLabel: is403 ? null : l10n.retry,
                 onAction: is403
                     ? null
                     : () => ref
@@ -190,12 +200,21 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                 return TbEmptyState(
                   icon: TbIconKind.assetBuilding,
                   title: isFiltered
-                      ? 'No matching assets'
-                      : 'No assets available',
+                      ? l10n.tr(
+                          'Không có tài sản phù hợp',
+                          'No matching assets',
+                        )
+                      : l10n.tr('Chưa có tài sản', 'No assets available'),
                   subtitle: isFiltered
-                      ? 'Try adjusting your search or profile filter.'
-                      : 'Configured assets will appear here.',
-                  actionLabel: isFiltered ? 'Clear filters' : 'Refresh',
+                      ? l10n.tr(
+                          'Thử điều chỉnh từ khóa hoặc bộ lọc cấu hình.',
+                          'Try adjusting your search or profile filter.',
+                        )
+                      : l10n.tr(
+                          'Tài sản đã cấu hình sẽ hiển thị tại đây.',
+                          'Configured assets will appear here.',
+                        ),
+                  actionLabel: isFiltered ? l10n.clearFilters : l10n.refresh,
                   onAction: isFiltered
                       ? () => setState(() {
                           _searchQuery = null;
@@ -316,7 +335,10 @@ class _AssetsPageState extends ConsumerState<AssetsPage> {
                           )
                         : Center(
                             child: Text(
-                              'Select an asset to view details',
+                              l10n.tr(
+                                'Chọn tài sản để xem chi tiết',
+                                'Select an asset to view details',
+                              ),
                               style: Theme.of(context).textTheme.bodyLarge
                                   ?.copyWith(color: scheme.onSurfaceVariant),
                             ),
@@ -350,6 +372,7 @@ class _AssetListCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     // Tonal tile per asset type: stable pick from the scheme's three accents.
     final (tileBg, tileFg) = switch (asset.type.hashCode.abs() % 3) {
@@ -360,7 +383,7 @@ class _AssetListCard extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Asset ${asset.name}',
+      label: l10n.tr('Tài sản ${asset.name}', 'Asset ${asset.name}'),
       child: Material(
         color: isSelected
             ? scheme.primaryContainer.withValues(alpha: 0.3)

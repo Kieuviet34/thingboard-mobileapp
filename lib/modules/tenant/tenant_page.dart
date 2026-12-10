@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
@@ -10,6 +10,7 @@ import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/tenant_models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
@@ -22,20 +23,25 @@ import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
 enum _TenantAdminSection {
-  overview('Overview'),
-  entityViews('Views'),
-  edges('Edges');
+  overview,
+  entityViews,
+  edges;
 
-  const _TenantAdminSection(this.label);
-  final String label;
+  String localizedLabel(TbStrings l10n) => switch (this) {
+    _TenantAdminSection.overview => l10n.tr('Tổng quan', 'Overview'),
+    _TenantAdminSection.entityViews => l10n.tr('Chế độ xem', 'Views'),
+    _TenantAdminSection.edges => l10n.tr('Biên (Edge)', 'Edges'),
+  };
 }
 
 enum _SysAdminSection {
-  tenants('Tenants'),
-  profiles('Profiles');
+  tenants,
+  profiles;
 
-  const _SysAdminSection(this.label);
-  final String label;
+  String localizedLabel(TbStrings l10n) => switch (this) {
+    _SysAdminSection.tenants => l10n.tr('Tổ chức', 'Tenants'),
+    _SysAdminSection.profiles => l10n.tr('Cấu hình', 'Profiles'),
+  };
 }
 
 /// Role-aware Tenant workspace screen:
@@ -72,6 +78,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
     TbTenantInfo? existing,
     required bool isSysAdmin,
   }) async {
+    final l10n = context.l10n;
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final regionCtrl = TextEditingController(text: existing?.region ?? '');
     final emailCtrl = TextEditingController(text: existing?.email ?? '');
@@ -85,6 +92,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheetCtx) {
+        final sheetL10n = sheetCtx.l10n;
         return Padding(
           padding: EdgeInsets.fromLTRB(
             DesignTokens.spacing20,
@@ -98,33 +106,39 @@ class _TenantPageState extends ConsumerState<TenantPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  existing == null ? 'New Tenant' : 'Edit Tenant',
+                  existing == null
+                      ? sheetL10n.tr('Tạo tổ chức mới', 'New Tenant')
+                      : sheetL10n.tr('Sửa tổ chức', 'Edit Tenant'),
                   style: Theme.of(
                     sheetCtx,
                   ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: DesignTokens.spacing16),
                 TbSectionCard(
-                  title: 'Details',
+                  title: sheetL10n.tr('Chi tiết', 'Details'),
                   child: Column(
                     children: [
                       TextField(
                         key: const Key('tenant_title_field'),
                         controller: titleCtrl,
-                        decoration: const InputDecoration(labelText: 'Title'),
+                        decoration: InputDecoration(
+                          labelText: sheetL10n.tr('Tên tổ chức', 'Title'),
+                        ),
                       ),
                       const SizedBox(height: DesignTokens.spacing12),
                       TextField(
                         key: const Key('tenant_region_field'),
                         controller: regionCtrl,
-                        decoration: const InputDecoration(labelText: 'Region'),
+                        decoration: InputDecoration(
+                          labelText: sheetL10n.tr('Khu vực', 'Region'),
+                        ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: DesignTokens.spacing12),
                 TbSectionCard(
-                  title: 'Contact',
+                  title: sheetL10n.tr('Liên hệ', 'Contact'),
                   child: Column(
                     children: [
                       TextField(
@@ -138,7 +152,9 @@ class _TenantPageState extends ConsumerState<TenantPage> {
                         key: const Key('tenant_phone_field'),
                         controller: phoneCtrl,
                         keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(labelText: 'Phone'),
+                        decoration: InputDecoration(
+                          labelText: sheetL10n.tr('Điện thoại', 'Phone'),
+                        ),
                       ),
                       const SizedBox(height: DesignTokens.spacing12),
                       Row(
@@ -147,8 +163,8 @@ class _TenantPageState extends ConsumerState<TenantPage> {
                             child: TextField(
                               key: const Key('tenant_city_field'),
                               controller: cityCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'City',
+                              decoration: InputDecoration(
+                                labelText: sheetL10n.tr('Thành phố', 'City'),
                               ),
                             ),
                           ),
@@ -157,8 +173,8 @@ class _TenantPageState extends ConsumerState<TenantPage> {
                             child: TextField(
                               key: const Key('tenant_country_field'),
                               controller: countryCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Country',
+                              decoration: InputDecoration(
+                                labelText: sheetL10n.tr('Quốc gia', 'Country'),
                               ),
                             ),
                           ),
@@ -173,7 +189,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
                   children: [
                     TextButton(
                       onPressed: () => Navigator.of(sheetCtx).pop(),
-                      child: const Text('Cancel'),
+                      child: Text(sheetL10n.cancel),
                     ),
                     const SizedBox(width: DesignTokens.spacing8),
                     FilledButton(
@@ -194,7 +210,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
                           ),
                         );
                       },
-                      child: const Text('Save'),
+                      child: Text(sheetL10n.save),
                     ),
                   ],
                 ),
@@ -215,9 +231,9 @@ class _TenantPageState extends ConsumerState<TenantPage> {
         await ref.read(currentTenantInfoProvider.notifier).save(submitted);
       }
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Tenant saved')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.tr('Đã lưu tổ chức', 'Tenant saved'))),
+        );
       }
     } on TbFailure catch (e) {
       if (mounted) {
@@ -230,6 +246,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final authState = ref.watch(authProvider).valueOrNull;
     final authority = authState is AuthAuthenticated
         ? authState.user.authority
@@ -243,10 +260,10 @@ class _TenantPageState extends ConsumerState<TenantPage> {
 
     final appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search...',
+            searchHint: l10n.tr('Tìm kiếm...', 'Search...'),
             onSearch: _handleSearch,
             leading: IconButton(
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -257,11 +274,13 @@ class _TenantPageState extends ConsumerState<TenantPage> {
           )
         : TbAppBar(
             canGoBack: true,
-            title: Text(isSysAdmin ? 'Tenants' : 'Tenant'),
+            title: Text(
+              isSysAdmin ? l10n.tr('Các tổ chức', 'Tenants') : l10n.tenantTitle,
+            ),
             actions: [
               if (showSearchAction)
                 IconButton(
-                  tooltip: 'Search',
+                  tooltip: l10n.tr('Tìm kiếm', 'Search'),
                   constraints: const BoxConstraints(
                     minWidth: DesignTokens.minTouchTarget,
                     minHeight: DesignTokens.minTouchTarget,
@@ -275,12 +294,15 @@ class _TenantPageState extends ConsumerState<TenantPage> {
     if (!canAccess) {
       return Scaffold(
         appBar: appBar,
-        body: const SafeArea(
+        body: SafeArea(
           bottom: false,
           child: TbEmptyState(
             icon: TbIconKind.customerOrg,
-            title: 'Access Restricted',
-            subtitle: 'Tenant workspace requires Tenant or System Admin role.',
+            title: l10n.accessRestricted,
+            subtitle: l10n.tr(
+              'Khu vực tổ chức yêu cầu quyền Quản trị Tổ chức hoặc Hệ thống.',
+              'Tenant workspace requires Tenant or System Admin role.',
+            ),
             isError: true,
           ),
         ),
@@ -293,7 +315,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
           (isSysAdmin && _sysSection == _SysAdminSection.tenants)
           ? FloatingActionButton(
               key: const Key('add_tenant_fab'),
-              tooltip: 'New tenant',
+              tooltip: l10n.tr('Tạo tổ chức mới', 'New tenant'),
               onPressed: () => _openTenantEditor(isSysAdmin: true),
               child: const Icon(Icons.add),
             )
@@ -331,7 +353,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
                             for (final tab in _SysAdminSection.values)
                               ButtonSegment<_SysAdminSection>(
                                 value: tab,
-                                label: Text(tab.label),
+                                label: Text(tab.localizedLabel(l10n)),
                               ),
                           ],
                         )
@@ -350,7 +372,7 @@ class _TenantPageState extends ConsumerState<TenantPage> {
                             for (final tab in _TenantAdminSection.values)
                               ButtonSegment<_TenantAdminSection>(
                                 value: tab,
-                                label: Text(tab.label),
+                                label: Text(tab.localizedLabel(l10n)),
                               ),
                           ],
                         ),
@@ -397,6 +419,7 @@ class _TenantOverviewSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final tenantAsync = ref.watch(currentTenantInfoProvider);
     final subAsync = ref.watch(tenantSubscriptionSummaryProvider);
@@ -412,9 +435,11 @@ class _TenantOverviewSection extends ConsumerWidget {
         final is403 = failure?.type == TbFailureType.permissionDenied;
         return TbEmptyState(
           icon: TbIconKind.customerOrg,
-          title: is403 ? 'Access Restricted' : 'Failed to load tenant',
+          title: is403
+              ? l10n.accessRestricted
+              : l10n.tr('Không tải được tổ chức', 'Failed to load tenant'),
           subtitle: failure?.message,
-          actionLabel: is403 ? null : 'Retry',
+          actionLabel: is403 ? null : l10n.retry,
           onAction: is403
               ? null
               : () => ref.invalidate(currentTenantInfoProvider),
@@ -423,9 +448,9 @@ class _TenantOverviewSection extends ConsumerWidget {
       },
       data: (tenant) {
         if (tenant == null) {
-          return const TbEmptyState(
+          return TbEmptyState(
             icon: TbIconKind.customerOrg,
-            title: 'No tenant profile',
+            title: l10n.tr('Chưa có hồ sơ tổ chức', 'No tenant profile'),
           );
         }
 
@@ -446,10 +471,10 @@ class _TenantOverviewSection extends ConsumerWidget {
               TbStaggeredEntry(
                 index: 0,
                 child: TbSectionCard(
-                  title: 'Organization',
+                  title: l10n.tr('Tổ chức', 'Organization'),
                   trailing: IconButton(
                     key: const Key('edit_tenant_button'),
-                    tooltip: 'Edit tenant',
+                    tooltip: l10n.tr('Sửa tổ chức', 'Edit tenant'),
                     constraints: const BoxConstraints(
                       minWidth: DesignTokens.minTouchTarget,
                       minHeight: DesignTokens.minTouchTarget,
@@ -477,11 +502,17 @@ class _TenantOverviewSection extends ConsumerWidget {
                         ),
                       ),
                       if (location.isNotEmpty)
-                        TbKvRow(label: 'Location', value: location),
+                        TbKvRow(
+                          label: l10n.tr('Vị trí', 'Location'),
+                          value: location,
+                        ),
                       if (tenant.email.isNotEmpty)
                         TbKvRow(label: 'Email', value: tenant.email),
                       if (tenant.phone.isNotEmpty)
-                        TbKvRow(label: 'Phone', value: tenant.phone),
+                        TbKvRow(
+                          label: l10n.tr('Điện thoại', 'Phone'),
+                          value: tenant.phone,
+                        ),
                     ],
                   ),
                 ),
@@ -491,7 +522,8 @@ class _TenantOverviewSection extends ConsumerWidget {
                 TbStaggeredEntry(
                   index: 1,
                   child: TbSectionCard(
-                    title: sub.planName ?? 'Subscription',
+                    title:
+                        sub.planName ?? l10n.tr('Gói dịch vụ', 'Subscription'),
                     trailing: (sub.state != null && sub.state!.isNotEmpty)
                         ? _MetaChip(label: sub.state!)
                         : null,
@@ -504,7 +536,7 @@ class _TenantOverviewSection extends ConsumerWidget {
                                 Expanded(
                                   child: _UsageStat(
                                     icon: TbIconKind.sensorNode,
-                                    label: 'Devices',
+                                    label: l10n.devicesTitle,
                                     used: _asInt(sub.usage['devices']),
                                     max: _asInt(sub.usage['maxDevices']),
                                   ),
@@ -516,7 +548,7 @@ class _TenantOverviewSection extends ConsumerWidget {
                                 Expanded(
                                   child: _UsageStat(
                                     icon: TbIconKind.assetBuilding,
-                                    label: 'Assets',
+                                    label: l10n.assetsTitle,
                                     used: _asInt(sub.usage['assets']),
                                     max: _asInt(sub.usage['maxAssets']),
                                   ),
@@ -531,15 +563,20 @@ class _TenantOverviewSection extends ConsumerWidget {
                 TbStaggeredEntry(
                   index: 2,
                   child: TbSectionCard(
-                    title: 'Home dashboard',
+                    title: l10n.tr('Bảng điều khiển chính', 'Home dashboard'),
                     child: TbListRow(
                       leading: _TonalTile(
                         icon: TbIconKind.dashboardTile,
                         container: scheme.secondaryContainer,
                         on: scheme.onSecondaryContainer,
                       ),
-                      title: 'Home: ${homeDash!.dashboardId}',
-                      meta: homeDash.hideDashboardToolbar ? 'Clean' : 'Toolbar',
+                      title: l10n.tr(
+                        'Trang chủ: ${homeDash!.dashboardId}',
+                        'Home: ${homeDash.dashboardId}',
+                      ),
+                      meta: homeDash.hideDashboardToolbar
+                          ? l10n.tr('Tối giản', 'Clean')
+                          : l10n.tr('Thanh công cụ', 'Toolbar'),
                     ),
                   ),
                 ),
@@ -613,6 +650,7 @@ class _TenantEntityViewsList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final viewsAsync = ref.watch(tenantEntityViewsProvider(searchQuery));
 
@@ -623,22 +661,22 @@ class _TenantEntityViewsList extends ConsumerWidget {
       ),
       error: (err, _) => TbEmptyState(
         icon: TbIconKind.relationsGraph,
-        title: 'Failed to load views',
+        title: l10n.tr('Không tải được chế độ xem', 'Failed to load views'),
         subtitle: err is TbFailure ? err.message : null,
-        actionLabel: 'Retry',
+        actionLabel: l10n.retry,
         isError: true,
         onAction: () =>
             ref.read(tenantEntityViewsProvider(searchQuery).notifier).refresh(),
       ),
       data: (paged) {
         if (paged.items.isEmpty) {
-          return const TbEmptyState(
+          return TbEmptyState(
             icon: TbIconKind.relationsGraph,
-            title: 'No entity views',
+            title: l10n.tr('Chưa có chế độ xem thực thể', 'No entity views'),
           );
         }
         return _SectionList(
-          title: 'Views',
+          title: l10n.tr('Chế độ xem', 'Views'),
           onRefresh: () => ref
               .read(tenantEntityViewsProvider(searchQuery).notifier)
               .refresh(),
@@ -667,6 +705,7 @@ class _TenantEdgesList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final status = TbStatusColors.of(context);
     final edgesAsync = ref.watch(tenantEdgesProvider(searchQuery));
 
@@ -677,22 +716,22 @@ class _TenantEdgesList extends ConsumerWidget {
       ),
       error: (err, _) => TbEmptyState(
         icon: TbIconKind.gateway,
-        title: 'Failed to load edges',
+        title: l10n.tr('Không tải được nút biên', 'Failed to load edges'),
         subtitle: err is TbFailure ? err.message : null,
-        actionLabel: 'Retry',
+        actionLabel: l10n.retry,
         isError: true,
         onAction: () =>
             ref.read(tenantEdgesProvider(searchQuery).notifier).refresh(),
       ),
       data: (paged) {
         if (paged.items.isEmpty) {
-          return const TbEmptyState(
+          return TbEmptyState(
             icon: TbIconKind.gateway,
-            title: 'No edge instances',
+            title: l10n.tr('Chưa có nút biên', 'No edge instances'),
           );
         }
         return _SectionList(
-          title: 'Edges',
+          title: l10n.tr('Biên (Edge)', 'Edges'),
           onRefresh: () =>
               ref.read(tenantEdgesProvider(searchQuery).notifier).refresh(),
           children: [
@@ -721,6 +760,7 @@ class _SysAdminTenantsList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final tenantsAsync = ref.watch(tenantsListProvider(searchQuery));
 
@@ -731,22 +771,22 @@ class _SysAdminTenantsList extends ConsumerWidget {
       ),
       error: (err, _) => TbEmptyState(
         icon: TbIconKind.customerOrg,
-        title: 'Failed to load tenants',
+        title: l10n.tr('Không tải được tổ chức', 'Failed to load tenants'),
         subtitle: err is TbFailure ? err.message : null,
-        actionLabel: 'Retry',
+        actionLabel: l10n.retry,
         isError: true,
         onAction: () =>
             ref.read(tenantsListProvider(searchQuery).notifier).refresh(),
       ),
       data: (paged) {
         if (paged.items.isEmpty) {
-          return const TbEmptyState(
+          return TbEmptyState(
             icon: TbIconKind.customerOrg,
-            title: 'No tenants',
+            title: l10n.tr('Chưa có tổ chức', 'No tenants'),
           );
         }
         return _SectionList(
-          title: 'Tenants',
+          title: l10n.tr('Tổ chức', 'Tenants'),
           hasFab: true,
           onRefresh: () =>
               ref.read(tenantsListProvider(searchQuery).notifier).refresh(),
@@ -761,7 +801,7 @@ class _SysAdminTenantsList extends ConsumerWidget {
                 title: tenant.title,
                 meta: _joinMeta([tenant.tenantProfileName, tenant.email]),
                 trailing: IconButton(
-                  tooltip: 'Delete tenant',
+                  tooltip: l10n.tr('Xóa tổ chức', 'Delete tenant'),
                   constraints: const BoxConstraints(
                     minWidth: DesignTokens.minTouchTarget,
                     minHeight: DesignTokens.minTouchTarget,
@@ -790,6 +830,7 @@ class _SysAdminProfilesList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final profilesAsync = ref.watch(tenantProfilesListProvider(searchQuery));
 
@@ -800,9 +841,9 @@ class _SysAdminProfilesList extends ConsumerWidget {
       ),
       error: (err, _) => TbEmptyState(
         icon: TbIconKind.attributesTag,
-        title: 'Failed to load profiles',
+        title: l10n.tr('Không tải được cấu hình', 'Failed to load profiles'),
         subtitle: err is TbFailure ? err.message : null,
-        actionLabel: 'Retry',
+        actionLabel: l10n.retry,
         isError: true,
         onAction: () => ref
             .read(tenantProfilesListProvider(searchQuery).notifier)
@@ -810,13 +851,13 @@ class _SysAdminProfilesList extends ConsumerWidget {
       ),
       data: (paged) {
         if (paged.items.isEmpty) {
-          return const TbEmptyState(
+          return TbEmptyState(
             icon: TbIconKind.attributesTag,
-            title: 'No tenant profiles',
+            title: l10n.tr('Chưa có cấu hình tổ chức', 'No tenant profiles'),
           );
         }
         return _SectionList(
-          title: 'Profiles',
+          title: l10n.tr('Cấu hình', 'Profiles'),
           onRefresh: () => ref
               .read(tenantProfilesListProvider(searchQuery).notifier)
               .refresh(),
@@ -831,14 +872,14 @@ class _SysAdminProfilesList extends ConsumerWidget {
                 title: profile.name,
                 meta: profile.description,
                 trailing: profile.isDefault
-                    ? const _MetaChip(label: 'Default')
+                    ? _MetaChip(label: l10n.tr('Mặc định', 'Default'))
                     : TextButton(
                         onPressed: () => ref
                             .read(
                               tenantProfilesListProvider(searchQuery).notifier,
                             )
                             .setDefault(profile.id),
-                        child: const Text('Set default'),
+                        child: Text(l10n.tr('Đặt mặc định', 'Set default')),
                       ),
               ),
           ],
@@ -953,6 +994,7 @@ class _UsageStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final usedValue = used ?? 0;
@@ -964,7 +1006,10 @@ class _UsageStat extends StatelessWidget {
       container: true,
       label: limit == null
           ? '$label $usedValue'
-          : '$label $usedValue of $limit',
+          : l10n.tr(
+              '$label $usedValue trên $limit',
+              '$label $usedValue of $limit',
+            ),
       child: Container(
         key: const Key('tenant_usage_stat'),
         padding: const EdgeInsets.all(DesignTokens.spacing12),
@@ -1038,7 +1083,7 @@ class _UsageStat extends StatelessWidget {
               const SizedBox(height: DesignTokens.spacing8),
               TbMetricPill(
                 icon: icon,
-                label: 'Used',
+                label: l10n.tr('Đã dùng', 'Used'),
                 value: '$pct%',
                 accentColor: scheme.primary,
               ),

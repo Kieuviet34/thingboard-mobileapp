@@ -459,10 +459,13 @@ class _StreamChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final badge = isDemo
         ? TbStatusBadge.demo(compact: true)
         : TbStatusBadge(
-            label: isLive ? 'LIVE' : 'OFFLINE',
+            label: isLive
+                ? l10n.tr('TRỰC TUYẾN', 'LIVE')
+                : l10n.tr('NGOẠI TUYẾN', 'OFFLINE'),
             icon: isLive ? TbIconKind.livePulse : TbIconKind.offlineNode,
             tone: isLive ? TbStatusTone.online : TbStatusTone.offline,
             compact: true,
@@ -636,7 +639,7 @@ class _FilterChipBar extends StatelessWidget {
               TbIconKind.gpsTracker,
               size: DesignTokens.iconXs,
             ),
-            label: Text(l10n.isVi ? 'Bản đồ cảm biến' : 'Sensor Map'),
+            label: Text(l10n.tr('Bản đồ cảm biến', 'Sensor Map')),
             selected: mode == _DashboardsFilterMode.sensorMap,
             onSelected: (_) => onChanged(
               mode == _DashboardsFilterMode.sensorMap
@@ -700,6 +703,7 @@ class _DashboardGalleryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -826,7 +830,9 @@ class _DashboardGalleryCard extends StatelessWidget {
                   const SizedBox(width: DesignTokens.spacing4),
                   IconButton(
                     key: Key('dashboard-star-${dashboard.id}'),
-                    tooltip: dashboard.isStarred ? 'Unstar' : 'Star',
+                    tooltip: dashboard.isStarred
+                        ? l10n.tr('Bỏ gắn sao', 'Unstar')
+                        : l10n.tr('Gắn sao', 'Star'),
                     constraints: const BoxConstraints(
                       minWidth: DesignTokens.minTouchTarget,
                       minHeight: DesignTokens.minTouchTarget,

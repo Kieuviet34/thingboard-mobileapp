@@ -11,6 +11,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_control
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
@@ -32,6 +33,7 @@ class SensorMapNode {
     required this.snapshot,
     this.geoPoint,
     this.activeAlarm,
+    this.provinceUnit,
   });
 
   final TbDeviceInfo device;
@@ -39,6 +41,7 @@ class SensorMapNode {
   final SimplifiedTelemetrySnapshot snapshot;
   final SensorGeoPoint? geoPoint;
   final TbAlarmInfo? activeAlarm;
+  final VietnamAdminUnit? provinceUnit;
 
   bool get hasCoordinates => geoPoint != null;
 
@@ -47,6 +50,54 @@ class SensorMapNode {
     if (addr != null && addr.isNotEmpty) return addr;
     if (device.label.trim().isNotEmpty) return device.label.trim();
     return device.type.isNotEmpty ? device.type : 'Sensor';
+  }
+
+  String localizedStatus({required bool isVi}) => switch (status) {
+    SensorNodeStatus.active => isVi ? 'Hoạt động' : 'Active',
+    SensorNodeStatus.alarm => isVi ? 'Báo động' : 'Alarm',
+    SensorNodeStatus.watch => isVi ? 'Theo dõi' : 'Watch',
+    SensorNodeStatus.offline => isVi ? 'Ngoại tuyến' : 'Offline',
+  };
+
+  bool matchesSearch(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return true;
+    final statusTerms = switch (status) {
+      SensorNodeStatus.active => const [
+        'active',
+        'online',
+        'hoạt động',
+        'trực tuyến',
+      ],
+      SensorNodeStatus.alarm => const [
+        'alarm',
+        'critical',
+        'báo động',
+        'nguy hiểm',
+      ],
+      SensorNodeStatus.watch => const [
+        'watch',
+        'warning',
+        'theo dõi',
+        'cảnh báo',
+      ],
+      SensorNodeStatus.offline => const [
+        'offline',
+        'ngoại tuyến',
+        'mất kết nối',
+      ],
+    };
+    return matchesSearchTokens(trimmed, <String?>[
+      device.name,
+      device.label,
+      device.type,
+      device.ownerName,
+      subtitle,
+      geoPoint?.address,
+      badgeValue,
+      ...statusTerms,
+      if (provinceUnit != null) ...provinceUnit!.searchableTerms,
+    ]);
   }
 
   String get badgeValue {
@@ -178,6 +229,8 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     'yPos',
     'address',
     'location',
+    'province',
+    'city',
     'watchThreshold',
     'dangerThreshold',
     'firmwareVersion',
@@ -357,12 +410,13 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     );
   }
 
-  /// Saves `SERVER_SCOPE` `latitude`, `longitude`, and optional `address` for a device.
+  /// Saves `SERVER_SCOPE` `latitude`, `longitude`, and optional `address`/`province` for a device.
   Future<void> saveSensorCoordinates({
     required String deviceId,
     required double latitude,
     required double longitude,
     String? address,
+    String? province,
   }) async {
     final entityId = EntityId(entityType: EntityType.device, id: deviceId);
     final payload = <String, dynamic>{
@@ -370,6 +424,8 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       'longitude': longitude,
       if (address != null && address.trim().isNotEmpty)
         'address': address.trim(),
+      if (province != null && province.trim().isNotEmpty)
+        'province': province.trim(),
     };
     await ref
         .read(telemetryRepositoryProvider)
@@ -797,12 +853,24 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       status = SensorNodeStatus.active;
     }
 
+    final explicitProvince =
+        effectiveAttributes['province']?.toString() ??
+        effectiveAttributes['city']?.toString();
+    final geoPoint = snapshot.geoPoint;
+    final provinceUnit =
+        findVietnamAdminUnit(explicitProvince) ??
+        findVietnamAdminUnit(geoPoint?.address) ??
+        (geoPoint != null
+            ? nearestVietnamAdminUnit(geoPoint.latitude, geoPoint.longitude)
+            : null);
+
     return SensorMapNode(
       device: record.device,
       status: status,
       snapshot: snapshot,
-      geoPoint: snapshot.geoPoint,
+      geoPoint: geoPoint,
       activeAlarm: matchedAlarm,
+      provinceUnit: provinceUnit,
     );
   }
 }

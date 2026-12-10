@@ -434,4 +434,53 @@ void main() {
       contract.expectAllConform(adapter);
     },
   );
+
+  test(
+    'getDevices falls back to client-side accent-insensitive filter when textSearch returns empty page 0',
+    () async {
+      adapter
+        ..enqueue(
+          'GET',
+          '/api/deviceInfos/all',
+          (_) => MockDioAdapter.jsonResponse(page([])),
+        )
+        ..on(
+          'GET',
+          '/api/deviceInfos/all',
+          (_) => MockDioAdapter.jsonResponse(
+            page([
+              {
+                ...deviceJson,
+                'id': {'entityType': 'DEVICE', 'id': 'd-vn'},
+                'name': 'Cảm biến Cầu Giấy',
+                'label': 'Hà Nội',
+              },
+              {
+                ...deviceJson,
+                'id': {'entityType': 'DEVICE', 'id': 'd-other'},
+                'name': 'Other Node',
+                'label': 'Đà Nẵng',
+              },
+            ]),
+          ),
+        );
+
+      final result = await repo.getDevices(
+        const PageQuery(textSearch: 'cau giay ha noi'),
+        const TbDeviceQuery(textSearch: 'cau giay ha noi'),
+      );
+
+      contract.expectAllConform(adapter);
+      expect(result.data.map((d) => d.id).toList(), ['d-vn']);
+      expect(adapter.capturedRequests.length, 2);
+      expect(
+        adapter.capturedRequests.first.queryParameters['textSearch'],
+        'cau giay ha noi',
+      );
+      expect(
+        adapter.capturedRequests.last.queryParameters.containsKey('textSearch'),
+        isFalse,
+      );
+    },
+  );
 }

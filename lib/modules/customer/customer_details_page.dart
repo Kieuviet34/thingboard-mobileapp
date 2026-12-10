@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/customer_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/customer_models.dart';
@@ -29,6 +30,7 @@ class CustomerDetailsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final customerAsync = ref.watch(customerDetailsProvider(customerId));
     final scheme = Theme.of(context).colorScheme;
 
@@ -45,11 +47,16 @@ class CustomerDetailsPage extends ConsumerWidget {
         final is403 = failure?.type == TbFailureType.permissionDenied;
         return TbEmptyState(
           icon: TbIconKind.customerOrg,
-          title: is403 ? 'Access Restricted' : 'Failed to load customer',
+          title: is403
+              ? l10n.accessRestricted
+              : l10n.tr('Không tải được khách hàng', 'Failed to load customer'),
           subtitle: is403
-              ? 'You do not have permission to view this customer organization.'
+              ? l10n.tr(
+                  'Bạn không có quyền xem khách hàng này.',
+                  'You do not have permission to view this customer organization.',
+                )
               : (failure?.message ?? error.toString()),
-          actionLabel: is403 ? null : 'Retry',
+          actionLabel: is403 ? null : l10n.retry,
           onAction: is403
               ? null
               : () => ref.invalidate(customerDetailsProvider(customerId)),
@@ -62,7 +69,9 @@ class CustomerDetailsPage extends ConsumerWidget {
       return Container(color: scheme.surface, child: content);
     }
 
-    final title = customerAsync.valueOrNull?.title ?? 'Customer Details';
+    final title =
+        customerAsync.valueOrNull?.title ??
+        l10n.tr('Chi tiết khách hàng', 'Customer Details');
     return Scaffold(
       appBar: TbAppBar(canGoBack: true, title: Text(title)),
       body: SafeArea(bottom: false, child: content),
@@ -92,6 +101,7 @@ class _CustomerDetailsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final formattedCreated = customer.createdTime > 0
         ? DateFormat.yMMMd().format(
             DateTime.fromMillisecondsSinceEpoch(customer.createdTime),
@@ -144,7 +154,7 @@ class _CustomerDetailsBody extends StatelessWidget {
                   TbStaggeredEntry(
                     index: 1,
                     child: TbSectionCard(
-                      title: 'Contact',
+                      title: l10n.tr('Liên hệ', 'Contact'),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -153,7 +163,7 @@ class _CustomerDetailsBody extends StatelessWidget {
                               icon: Icons.email_outlined,
                               label: 'Email',
                               value: customer.email,
-                              actionTooltip: 'Send email',
+                              actionTooltip: l10n.tr('Gửi email', 'Send email'),
                               onAction: () => onLaunchUrl(
                                 Uri.parse('mailto:${customer.email}'),
                               ),
@@ -161,9 +171,9 @@ class _CustomerDetailsBody extends StatelessWidget {
                           if (hasPhone)
                             _ContactRow(
                               icon: Icons.phone_outlined,
-                              label: 'Phone',
+                              label: l10n.tr('Điện thoại', 'Phone'),
                               value: customer.phone,
-                              actionTooltip: 'Call phone',
+                              actionTooltip: l10n.tr('Gọi điện', 'Call phone'),
                               onAction: () => onLaunchUrl(
                                 Uri.parse('tel:${customer.phone}'),
                               ),
@@ -177,22 +187,34 @@ class _CustomerDetailsBody extends StatelessWidget {
                 TbStaggeredEntry(
                   index: 2,
                   child: TbSectionCard(
-                    title: 'Details',
+                    title: l10n.tr('Chi tiết', 'Details'),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         TbKvRow(
-                          label: 'Location',
+                          label: l10n.tr('Vị trí', 'Location'),
                           value: customer.locationSummary,
                         ),
                         if (customer.address.isNotEmpty)
-                          TbKvRow(label: 'Address', value: customer.address),
+                          TbKvRow(
+                            label: l10n.tr('Địa chỉ', 'Address'),
+                            value: customer.address,
+                          ),
                         if (customer.address2.isNotEmpty)
-                          TbKvRow(label: 'Address 2', value: customer.address2),
+                          TbKvRow(
+                            label: l10n.tr('Địa chỉ 2', 'Address 2'),
+                            value: customer.address2,
+                          ),
                         if (customer.zip.isNotEmpty)
-                          TbKvRow(label: 'ZIP', value: customer.zip),
+                          TbKvRow(
+                            label: l10n.tr('Mã bưu chính', 'ZIP'),
+                            value: customer.zip,
+                          ),
                         if (formattedCreated.isNotEmpty)
-                          TbKvRow(label: 'Created', value: formattedCreated),
+                          TbKvRow(
+                            label: l10n.tr('Ngày tạo', 'Created'),
+                            value: formattedCreated,
+                          ),
                       ],
                     ),
                   ),
@@ -223,6 +245,7 @@ class _CustomerHeaderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final onColor = scheme.onPrimaryContainer;
@@ -280,8 +303,11 @@ class _CustomerHeaderCard extends StatelessWidget {
                     ),
                     Text(
                       sinceLabel.isNotEmpty
-                          ? 'Customer · since $sinceLabel'
-                          : 'Customer',
+                          ? l10n.tr(
+                              'Khách hàng · từ $sinceLabel',
+                              'Customer · since $sinceLabel',
+                            )
+                          : l10n.tr('Khách hàng', 'Customer'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodySmall?.copyWith(color: onColor),
@@ -311,7 +337,7 @@ class _CustomerHeaderCard extends StatelessWidget {
                     child: _QuickAction(
                       key: const Key('customer-quick-call'),
                       icon: Icons.phone_outlined,
-                      label: 'Call',
+                      label: l10n.tr('Gọi', 'Call'),
                       bg: scheme.secondaryContainer,
                       fg: scheme.onSecondaryContainer,
                       onTap: onCall!,

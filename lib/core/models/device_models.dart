@@ -181,6 +181,11 @@ class TbDeviceInfo {
       _deviceProfileName.isNotEmpty ? _deviceProfileName : type;
 
   TbDeviceInfo copyWith({
+    String? name,
+    String? type,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
     bool? active,
     String? firmwareId,
     bool clearFirmwareId = false,
@@ -189,12 +194,12 @@ class TbDeviceInfo {
   }) {
     return TbDeviceInfo(
       id: id,
-      name: name,
-      type: type,
-      label: label,
+      name: name ?? this.name,
+      type: type ?? this.type,
+      label: label ?? this.label,
       tenantId: tenantId,
-      deviceProfileId: deviceProfileId,
-      deviceProfileName: _deviceProfileName,
+      deviceProfileId: deviceProfileId ?? this.deviceProfileId,
+      deviceProfileName: deviceProfileName ?? _deviceProfileName,
       active: active ?? this.active,
       customerId: customerId,
       ownerName: ownerName,

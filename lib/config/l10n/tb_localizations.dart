@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 
-/// Supported application languages (`English` default, `Tiếng Việt`).
+/// Supported application languages (`Tiếng Việt` default, `English`).
 enum AppLanguage {
   en('en', 'en_US', 'English'),
   vi('vi', 'vi_VN', 'Tiếng Việt');
@@ -17,17 +17,18 @@ enum AppLanguage {
   Locale get locale => Locale(code);
 
   static AppLanguage fromStorage(String? raw) {
-    if (raw == null || raw.isEmpty) return AppLanguage.en;
+    if (raw == null || raw.isEmpty) return AppLanguage.vi;
     final lower = raw.trim().toLowerCase();
-    if (lower.startsWith('vi')) return AppLanguage.vi;
-    return AppLanguage.en;
+    if (lower.startsWith('en')) return AppLanguage.en;
+    return AppLanguage.vi;
   }
 }
 
 /// Reactive app language notifier (synced with [TbAppPreferences]).
+/// Defaults to Vietnamese (`AppLanguage.vi`) on launch.
 class AppLanguageNotifier extends Notifier<AppLanguage> {
   @override
-  AppLanguage build() => AppLanguage.en;
+  AppLanguage build() => AppLanguage.vi;
 
   void setLanguage(AppLanguage language) {
     state = language;
@@ -38,7 +39,7 @@ final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(
   AppLanguageNotifier.new,
 );
 
-/// Minimal-text IoT localizations (`English` & `Tiếng Việt`).
+/// Minimal-text IoT localizations (`Tiếng Việt` & `English`).
 ///
 /// Falls back cleanly to [TbStrings.en] when a standalone test pumps a widget
 /// without [TbStrings.delegate] registered in `MaterialApp`.
@@ -55,8 +56,8 @@ class TbStrings {
       _TbStringsLocalizationsDelegate();
 
   static const List<Locale> supportedLocales = <Locale>[
-    Locale('en'),
     Locale('vi'),
+    Locale('en'),
   ];
 
   static TbStrings of(BuildContext context) {
@@ -64,6 +65,9 @@ class TbStrings {
   }
 
   bool get isVi => language == AppLanguage.vi;
+
+  /// Selects [vi] when Vietnamese is active, otherwise [en].
+  String tr(String vi, String en) => isVi ? vi : en;
 
   // Navigation
   String get navHome => isVi ? 'Trang chủ' : 'Home';
@@ -79,10 +83,17 @@ class TbStrings {
   String get onlineLabel => isVi ? 'Trực tuyến' : 'Online';
   String get offlineLabel => isVi ? 'Ngoại tuyến' : 'Offline';
   String get allLabel => isVi ? 'Tất cả' : 'All';
+  String get all => allLabel;
+  String get nameLabel => isVi ? 'Tên' : 'Name';
   String get refresh => isVi ? 'Làm mới' : 'Refresh';
   String get retry => isVi ? 'Thử lại' : 'Retry';
   String get cancel => isVi ? 'Hủy' : 'Cancel';
   String get confirm => isVi ? 'Xác nhận' : 'Confirm';
+  String get save => isVi ? 'Lưu' : 'Save';
+  String get edit => isVi ? 'Sửa' : 'Edit';
+  String get delete => isVi ? 'Xóa' : 'Delete';
+  String get close => isVi ? 'Đóng' : 'Close';
+  String get copy => isVi ? 'Sao chép' : 'Copy';
   String get reset => isVi ? 'Đặt lại' : 'Reset';
   String get clearFilters => isVi ? 'Xóa bộ lọc' : 'Clear filters';
   String get closeSearch => isVi ? 'Đóng tìm kiếm' : 'Close search';
@@ -155,10 +166,24 @@ class TbStrings {
     AlarmSeverity.indeterminate => isVi ? 'Chưa rõ' : 'Indeterminate',
   };
 
-  // Devices
+  // Devices, Assets, OTA & SmartFlood Config
   String get devicesTitle => isVi ? 'Thiết bị' : 'Devices';
   String get allDevices => isVi ? 'Tất cả thiết bị' : 'All devices';
   String get searchDevices => isVi ? 'Tìm thiết bị' : 'Search devices';
+  String get configSectionTitle => isVi ? 'Cấu hình' : 'Config';
+  String get telemetrySectionTitle => isVi ? 'Đo lường' : 'Telemetry';
+  String get telemetry => telemetrySectionTitle;
+  String get attributesSectionTitle => isVi ? 'Thuộc tính' : 'Attributes';
+  String get attributes => attributesSectionTitle;
+  String get relations => isVi ? 'Quan hệ' : 'Relations';
+  String get otaPackages => isVi ? 'Gói OTA' : 'OTA Packages';
+  String get firmwareSectionTitle => 'Firmware';
+  String get rpcSectionTitle => 'RPC';
+  String get historySectionTitle => isVi ? 'Lịch sử' : 'History';
+  String get infoSectionTitle => isVi ? 'Thông tin' : 'Info';
+  String get rebootDevice => isVi ? 'Khởi động lại thiết bị' : 'Reboot device';
+  String get editDeviceInfo =>
+      isVi ? 'Sửa thông tin thiết bị' : 'Edit device info';
 
   // More & Profile / Settings
   String get entitiesTitle => isVi ? 'Thực thể' : 'Entities';

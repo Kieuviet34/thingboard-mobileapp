@@ -98,6 +98,9 @@ class TbStatusBadge extends StatelessWidget {
       'MINOR' => 'NHỎ',
       'WARNING' => 'CẢNH BÁO',
       'INDETERMINATE' => 'CHƯA RÕ',
+      'ASSIGNED' => 'ĐÃ GÁN',
+      'UPLOADED' => 'ĐÃ TẢI LÊN',
+      'PENDING' => 'CHỜ TẢI',
       _ => label,
     };
   }

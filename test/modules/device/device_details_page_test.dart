@@ -64,9 +64,12 @@ class _ControlledDeviceDetailsRepo implements DeviceRepository {
   Completer<TbDeviceInfo>? completer;
   bool shouldThrow = false;
   bool shouldThrowFirmwareUpdate = false;
+  bool shouldThrowDetailsUpdate = false;
   bool forbiddenCredentials = false;
   TbDeviceInfo device;
+  List<TbDeviceProfileSummary> profiles = const [];
   final List<String?> firmwareUpdates = [];
+  final List<Map<String, Object?>> deviceDetailUpdates = [];
 
   @override
   Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
@@ -74,10 +77,10 @@ class _ControlledDeviceDetailsRepo implements DeviceRepository {
     CancelToken? cancelToken,
     bool withCounts = true,
   }) async {
-    return const PageData(
-      data: [],
-      totalPages: 0,
-      totalElements: 0,
+    return PageData(
+      data: profiles,
+      totalPages: profiles.isEmpty ? 0 : 1,
+      totalElements: profiles.length,
       hasNext: false,
     );
   }
@@ -152,6 +155,43 @@ class _ControlledDeviceDetailsRepo implements DeviceRepository {
     device = device.copyWith(
       firmwareId: firmwareId,
       clearFirmwareId: firmwareId == null,
+    );
+    return device;
+  }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async {
+    if (shouldThrowDetailsUpdate) {
+      throw const TbFailure(
+        type: TbFailureType.permissionDenied,
+        message: 'Permission denied',
+      );
+    }
+    deviceDetailUpdates.add({
+      'deviceId': deviceId,
+      'name': name,
+      'label': label,
+      'deviceProfileId': deviceProfileId,
+      'deviceProfileName': deviceProfileName,
+      'firmwareId': firmwareId,
+      'updateFirmware': updateFirmware,
+    });
+    device = device.copyWith(
+      name: name,
+      label: label ?? device.label,
+      deviceProfileId: deviceProfileId ?? device.deviceProfileId,
+      deviceProfileName: deviceProfileName ?? device.deviceProfileName,
+      type: deviceProfileName ?? device.type,
+      firmwareId: updateFirmware ? firmwareId : device.firmwareId,
+      clearFirmwareId: updateFirmware && firmwareId == null,
     );
     return device;
   }
@@ -2032,6 +2072,265 @@ void main() {
             saveRect.bottom,
             lessThanOrEqualTo(844.0 - 34.0 - DesignTokens.spacing16),
           );
+        },
+      );
+    });
+
+    group('SmartFlood Config & Edit Device Details', () {
+      Finder configScrollable() => find.descendant(
+        of: find.byKey(const Key('smartflood-config-list')),
+        matching: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+
+      void seedSmartFloodAttributes({int cfgVer = 71, int activeCfgVer = 71}) {
+        telemetryRepo.attributesByScope['SHARED_SCOPE'] = [
+          TbAttributeEntry(
+            key: 'cfg_ver',
+            value: cfgVer,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+          const TbAttributeEntry(
+            key: 'reboot_req_id',
+            value: 8,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+          const TbAttributeEntry(
+            key: 'type_name',
+            value: 'lu_quet',
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+          const TbAttributeEntry(
+            key: 'install_height_cm',
+            value: 200,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+          const TbAttributeEntry(
+            key: 'interval_emergency_s',
+            value: 60,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+          const TbAttributeEntry(
+            key: 'watch_measure_interval_s',
+            value: 120,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+          const TbAttributeEntry(
+            key: 'interval_normal_s',
+            value: 180,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+        ];
+        telemetryRepo.attributesByScope['CLIENT_SCOPE'] = [
+          TbAttributeEntry(
+            key: 'active_cfg_ver',
+            value: activeCfgVer,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.clientScope,
+          ),
+          const TbAttributeEntry(
+            key: 'active_type',
+            value: 'lu_quet',
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.clientScope,
+          ),
+          const TbAttributeEntry(
+            key: 'active_install_height_cm',
+            value: 200,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.clientScope,
+          ),
+        ];
+      }
+
+      testWidgets(
+        'renders SmartFlood Config section with sync badge, blocks invalid ordering, and saves incremented cfg_ver',
+        (WidgetTester tester) async {
+          seedSmartFloodAttributes(cfgVer: 71, activeCfgVer: 71);
+          deviceRepo.device = deviceRepo.device.copyWith(
+            deviceProfileName: 'SmartFlood',
+            type: 'SmartFlood',
+          );
+
+          await tester.pumpWidget(buildTestWidget(tester));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Config'));
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const Key('smartflood-sync-badge')),
+            findsOneWidget,
+          );
+          expect(find.text('Synced'), findsOneWidget);
+          expect(find.text('71'), findsWidgets);
+
+          // Violate ordering rule 1: interval_emergency_s (150) >= watch_measure_interval_s (120)
+          final emergencyField = find.byKey(
+            const Key('smartflood-field-interval_emergency_s'),
+          );
+          await tester.scrollUntilVisible(
+            emergencyField,
+            200,
+            scrollable: configScrollable(),
+          );
+          await tester.enterText(emergencyField, '150');
+          await tester.pumpAndSettle();
+
+          // Scroll to Save button and verify invalid save is blocked
+          final saveBtn = find.byKey(const Key('smartflood-save-config-btn'));
+          await tester.scrollUntilVisible(
+            saveBtn,
+            300,
+            scrollable: configScrollable(),
+          );
+          await tester.ensureVisible(saveBtn);
+          await tester.pumpAndSettle();
+          await tester.tap(saveBtn);
+          await tester.pumpAndSettle();
+          expect(telemetryRepo.savedAttributes, isEmpty);
+
+          // Wait for validation error SnackBar to auto-dismiss so it won't obscure Save later
+          await tester.pump(const Duration(seconds: 5));
+          await tester.pumpAndSettle();
+
+          // Scroll back to top and verify ordering error banner is visible
+          final listScrollable = tester.state<ScrollableState>(
+            configScrollable(),
+          );
+          listScrollable.position.jumpTo(0);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('smartflood-ordering-error-banner')),
+            findsOneWidget,
+          );
+
+          // Fix emergency interval back to 60 and update install_height_cm to 250
+          await tester.scrollUntilVisible(
+            emergencyField,
+            200,
+            scrollable: configScrollable(),
+          );
+          await tester.enterText(emergencyField, '60');
+          await tester.pumpAndSettle();
+
+          final heightField = find.byKey(
+            const Key('smartflood-field-install_height_cm'),
+          );
+          listScrollable.position.jumpTo(0);
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            heightField,
+            200,
+            scrollable: configScrollable(),
+          );
+          await tester.enterText(heightField, '250');
+          await tester.pumpAndSettle();
+
+          // Save valid configuration
+          await tester.scrollUntilVisible(
+            saveBtn,
+            300,
+            scrollable: configScrollable(),
+          );
+          await tester.ensureVisible(saveBtn);
+          await tester.pumpAndSettle();
+          await tester.tap(saveBtn);
+          await tester.pumpAndSettle();
+
+          expect(telemetryRepo.savedAttributes['cfg_ver'], 72);
+          expect(telemetryRepo.savedAttributes['install_height_cm'], 250);
+          expect(telemetryRepo.savedAttributes['interval_emergency_s'], 60);
+          expect(
+            telemetryRepo.savedAttributes.containsKey('reboot_req_id'),
+            isFalse,
+          );
+        },
+      );
+
+      testWidgets(
+        'Reboot device button asks confirmation and increments reboot_req_id in SHARED_SCOPE',
+        (WidgetTester tester) async {
+          seedSmartFloodAttributes(cfgVer: 71, activeCfgVer: 70);
+
+          await tester.pumpWidget(buildTestWidget(tester));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Config'));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Pending sync'), findsOneWidget);
+
+          await tester.tap(find.byKey(const Key('smartflood-reboot-btn')));
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const Key('smartflood-confirm-reboot-btn')),
+            findsOneWidget,
+          );
+          await tester.tap(
+            find.byKey(const Key('smartflood-confirm-reboot-btn')),
+          );
+          await tester.pumpAndSettle();
+
+          expect(telemetryRepo.savedAttributes['reboot_req_id'], 9);
+        },
+      );
+
+      testWidgets(
+        'Edit Device Info sheet updates Name, Label, SmartFlood profile, and Assigned firmware',
+        (WidgetTester tester) async {
+          seedSmartFloodAttributes();
+          deviceRepo.profiles = const [
+            TbDeviceProfileSummary(id: 'dp-sf', name: 'SmartFlood'),
+            TbDeviceProfileSummary(id: 'prof-hvac', name: 'Chiller Profile'),
+          ];
+
+          await tester.pumpWidget(buildTestWidget(tester));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Config'));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(const Key('smartflood-edit-device-btn')));
+          await tester.pumpAndSettle();
+
+          await tester.enterText(
+            find.byKey(const Key('edit-device-name-field')),
+            'Flood Node A01',
+          );
+          await tester.enterText(
+            find.byKey(const Key('edit-device-label-field')),
+            'Cau Giay Culvert',
+          );
+
+          // Select SmartFlood profile
+          await tester.tap(
+            find.byKey(const Key('edit-device-profile-dropdown')),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('SmartFlood').last);
+          await tester.pumpAndSettle();
+
+          // Save device details
+          await tester.tap(find.byKey(const Key('save-device-details-btn')));
+          await tester.pumpAndSettle();
+
+          expect(deviceRepo.deviceDetailUpdates, hasLength(1));
+          final saved = deviceRepo.deviceDetailUpdates.single;
+          expect(saved['name'], 'Flood Node A01');
+          expect(saved['label'], 'Cau Giay Culvert');
+          expect(saved['deviceProfileName'], 'SmartFlood');
+          expect(saved['deviceProfileId'], 'dp-sf');
+          expect(saved['updateFirmware'], isTrue);
         },
       );
     });

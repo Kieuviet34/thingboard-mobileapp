@@ -120,6 +120,19 @@ class _ControlledDeviceRepo implements DeviceRepository {
   }) async {
     throw UnimplementedError();
   }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async {
+    throw UnimplementedError();
+  }
 }
 
 void main() {
@@ -380,6 +393,29 @@ void main() {
           isTrue,
         );
         expect(find.textContaining('DEVICE_LIST_PAGE:'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'navigates to device list with search enabled on quick-search pill tap (>=48dp)',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        final pill = find.byKey(const Key('devices-main-quick-search'));
+        expect(pill, findsOneWidget);
+        expect(tester.getSize(pill).height, greaterThanOrEqualTo(48.0));
+
+        await tester.tap(pill);
+        await tester.pumpAndSettle();
+
+        expect(
+          pushedRoutes.any(
+            (r) =>
+                r.contains(AppRoutes.deviceList) && r.contains('search=true'),
+          ),
+          isTrue,
+        );
       },
     );
 

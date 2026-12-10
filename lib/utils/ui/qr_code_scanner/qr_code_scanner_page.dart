@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
@@ -77,6 +78,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
   Future<void> handleScannedPayload(String rawCode) async {
     final trimmed = rawCode.trim();
     if (_processing || trimmed.isEmpty) return;
+    final l10n = context.l10n;
 
     setState(() {
       _processing = true;
@@ -97,7 +99,10 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
             .claimDevice(claimTarget.$1, secretKey: claimTarget.$2);
         if (!mounted) return;
         setState(() {
-          _statusMessage = 'Device claimed (${result.response})';
+          _statusMessage = l10n.tr(
+            'Đã nhận thiết bị (${result.response})',
+            'Device claimed (${result.response})',
+          );
           _isError = false;
         });
         return;
@@ -160,6 +165,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -167,7 +173,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: 'Close scanner',
+          tooltip: l10n.tr('Đóng trình quét', 'Close scanner'),
           constraints: const BoxConstraints(
             minWidth: DesignTokens.minTouchTarget,
             minHeight: DesignTokens.minTouchTarget,
@@ -182,10 +188,12 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
             }
           },
         ),
-        title: const Text('Scan QR code'),
+        title: Text(l10n.tr('Quét mã QR', 'Scan QR code')),
         actions: [
           IconButton(
-            tooltip: _torchOn ? 'Turn off torch' : 'Turn on torch',
+            tooltip: _torchOn
+                ? l10n.tr('Tắt đèn flash', 'Turn off torch')
+                : l10n.tr('Bật đèn flash', 'Turn on torch'),
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,
@@ -244,7 +252,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                                 TbIconKind.qrFrame,
                                 size: 64,
                                 color: scheme.primary,
-                                semanticLabel: 'QR frame',
+                                semanticLabel: l10n.tr('Khung QR', 'QR frame'),
                               ),
                             ),
                           ),
@@ -265,7 +273,10 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                     ),
                     const SizedBox(height: DesignTokens.spacing16),
                     Text(
-                      'Align QR code to sign in or claim device',
+                      l10n.tr(
+                        'Căn chỉnh mã QR để đăng nhập hoặc nhận thiết bị',
+                        'Align QR code to sign in or claim device',
+                      ),
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -312,13 +323,18 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                                     handleScannedPayload(text);
                                   } else {
                                     setState(() {
-                                      _statusMessage = 'Clipboard is empty';
+                                      _statusMessage = l10n.tr(
+                                        'Bộ nhớ tạm trống',
+                                        'Clipboard is empty',
+                                      );
                                       _isError = true;
                                     });
                                   }
                                 },
                           icon: const Icon(Icons.paste_rounded, size: 16),
-                          label: const Text('Paste link / code'),
+                          label: Text(
+                            l10n.tr('Dán liên kết / mã', 'Paste link / code'),
+                          ),
                         ),
                         FilledButton.tonalIcon(
                           key: const Key('qr-simulate-login-button'),
@@ -332,7 +348,12 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                             size: DesignTokens.iconSmall,
                             color: scheme.onSecondaryContainer,
                           ),
-                          label: const Text('Simulate QR login'),
+                          label: Text(
+                            l10n.tr(
+                              'Mô phỏng đăng nhập QR',
+                              'Simulate QR login',
+                            ),
+                          ),
                         ),
                         OutlinedButton.icon(
                           key: const Key('qr-simulate-claim-button'),
@@ -346,7 +367,9 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                             size: DesignTokens.iconSmall,
                             color: scheme.primary,
                           ),
-                          label: const Text('Claim demo device'),
+                          label: Text(
+                            l10n.tr('Nhận thiết bị mẫu', 'Claim demo device'),
+                          ),
                         ),
                       ],
                     ),

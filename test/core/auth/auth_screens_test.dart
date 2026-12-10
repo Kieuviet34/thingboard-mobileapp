@@ -220,7 +220,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(TwoFactorAuthPage), findsOneWidget);
-        expect(find.text('Enter verification code'), findsOneWidget);
+        expect(find.text('Nhập mã xác thực'), findsOneWidget);
 
         await tester.enterText(
           find.byKey(const Key('two-fa-code-input')),
@@ -269,7 +269,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(MfaSetupPage), findsOneWidget);
-        expect(find.text('2FA setup required'), findsOneWidget);
+        expect(find.text('Yêu cầu thiết lập 2FA'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('mfa-setup-cancel-button')));
         await tester.pumpAndSettle();
@@ -278,7 +278,7 @@ void main() {
           container.read(authProvider).valueOrNull,
           isA<AuthUnauthenticated>(),
         );
-        expect(find.text('Login to your account'), findsOneWidget);
+        expect(find.text('Đăng nhập vào tài khoản'), findsOneWidget);
 
         await tester.pumpWidget(const SizedBox.shrink());
         container.dispose();

@@ -1,6 +1,7 @@
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 
 /// Material 3 app bar with accessible `>=48dp` back control and optional progress bar.
@@ -60,7 +61,7 @@ class TbAppBar extends StatelessWidget implements PreferredSizeWidget {
     final router = GoRouter.maybeOf(context);
     if (canGoBack && router != null && router.canPop()) {
       return IconButton(
-        tooltip: 'Back',
+        tooltip: context.l10n.tr('Quay lại', 'Back'),
         constraints: const BoxConstraints(
           minWidth: DesignTokens.minTouchTarget,
           minHeight: DesignTokens.minTouchTarget,

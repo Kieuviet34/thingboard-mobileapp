@@ -166,6 +166,17 @@ class _FleetDeviceRepo implements DeviceRepository {
     String deviceId, {
     String? firmwareId,
   }) async => getDeviceInfo(deviceId);
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async => getDeviceInfo(deviceId);
 }
 
 class _LiveConfigController extends ServerConfigController {
@@ -473,6 +484,28 @@ void main() {
           find.byType(MarkerLayer),
         );
         expect(markerLayer.markers.length, 2);
+
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('dashboard-pin-station-1')),
+            matching: find.text('Station Cau Giay'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('dashboard-pin-station-1')),
+            matching: find.textContaining('Online'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('dashboard-pin-station-2')),
+            matching: find.text('Station My Dinh'),
+          ),
+          findsOneWidget,
+        );
 
         final tileLayer = tester.widget<TileLayer>(find.byType(TileLayer));
         expect(

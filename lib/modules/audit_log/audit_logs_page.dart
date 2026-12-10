@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/audit_log_controller.dart';
@@ -11,13 +11,14 @@ import 'package:thingsboard_democloud_app/core/models/audit_log_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_list_row.dart';
-import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_motion.dart';
+import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
@@ -91,11 +92,12 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
   }
 
   void _openDetailsSheet(BuildContext context, TbAuditLog log) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final jsonStr = log.actionData.isNotEmpty
         ? const JsonEncoder.withIndent('  ').convert(log.actionData)
-        : 'No extra payload recorded';
+        : l10n.tr('Không có dữ liệu bổ sung', 'No extra payload recorded');
 
     showModalBottomSheet<void>(
       context: context,
@@ -140,7 +142,7 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                       children: [
                         Expanded(
                           child: Text(
-                            'Audit Log Details',
+                            l10n.tr('Chi tiết nhật ký', 'Audit Log Details'),
                             style: textTheme.titleMedium?.copyWith(
                               color: scheme.onSurface,
                               fontWeight: FontWeight.w600,
@@ -148,7 +150,7 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Close',
+                          tooltip: l10n.close,
                           constraints: const BoxConstraints(
                             minWidth: DesignTokens.minTouchTarget,
                             minHeight: DesignTokens.minTouchTarget,
@@ -174,21 +176,25 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           TbSectionCard(
-                            title: 'Details',
-                            trailing: _statusBadge(log.isSuccess),
+                            title: l10n.tr('Chi tiết', 'Details'),
+                            trailing: _statusBadge(log.isSuccess, l10n),
                             child: Column(
                               children: [
                                 TbKvRow(
-                                  label: 'Entity',
+                                  label: l10n.tr('Thực thể', 'Entity'),
                                   value:
                                       '${log.entityName} (${log.entityType.wireValue})',
                                 ),
-                                TbKvRow(label: 'Action', value: log.actionType),
                                 TbKvRow(
-                                  label: 'User',
+                                  label: l10n.tr('Hành động', 'Action'),
+                                  value: log.actionType,
+                                ),
+                                TbKvRow(
+                                  label: l10n.tr('Người dùng', 'User'),
                                   value: log.userName.isNotEmpty
                                       ? log.userName
-                                      : (log.userId ?? 'System'),
+                                      : (log.userId ??
+                                            l10n.tr('Hệ thống', 'System')),
                                 ),
                               ],
                             ),
@@ -198,7 +204,7 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                               log.failureDetails!.isNotEmpty) ...[
                             const SizedBox(height: DesignTokens.spacing8),
                             Text(
-                              'Failure Details',
+                              l10n.tr('Chi tiết lỗi', 'Failure Details'),
                               style: textTheme.labelMedium?.copyWith(
                                 color: scheme.error,
                                 fontWeight: FontWeight.w600,
@@ -222,7 +228,10 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                           ],
                           const SizedBox(height: DesignTokens.spacing8),
                           Text(
-                            'Action Payload (JSON)',
+                            l10n.tr(
+                              'Dữ liệu hành động (JSON)',
+                              'Action Payload (JSON)',
+                            ),
                             style: textTheme.labelMedium?.copyWith(
                               color: scheme.onSurfaceVariant,
                               fontWeight: FontWeight.w600,
@@ -258,14 +267,15 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final auditLogsAsync = ref.watch(auditLogsListProvider(_query));
 
     final appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search audit logs...',
+            searchHint: l10n.tr('Tìm nhật ký...', 'Search audit logs...'),
             onSearch: _handleSearch,
             leading: IconButton(
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -276,10 +286,10 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
           )
         : TbAppBar(
             canGoBack: true,
-            title: const Text('Audit Logs'),
+            title: Text(l10n.auditLogsTitle),
             actions: [
               IconButton(
-                tooltip: 'Search audit logs',
+                tooltip: l10n.tr('Tìm nhật ký', 'Search audit logs'),
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -312,7 +322,7 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                     spacing: DesignTokens.spacing8,
                     children: [
                       FilterChip(
-                        label: const Text('All Actions'),
+                        label: Text(l10n.tr('Tất cả hành động', 'All Actions')),
                         selected: _selectedAction == null,
                         onSelected: (_) =>
                             setState(() => _selectedAction = null),
@@ -336,12 +346,18 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                       return TbEmptyState(
                         icon: TbIconKind.auditLog,
                         title: is403
-                            ? 'Access Restricted'
-                            : 'Failed to load audit logs',
+                            ? l10n.accessRestricted
+                            : l10n.tr(
+                                'Không tải được nhật ký',
+                                'Failed to load audit logs',
+                              ),
                         subtitle: is403
-                            ? 'You do not have permission to view audit logs.'
+                            ? l10n.tr(
+                                'Bạn không có quyền xem nhật ký kiểm tra.',
+                                'You do not have permission to view audit logs.',
+                              )
                             : (failure?.message ?? error.toString()),
-                        actionLabel: is403 ? null : 'Retry',
+                        actionLabel: is403 ? null : l10n.retry,
                         onAction: is403
                             ? null
                             : () => ref
@@ -366,12 +382,26 @@ class _AuditLogsPageState extends ConsumerState<AuditLogsPage> {
                         return TbEmptyState(
                           icon: TbIconKind.auditLog,
                           title: isFiltered
-                              ? 'No matching activity'
-                              : 'No audit logs recorded',
+                              ? l10n.tr(
+                                  'Không có hoạt động phù hợp',
+                                  'No matching activity',
+                                )
+                              : l10n.tr(
+                                  'Chưa có nhật ký kiểm tra',
+                                  'No audit logs recorded',
+                                ),
                           subtitle: isFiltered
-                              ? 'Try clearing the search or action filter.'
-                              : 'System and user events will appear here.',
-                          actionLabel: isFiltered ? 'Clear filters' : 'Refresh',
+                              ? l10n.tr(
+                                  'Thử xóa từ khóa hoặc bộ lọc hành động.',
+                                  'Try clearing the search or action filter.',
+                                )
+                              : l10n.tr(
+                                  'Các sự kiện hệ thống và người dùng sẽ hiển thị tại đây.',
+                                  'System and user events will appear here.',
+                                ),
+                          actionLabel: isFiltered
+                              ? l10n.clearFilters
+                              : l10n.refresh,
                           onAction: isFiltered
                               ? () => setState(() {
                                   _searchQuery = null;
@@ -467,6 +497,7 @@ class _AuditSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final status = TbStatusColors.of(context);
     final textTheme = Theme.of(context).textTheme;
@@ -532,14 +563,14 @@ class _AuditSummary extends StatelessWidget {
           stat(
             const Key('audit-summary-success'),
             success,
-            'ok',
+            l10n.tr('thành công', 'ok'),
             status.clearedContainer,
             status.onClearedContainer,
           ),
           stat(
             const Key('audit-summary-failed'),
             failed,
-            'failed',
+            l10n.tr('lỗi', 'failed'),
             status.criticalContainer,
             status.onCriticalContainer,
           ),
@@ -549,13 +580,16 @@ class _AuditSummary extends StatelessWidget {
   }
 }
 
-TbStatusBadge _statusBadge(bool success, {Key? key}) => TbStatusBadge(
-  key: key,
-  label: success ? 'SUCCESS' : 'FAILED',
-  icon: success ? TbIconKind.statusCleared : TbIconKind.severityCritical,
-  tone: success ? TbStatusTone.cleared : TbStatusTone.critical,
-  compact: true,
-);
+TbStatusBadge _statusBadge(bool success, TbStrings l10n, {Key? key}) =>
+    TbStatusBadge(
+      key: key,
+      label: success
+          ? l10n.tr('THÀNH CÔNG', 'SUCCESS')
+          : l10n.tr('THẤT BẠI', 'FAILED'),
+      icon: success ? TbIconKind.statusCleared : TbIconKind.severityCritical,
+      tone: success ? TbStatusTone.cleared : TbStatusTone.critical,
+      compact: true,
+    );
 
 class _AuditLogRow extends StatelessWidget {
   const _AuditLogRow({required this.log, required this.onTap});
@@ -565,6 +599,7 @@ class _AuditLogRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final status = TbStatusColors.of(context);
     final (tileBg, tileFg) = log.isSuccess
@@ -593,7 +628,10 @@ class _AuditLogRow extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Audit log ${log.actionType} on ${log.entityName}',
+      label: l10n.tr(
+        'Nhật ký ${log.actionType} trên ${log.entityName}',
+        'Audit log ${log.actionType} on ${log.entityName}',
+      ),
       child: Material(
         color: scheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
@@ -624,6 +662,7 @@ class _AuditLogRow extends StatelessWidget {
             ),
             trailing: _statusBadge(
               log.isSuccess,
+              l10n,
               key: ValueKey('audit-status-${log.id}'),
             ),
           ),

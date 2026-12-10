@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
@@ -16,6 +17,7 @@ class AlarmSummaryStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final colors = TbStatusColors.of(context);
@@ -35,7 +37,7 @@ class AlarmSummaryStrip extends StatelessWidget {
             kind: TbIcons.kindForSeverity(s),
             tone: AlarmTone.of(colors, s),
             count: counts[s]!,
-            label: s.label,
+            label: l10n.severityChipLabel(s),
           ),
       if (clearedCount > 0)
         _CountChip(
@@ -43,7 +45,7 @@ class AlarmSummaryStrip extends StatelessWidget {
           kind: TbIconKind.statusCleared,
           tone: AlarmTone.forCleared(colors),
           count: clearedCount,
-          label: 'Cleared',
+          label: l10n.tr('Đã xóa', 'Cleared'),
         ),
     ];
 
@@ -70,7 +72,10 @@ class AlarmSummaryStrip extends StatelessWidget {
           children: [
             Semantics(
               container: true,
-              label: '${active.length} active alarms',
+              label: l10n.tr(
+                '${active.length} cảnh báo đang hoạt động',
+                '${active.length} active alarms',
+              ),
               excludeSemantics: true,
               child: Row(
                 mainAxisSize: MainAxisSize.min,

@@ -567,8 +567,11 @@ class TbWebSocketService {
     _heartbeatTimer = null;
     _stabilityTimer?.cancel();
     _stabilityTimer = null;
-    await _socketSub?.cancel();
+    final sub = _socketSub;
     _socketSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel().catchError((_) {}));
+    }
     final ch = _channel;
     _channel = null;
     if (ch != null) {

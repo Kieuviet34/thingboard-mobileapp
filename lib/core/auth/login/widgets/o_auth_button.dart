@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 
 class OAuthButton extends StatelessWidget {
@@ -17,12 +18,14 @@ class OAuthButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final textTheme = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
 
     return Semantics(
       button: true,
-      label: semanticLabel ?? title ?? 'OAuth sign in',
+      label:
+          semanticLabel ?? title ?? l10n.tr('Đăng nhập OAuth', 'OAuth sign in'),
       child: OutlinedButton(
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(

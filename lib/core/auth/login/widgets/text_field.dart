@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:reactive_forms/reactive_forms.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 
 class TbValidationMessages {
@@ -45,6 +46,7 @@ class TbTextField extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final form = ReactiveForm.of(context) as FormControlCollection?;
     final node = useFocusNode();
     final formControl = form?.control(formControlName);
@@ -110,21 +112,34 @@ class TbTextField extends HookWidget {
       autofillHints: autoFillHints,
       formControlName: formControlName,
       validationMessages: {
-        ValidationMessage.required: (error) => '$label is required.',
-        ValidationMessage.email: (error) => 'Invalid email format.',
-        ValidationMessage.mustMatch: (error) => 'Fields must match',
+        ValidationMessage.required: (error) =>
+            l10n.tr('Vui lòng nhập $label.', '$label is required.'),
+        ValidationMessage.email: (error) =>
+            l10n.tr('Định dạng email không hợp lệ.', 'Invalid email format.'),
+        ValidationMessage.mustMatch: (error) =>
+            l10n.tr('Các trường phải khớp nhau', 'Fields must match'),
         ValidationMessage.minLength: (error) {
           final desc = error as Map;
-          return '$label is too short, required length is ${desc['requiredLength']}';
+          return l10n.tr(
+            '$label quá ngắn, cần tối thiểu ${desc['requiredLength']} ký tự',
+            '$label is too short, required length is ${desc['requiredLength']}',
+          );
         },
         ValidationMessage.maxLength: (error) {
           final desc = error as Map;
-          return '$label is too long, required length is ${desc['requiredLength']}';
+          return l10n.tr(
+            '$label quá dài, tối đa ${desc['requiredLength']} ký tự',
+            '$label is too long, required length is ${desc['requiredLength']}',
+          );
         },
-        TbValidationMessages.tooManyRequests: (error) =>
-            'Too many requests check verification code',
-        TbValidationMessages.invalidCode: (error) =>
-            'Invalid verification code format',
+        TbValidationMessages.tooManyRequests: (error) => l10n.tr(
+          'Quá nhiều yêu cầu kiểm tra mã xác thực',
+          'Too many requests check verification code',
+        ),
+        TbValidationMessages.invalidCode: (error) => l10n.tr(
+          'Định dạng mã xác thực không hợp lệ',
+          'Invalid verification code format',
+        ),
       },
       style: textTheme.bodyLarge?.copyWith(
         color: isErrorState.value ? errorColor : scheme.onSurface,
@@ -138,8 +153,8 @@ class TbTextField extends HookWidget {
             (obscureText
                 ? IconButton(
                     tooltip: isVisible.value
-                        ? 'Hide password'
-                        : 'Show password',
+                        ? l10n.tr('Ẩn mật khẩu', 'Hide password')
+                        : l10n.tr('Hiện mật khẩu', 'Show password'),
                     constraints: const BoxConstraints(
                       minWidth: DesignTokens.minTouchTarget,
                       minHeight: DesignTokens.minTouchTarget,

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/customer_controller.dart';
@@ -9,6 +9,7 @@ import 'package:thingsboard_democloud_app/core/models/customer_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/customer/customer_details_page.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/paged_list_helpers.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_search_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
@@ -71,6 +72,7 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
     final isTwoPane = width >= DesignTokens.mediumMaxWidth;
@@ -78,10 +80,10 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
 
     final appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search customers...',
+            searchHint: l10n.tr('Tìm khách hàng...', 'Search customers...'),
             onSearch: _handleSearch,
             leading: IconButton(
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -92,10 +94,10 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
           )
         : TbAppBar(
             canGoBack: true,
-            title: const Text('Customers'),
+            title: Text(l10n.customersTitle),
             actions: [
               IconButton(
-                tooltip: 'Search customers',
+                tooltip: l10n.tr('Tìm khách hàng', 'Search customers'),
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -112,11 +114,19 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
         final is403 = failure?.type == TbFailureType.permissionDenied;
         return TbEmptyState(
           icon: TbIconKind.customerOrg,
-          title: is403 ? 'Access Restricted' : 'Failed to load customers',
+          title: is403
+              ? l10n.accessRestricted
+              : l10n.tr(
+                  'Không tải được khách hàng',
+                  'Failed to load customers',
+                ),
           subtitle: is403
-              ? 'You do not have permission to view customer organizations.'
+              ? l10n.tr(
+                  'Bạn không có quyền xem danh sách khách hàng.',
+                  'You do not have permission to view customer organizations.',
+                )
               : (failure?.message ?? error.toString()),
-          actionLabel: is403 ? null : 'Retry',
+          actionLabel: is403 ? null : l10n.retry,
           onAction: is403
               ? null
               : () => ref
@@ -141,12 +151,23 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
           return TbEmptyState(
             icon: TbIconKind.customerOrg,
             title: isFilterActive
-                ? 'No matching customers'
-                : 'No customers available',
+                ? l10n.tr(
+                    'Không có khách hàng phù hợp',
+                    'No matching customers',
+                  )
+                : l10n.tr('Chưa có khách hàng', 'No customers available'),
             subtitle: isFilterActive
-                ? 'Try adjusting your search terms.'
-                : 'Customer organizations will appear here.',
-            actionLabel: isFilterActive ? 'Clear search' : 'Refresh',
+                ? l10n.tr(
+                    'Thử thay đổi từ khóa tìm kiếm.',
+                    'Try adjusting your search terms.',
+                  )
+                : l10n.tr(
+                    'Các tổ chức khách hàng sẽ hiển thị tại đây.',
+                    'Customer organizations will appear here.',
+                  ),
+            actionLabel: isFilterActive
+                ? l10n.tr('Xóa tìm kiếm', 'Clear search')
+                : l10n.refresh,
             onAction: isFilterActive
                 ? _closeSearch
                 : () => ref
@@ -260,7 +281,10 @@ class _CustomersPageState extends ConsumerState<CustomersPage> {
                           )
                         : Center(
                             child: Text(
-                              'Select a customer to view details',
+                              l10n.tr(
+                                'Chọn khách hàng để xem chi tiết',
+                                'Select a customer to view details',
+                              ),
                               style: Theme.of(context).textTheme.bodyLarge
                                   ?.copyWith(color: scheme.onSurfaceVariant),
                             ),
@@ -294,6 +318,7 @@ class _CustomerListCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     // Sub-customers get the secondary tone, top-level customers primary.
     final (tileBg, tileFg) = customer.parentCustomerId != null
@@ -302,7 +327,10 @@ class _CustomerListCard extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Customer ${customer.title}',
+      label: l10n.tr(
+        'Khách hàng ${customer.title}',
+        'Customer ${customer.title}',
+      ),
       child: Material(
         color: isSelected
             ? scheme.primaryContainer.withValues(alpha: 0.3)

@@ -208,14 +208,14 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Login to your account'), findsOneWidget);
+        expect(find.text('Đăng nhập vào tài khoản'), findsOneWidget);
         expect(find.byKey(const Key('try-demo-mode-button')), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('try-demo-mode-button')));
         await tester.pumpAndSettle();
 
         expect(find.text('DEMO'), findsOneWidget);
-        expect(find.text('Home'), findsWidgets);
+        expect(find.text('Trang chủ'), findsWidgets);
       },
     );
 

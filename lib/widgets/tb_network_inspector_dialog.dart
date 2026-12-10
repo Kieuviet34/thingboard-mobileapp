@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_network_inspector.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
@@ -52,8 +53,15 @@ class _TbNetworkInspectorDialogState
     return Colors.amber;
   }
 
+  String _filterLabel(String filter, TbStrings l10n) => switch (filter) {
+    'ALL' => l10n.tr('TẤT CẢ', 'ALL'),
+    'ERRORS' => l10n.tr('LỖI', 'ERRORS'),
+    _ => filter,
+  };
+
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final entries = ref.watch(tbNetworkLogProvider);
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -102,13 +110,19 @@ class _TbNetworkInspectorDialogState
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Data Traffic Inspector',
+                            l10n.tr(
+                              'Kiểm tra lưu lượng dữ liệu',
+                              'Data Traffic Inspector',
+                            ),
                             style: textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                           Text(
-                            '${entries.length} captured transactions',
+                            l10n.tr(
+                              '${entries.length} giao dịch đã ghi nhận',
+                              '${entries.length} captured transactions',
+                            ),
                             style: textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
@@ -117,13 +131,13 @@ class _TbNetworkInspectorDialogState
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Clear logs',
+                      tooltip: l10n.tr('Xóa nhật ký', 'Clear logs'),
                       icon: const Icon(Icons.delete_sweep_outlined),
                       onPressed: () =>
                           ref.read(tbNetworkLogProvider.notifier).clear(),
                     ),
                     IconButton(
-                      tooltip: 'Close',
+                      tooltip: l10n.close,
                       icon: const Icon(Icons.close),
                       onPressed: () => Navigator.of(context).pop(),
                     ),
@@ -147,7 +161,7 @@ class _TbNetworkInspectorDialogState
                           padding: const EdgeInsets.only(right: 8),
                           child: FilterChip(
                             selected: _selectedFilter == filter,
-                            label: Text(filter),
+                            label: Text(_filterLabel(filter, l10n)),
                             onSelected: (selected) {
                               if (selected) {
                                 setState(() => _selectedFilter = filter);
@@ -167,8 +181,14 @@ class _TbNetworkInspectorDialogState
                     ? Center(
                         child: Text(
                           entries.isEmpty
-                              ? 'No network transactions recorded yet.\nMake requests or perform actions to inspect data.'
-                              : 'No requests matching "$_selectedFilter"',
+                              ? l10n.tr(
+                                  'Chưa có giao dịch mạng nào.\nHãy thao tác để kiểm tra dữ liệu.',
+                                  'No network transactions recorded yet.\nMake requests or perform actions to inspect data.',
+                                )
+                              : l10n.tr(
+                                  'Không có yêu cầu khớp "${_filterLabel(_selectedFilter, l10n)}"',
+                                  'No requests matching "$_selectedFilter"',
+                                ),
                           textAlign: TextAlign.center,
                           style: textTheme.bodyMedium?.copyWith(
                             color: scheme.onSurfaceVariant,
@@ -255,7 +275,10 @@ class _TbNetworkInspectorDialogState
                                                 item.statusCode != null
                                                     ? '${item.statusCode}'
                                                     : (item.isError
-                                                          ? 'ERR'
+                                                          ? l10n.tr(
+                                                              'LỖI',
+                                                              'ERR',
+                                                            )
                                                           : 'OK'),
                                                 style: textTheme.labelSmall
                                                     ?.copyWith(
@@ -330,7 +353,7 @@ class _TbNetworkInspectorDialogState
                                           ),
                                         ),
                                         child: Text(
-                                          'Error: ${item.errorMessage}',
+                                          '${l10n.tr('Lỗi', 'Error')}: ${item.errorMessage}',
                                           style: textTheme.bodySmall?.copyWith(
                                             color: scheme.onErrorContainer,
                                           ),
@@ -341,14 +364,20 @@ class _TbNetworkInspectorDialogState
 
                                     // Request Body Section
                                     _PayloadSection(
-                                      title: 'REQUEST PAYLOAD',
+                                      title: l10n.tr(
+                                        'GÓI TIN YÊU CẦU',
+                                        'REQUEST PAYLOAD',
+                                      ),
                                       content: item.prettyRequestBody,
                                     ),
                                     const SizedBox(height: 8),
 
                                     // Response Body Section
                                     _PayloadSection(
-                                      title: 'RESPONSE DATA',
+                                      title: l10n.tr(
+                                        'DỮ LIỆU PHẢN HỒI',
+                                        'RESPONSE DATA',
+                                      ),
                                       content: item.prettyResponseBody,
                                     ),
                                   ],
@@ -403,6 +432,7 @@ class _PayloadSectionState extends State<_PayloadSection> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -438,7 +468,9 @@ class _PayloadSectionState extends State<_PayloadSection> {
                   color: _copied ? scheme.primary : null,
                 ),
                 visualDensity: VisualDensity.compact,
-                tooltip: _copied ? 'Copied $title' : 'Copy $title',
+                tooltip: _copied
+                    ? l10n.tr('Đã sao chép $title', 'Copied $title')
+                    : l10n.tr('Sao chép $title', 'Copy $title'),
                 onPressed: _copy,
               ),
             ],

@@ -260,6 +260,17 @@ class _StubDeviceRepo implements DeviceRepository {
     String deviceId, {
     String? firmwareId,
   }) async => getDeviceInfo(deviceId);
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async => getDeviceInfo(deviceId);
 }
 
 class _DemoConfigController extends ServerConfigController {

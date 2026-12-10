@@ -43,13 +43,16 @@ class TbCriticalAlarmBanner extends ConsumerWidget {
 
     final originator = topAlarm.displayOriginator.isNotEmpty
         ? topAlarm.displayOriginator
-        : 'Sensor';
+        : l10n.tr('Cảm biến', 'Sensor');
     final headline = l10n.alarmAlertHeadline(originator, topAlarm.type);
 
     return Semantics(
       container: true,
       liveRegion: true,
-      label: 'Active alarm: $headline',
+      label: l10n.tr(
+        'Cảnh báo đang hoạt động: $headline',
+        'Active alarm: $headline',
+      ),
       child: Material(
         key: const Key('critical-alarm-banner'),
         color: bgColor,
@@ -141,6 +144,7 @@ class TbAlarmAuthorityIconButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final authState = ref
         .watch(alarmNotificationControllerProvider)
         .valueOrNull;
@@ -151,8 +155,11 @@ class TbAlarmAuthorityIconButton extends ConsumerWidget {
     return IconButton(
       key: const Key('alarm-authority-button'),
       tooltip: authorized
-          ? 'Alarm notifications active'
-          : 'Grant alarm notification authority',
+          ? l10n.tr('Thông báo cảnh báo đang bật', 'Alarm notifications active')
+          : l10n.tr(
+              'Cấp quyền thông báo cảnh báo',
+              'Grant alarm notification authority',
+            ),
       constraints: const BoxConstraints(
         minWidth: DesignTokens.minTouchTarget,
         minHeight: DesignTokens.minTouchTarget,
@@ -203,6 +210,7 @@ class _TbAlarmAuthoritySheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final asyncState = ref.watch(alarmNotificationControllerProvider);
     final authState = asyncState.valueOrNull;
     final scheme = Theme.of(context).colorScheme;
@@ -236,14 +244,19 @@ class _TbAlarmAuthoritySheet extends ConsumerWidget {
                   const SizedBox(width: DesignTokens.spacing12),
                   Expanded(
                     child: Text(
-                      'Alarm Notification Authority',
+                      l10n.tr(
+                        'Quyền thông báo cảnh báo',
+                        'Alarm Notification Authority',
+                      ),
                       style: textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                   TbStatusBadge(
-                    label: (osGranted && tbEnabled) ? 'ACTIVE' : 'REQUIRED',
+                    label: (osGranted && tbEnabled)
+                        ? l10n.tr('HOẠT ĐỘNG', 'ACTIVE')
+                        : l10n.tr('CẦN CẤP', 'REQUIRED'),
                     icon: (osGranted && tbEnabled)
                         ? TbIconKind.livePulse
                         : TbIconKind.severityWarning,
@@ -272,12 +285,21 @@ class _TbAlarmAuthoritySheet extends ConsumerWidget {
                             : Icons.security_update_warning_outlined,
                         color: scheme.primary,
                       ),
-                      title: const Text('Device System Alerts'),
+                      title: Text(
+                        l10n.tr(
+                          'Cảnh báo hệ thống thiết bị',
+                          'Device System Alerts',
+                        ),
+                      ),
                       subtitle: Text(
-                        osGranted ? 'Authorized' : 'Permission required',
+                        osGranted
+                            ? l10n.tr('Đã cấp quyền', 'Authorized')
+                            : l10n.tr('Cần cấp quyền', 'Permission required'),
                       ),
                       trailing: TbStatusBadge(
-                        label: osGranted ? 'GRANTED' : 'OFF',
+                        label: osGranted
+                            ? l10n.tr('ĐÃ CẤP', 'GRANTED')
+                            : l10n.tr('TẮT', 'OFF'),
                         icon: osGranted
                             ? TbIconKind.statusCleared
                             : TbIconKind.offlineNode,
@@ -294,8 +316,18 @@ class _TbAlarmAuthoritySheet extends ConsumerWidget {
                         Icons.cloud_sync_outlined,
                         color: scheme.primary,
                       ),
-                      title: const Text('ThingsBoard Alarm Delivery'),
-                      subtitle: Text('Unacknowledged active: $activeCount'),
+                      title: Text(
+                        l10n.tr(
+                          'Gửi cảnh báo ThingsBoard',
+                          'ThingsBoard Alarm Delivery',
+                        ),
+                      ),
+                      subtitle: Text(
+                        l10n.tr(
+                          'Đang hoạt động chưa xác nhận: $activeCount',
+                          'Unacknowledged active: $activeCount',
+                        ),
+                      ),
                       value: tbEnabled,
                       onChanged: isUpdating
                           ? null
@@ -331,8 +363,14 @@ class _TbAlarmAuthoritySheet extends ConsumerWidget {
                             SnackBar(
                               content: Text(
                                 ok
-                                    ? 'Alarm notification authority granted'
-                                    : 'System notification permission not granted',
+                                    ? l10n.tr(
+                                        'Đã cấp quyền thông báo cảnh báo',
+                                        'Alarm notification authority granted',
+                                      )
+                                    : l10n.tr(
+                                        'Chưa được cấp quyền thông báo hệ thống',
+                                        'System notification permission not granted',
+                                      ),
                               ),
                             ),
                           );
@@ -343,8 +381,14 @@ class _TbAlarmAuthoritySheet extends ConsumerWidget {
                   icon: const Icon(Icons.notifications_active_outlined),
                   label: Text(
                     (osGranted && tbEnabled)
-                        ? 'Re-verify Alarm Authority'
-                        : 'Grant Alarm Authority',
+                        ? l10n.tr(
+                            'Kiểm tra lại quyền cảnh báo',
+                            'Re-verify Alarm Authority',
+                          )
+                        : l10n.tr(
+                            'Cấp quyền cảnh báo',
+                            'Grant Alarm Authority',
+                          ),
                   ),
                 ),
               ),

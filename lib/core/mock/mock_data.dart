@@ -254,7 +254,7 @@ class MockUserProfile {
     this.lastName = 'Doe',
     this.authority = 'Tenant Administrator',
     this.phone = '+1 415 555 0199',
-    this.language = 'English (US)',
+    this.language = 'Tiếng Việt',
     this.unitSystem = 'Metric',
     this.homeDashboardTitle = 'Smart Office Monitoring',
     this.hideHomeDashboardToolbar = true,
@@ -353,17 +353,21 @@ final dashboardsProvider = Provider<List<MockDashboard>>((ref) {
     ),
     MockDashboard(
       id: 'dash-4',
-      title: 'Water Quality & Pumps',
-      description: 'Water level, rising rate, rainfall, and flow rate sensors',
+      title: 'SmartFlood Monitoring',
+      description:
+          'SmartFlood water level, rate of rise, distance, and sensor diagnostics',
       metrics: {
-        'waterLevel': '74 cm',
-        'risingRate': '18 cm/h',
-        'rainfall': '42 mm',
-        'flowRate': '1.2 m/s',
-        'batteryLevel': '84 %',
-        'rssi': '-61 dBm',
-        'current_fw_version': '1.4',
-        'fw_state': 'UPDATED',
+        'water_level_cm': '59',
+        'water_level_pct': '29',
+        'water_distance_cm': '141',
+        'rate_of_rise_cm_per_min': '0.0',
+        'report_type': 'periodic',
+        'temperature_c': '27.6',
+        'battery_pct': '100',
+        'battery_mv': '3289',
+        'rssi_dbm': '-61',
+        'current_fw_title': 'Test',
+        'current_fw_version': '1.9',
       },
     ),
     MockDashboard(
@@ -446,7 +450,7 @@ class AlarmsStateNotifier extends StateNotifier<List<MockAlarm>> {
         MockAlarm(
           id: 'alarm-3',
           type: 'Communication Timeout',
-          originatorName: 'Water-Pump-Station-2',
+          originatorName: 'SmartFlood-Station-02',
           severity: AlarmSeverityType.warning,
           isActive: true,
           isAcknowledged: false,
@@ -567,7 +571,7 @@ final deviceProfilesProvider = Provider<List<MockDeviceProfile>>((ref) {
     (id: 'dp-1', name: 'Thermostat'),
     (id: 'dp-2', name: 'Energy Meter'),
     (id: 'dp-3', name: 'GPS Tracker'),
-    (id: 'dp-4', name: 'Water Sensor'),
+    (id: 'dp-4', name: 'SmartFlood'),
   ];
   return [
     for (final def in profileDefs)
@@ -677,42 +681,60 @@ final devicesProvider = Provider<List<MockDevice>>((ref) {
     ),
     MockDevice(
       id: 'dev-6',
-      name: 'Water-Pump-Station-2',
+      name: 'SmartFlood-Station-02',
       label: 'North Reservoir Intake',
-      type: 'Water Sensor',
+      type: 'SmartFlood',
       active: false,
       createdTime: DateTime(2026, 8, 19),
       customerName: 'City Water Works',
       firmwareId: 'ota-fw-5',
       telemetry: {
-        'waterLevel': '54 cm',
-        'risingRate': '12 cm/h',
-        'rainfall': '28 mm',
-        'flowRate': '0.9 m/s',
-        'batteryLevel': '64 %',
-        'rssi': '-84 dBm',
-        'current_fw_version': '1.4',
-        'fw_state': 'UPDATED',
+        'battery_mv': '3289',
+        'battery_pct': '100',
+        'current_fw_title': 'Test',
+        'current_fw_version': '1.9',
+        'error_1_count': '0',
+        'error_2_count': '0',
+        'error_3_count': '0',
+        'error_4_count': '0',
+        'has_outlier': '0',
+        'rate_of_rise_cm_per_min': '0.0',
+        'report_type': 'periodic',
+        'rssi_dbm': '-61',
+        'temperature_c': '27.6',
+        'valid_count': '5',
+        'water_distance_cm': '141',
+        'water_level_cm': '59',
+        'water_level_pct': '29',
       },
     ),
     MockDevice(
       id: 'dev-7',
       name: 'Flood-Sensor-Underpass-01',
       label: 'Trung Hoa Underpass',
-      type: 'Water Sensor',
+      type: 'SmartFlood',
       active: true,
       createdTime: DateTime(2026, 11, 2),
       customerName: 'City Water Works',
       firmwareId: 'ota-fw-5',
       telemetry: {
-        'waterLevel': '74 cm',
-        'risingRate': '18 cm/h',
-        'rainfall': '42 mm',
-        'flowRate': '1.2 m/s',
-        'batteryLevel': '84 %',
-        'rssi': '-61 dBm',
-        'current_fw_version': '1.4',
-        'fw_state': 'UPDATED',
+        'battery_mv': '3289',
+        'battery_pct': '100',
+        'current_fw_title': 'Test',
+        'current_fw_version': '1.9',
+        'error_1_count': '0',
+        'error_2_count': '0',
+        'error_3_count': '0',
+        'error_4_count': '0',
+        'has_outlier': '0',
+        'rate_of_rise_cm_per_min': '2.4',
+        'report_type': 'event',
+        'rssi_dbm': '-61',
+        'temperature_c': '27.6',
+        'valid_count': '5',
+        'water_distance_cm': '16',
+        'water_level_cm': '184',
+        'water_level_pct': '92',
       },
     ),
   ];
@@ -816,7 +838,7 @@ final auditLogsProvider = Provider<List<MockAuditLog>>((ref) {
   return [
     MockAuditLog(
       id: 'log-1',
-      entityName: 'Thermostat-Floor-3',
+      entityName: 'Flood-Sensor-Underpass-01',
       entityType: 'Device',
       actionType: 'ATTRIBUTES_UPDATED',
       isSuccess: true,
@@ -824,9 +846,10 @@ final auditLogsProvider = Provider<List<MockAuditLog>>((ref) {
       actionData: {
         'scope': 'SHARED_SCOPE',
         'attributes': {
-          'targetTemp': 21.0,
-          'fanMode': 'AUTO',
-          'updatedBy': 'tenant@thingsboard.org',
+          'cfg_ver': 71,
+          'install_height_cm': 200,
+          'threshold_pct': 90,
+          'type_name': 'lu_quet',
         },
       },
     ),
@@ -845,28 +868,28 @@ final auditLogsProvider = Provider<List<MockAuditLog>>((ref) {
     ),
     MockAuditLog(
       id: 'log-3',
-      entityName: 'Water-Pump-Station-2',
+      entityName: 'SmartFlood-Station-02',
       entityType: 'Device',
       actionType: 'RPC_CALL',
       isSuccess: false,
       createdTime: DateTime(2026, 11, 16, 19, 32),
       actionData: {
-        'method': 'setPumpState',
-        'params': {'enabled': true, 'rpm': 1800},
+        'method': 'getStatus',
+        'params': {'verbose': true},
       },
       failureDetails:
-          'TimeoutException: Device Water-Pump-Station-2 did not respond within 5000ms.',
+          'TimeoutException: Device SmartFlood-Station-02 did not respond within 5000ms.',
     ),
     MockAuditLog(
       id: 'log-4',
-      entityName: 'Smart Office Monitoring',
+      entityName: 'SmartFlood Monitoring',
       entityType: 'Dashboard',
       actionType: 'UPDATED',
       isSuccess: true,
       createdTime: DateTime(2026, 11, 15, 10, 20),
       actionData: {
-        'dashboardId': 'dash-1',
-        'title': 'Smart Office Monitoring',
+        'dashboardId': 'dash-4',
+        'title': 'SmartFlood Monitoring',
         'widgetsCount': 12,
       },
     ),
@@ -898,7 +921,7 @@ class NotificationsStateNotifier
         ),
         MockNotificationItem(
           id: 'notif-3',
-          subject: 'Device Disconnected: Water-Pump-Station-2',
+          subject: 'Device Disconnected: SmartFlood-Station-02',
           text: 'Telemetry heartbeat timeout detected on North Reservoir.',
           createdTime: DateTime.now().subtract(const Duration(hours: 18)),
           isRead: true,
@@ -1011,7 +1034,7 @@ final List<TbEntityRelationInfo> demoEntityRelations = [
     to: EntityId(entityType: EntityType.device, id: 'dev-6'),
     type: 'Contains',
     fromName: 'Reservoir Pumping Zone 1',
-    toName: 'Water-Pump-Station-2',
+    toName: 'SmartFlood-Station-02',
   ),
   const TbEntityRelationInfo(
     from: EntityId(entityType: EntityType.asset, id: 'asset-4'),
@@ -1019,6 +1042,258 @@ final List<TbEntityRelationInfo> demoEntityRelations = [
     type: 'Contains',
     fromName: 'Reservoir Pumping Zone 1',
     toName: 'Flood-Sensor-Underpass-01',
+  ),
+];
+
+const List<TbAttributeEntry> _smartFloodSharedAttributes = [
+  TbAttributeEntry(
+    key: 'cfg_ver',
+    value: 71,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'install_height_cm',
+    value: 200,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'interval_emergency_s',
+    value: 60,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'watch_measure_interval_s',
+    value: 120,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'interval_normal_s',
+    value: 180,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'log_interval_watch_s',
+    value: 60,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'log_interval_s',
+    value: 90,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'upload_interval_s',
+    value: 900,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'reboot_req_id',
+    value: 8,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'sample_count',
+    value: 5,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'threshold_pct',
+    value: 90,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'threshold_rate',
+    value: 2,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'type_name',
+    value: 'lu_quet',
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'watch_calm_count',
+    value: 1,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'watch_enter_pct_of_threshold',
+    value: 100,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'watch_exit_pct_of_threshold',
+    value: 100,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'watch_rise_enter_pct',
+    value: 100,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'watch_rise_stay_pct',
+    value: 5,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'net_backoff_1_s',
+    value: 900,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'net_backoff_2_s',
+    value: 3600,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+  TbAttributeEntry(
+    key: 'net_backoff_max_s',
+    value: 10800,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.sharedScope,
+  ),
+];
+
+const List<TbAttributeEntry> _smartFloodClientAttributes = [
+  TbAttributeEntry(
+    key: 'active_cfg_ver',
+    value: 71,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_install_height_cm',
+    value: 200,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_interval_emergency_s',
+    value: 60,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_watch_measure_interval_s',
+    value: 120,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_interval_normal_s',
+    value: 180,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_log_interval_watch_s',
+    value: 60,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_log_interval_s',
+    value: 90,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_upload_interval_s',
+    value: 900,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_sample_count',
+    value: 5,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_threshold_pct',
+    value: 90,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_threshold_rate',
+    value: 2,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_type',
+    value: 'lu_quet',
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_watch_calm_count',
+    value: 1,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_watch_enter_pct_of_threshold',
+    value: 100,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_watch_exit_pct_of_threshold',
+    value: 100,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_watch_rise_enter_pct',
+    value: 100,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_watch_rise_stay_pct',
+    value: 5,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_net_backoff_1_s',
+    value: 900,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_net_backoff_2_s',
+    value: 3600,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
+  ),
+  TbAttributeEntry(
+    key: 'active_net_backoff_max_s',
+    value: 10800,
+    lastUpdateTs: 1731840000000,
+    scope: TbAttributeScope.clientScope,
   ),
 ];
 
@@ -1167,19 +1442,9 @@ demoDeviceAttributes = {
         lastUpdateTs: 1731840000000,
         scope: TbAttributeScope.serverScope,
       ),
-      TbAttributeEntry(
-        key: 'watchThreshold',
-        value: 20,
-        lastUpdateTs: 1731840000000,
-        scope: TbAttributeScope.serverScope,
-      ),
-      TbAttributeEntry(
-        key: 'dangerThreshold',
-        value: 40,
-        lastUpdateTs: 1731840000000,
-        scope: TbAttributeScope.serverScope,
-      ),
     ],
+    TbAttributeScope.sharedScope: _smartFloodSharedAttributes,
+    TbAttributeScope.clientScope: _smartFloodClientAttributes,
   },
   'dev-7': {
     TbAttributeScope.serverScope: const [
@@ -1201,19 +1466,9 @@ demoDeviceAttributes = {
         lastUpdateTs: 1731840000000,
         scope: TbAttributeScope.serverScope,
       ),
-      TbAttributeEntry(
-        key: 'watchThreshold',
-        value: 20,
-        lastUpdateTs: 1731840000000,
-        scope: TbAttributeScope.serverScope,
-      ),
-      TbAttributeEntry(
-        key: 'dangerThreshold',
-        value: 40,
-        lastUpdateTs: 1731840000000,
-        scope: TbAttributeScope.serverScope,
-      ),
     ],
+    TbAttributeScope.sharedScope: _smartFloodSharedAttributes,
+    TbAttributeScope.clientScope: _smartFloodClientAttributes,
   },
 };
 
@@ -1239,8 +1494,8 @@ final Map<String, List<TbPersistentRpc>> demoPersistentRpcs = {
       createdTime: DateTime(2026, 11, 16, 19, 32).millisecondsSinceEpoch,
       status: RpcStatus.timeout,
       request: const {
-        'method': 'setPumpState',
-        'params': {'enabled': true, 'rpm': 1800},
+        'method': 'getStatus',
+        'params': {'verbose': true},
       },
     ),
   ],
@@ -1319,18 +1574,38 @@ final List<TbOtaPackageInfo> demoOtaPackages = [
   TbOtaPackageInfo(
     id: 'ota-fw-5',
     type: OtaPackageType.firmware,
-    title: 'HydroNode',
-    version: '1.4',
-    tag: 'HydroNode 1.4',
+    title: 'Test',
+    version: '1.9',
+    tag: 'Test 1.9',
     deviceProfileId: 'dp-4',
-    createdTime: DateTime(2026, 11, 8, 8, 20).millisecondsSinceEpoch,
+    createdTime: DateTime(2026, 11, 18, 8, 20).millisecondsSinceEpoch,
     hasData: true,
-    fileName: 'water-node-1.4.bin',
+    fileName: 'smartflood-1.9.bin',
     contentType: 'application/octet-stream',
     checksumAlgorithm: 'SHA256',
     checksum:
         '1b68e4209c71d53f82a04b69e1c73d84f2905a16c3e8b740d912f56a3c84e702',
     dataSize: 88320,
+    additionalInfo: const {
+      'description': 'SmartFlood firmware v1.9 (WATCH & EMERGENCY mode).',
+    },
+  ),
+  TbOtaPackageInfo(
+    id: 'ota-fw-6',
+    type: OtaPackageType.firmware,
+    title: 'Test',
+    version: '1.8',
+    tag: 'Test 1.8',
+    deviceProfileId: 'dp-4',
+    createdTime: DateTime(2026, 11, 2, 10, 0).millisecondsSinceEpoch,
+    hasData: true,
+    fileName: 'smartflood-1.8.bin',
+    contentType: 'application/octet-stream',
+    checksumAlgorithm: 'SHA256',
+    checksum:
+        '4a71c9208d31e52f19b04a68c1d73e84f2905b16c3e8a740d912f56a3c84e811',
+    dataSize: 86528,
+    additionalInfo: const {'description': 'SmartFlood baseline v1.8.'},
   ),
   TbOtaPackageInfo(
     id: 'ota-sw-1',
@@ -1385,13 +1660,62 @@ Map<String, List<TbTsPoint>> buildDemoTelemetryHistory({
 
   for (final key in keys) {
     final norm = key.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+    if (norm == 'waterlevelpct') {
+      result[key] = [
+        for (var i = 0; i < safeCount; i++)
+          () {
+            final v = double.parse(
+              (18.0 + (22.0 * (i / (safeCount - 1)))).toStringAsFixed(0),
+            );
+            return TbTsPoint(
+              ts: startTs + step * i,
+              rawValue: v,
+              numericValue: v,
+            );
+          }(),
+      ];
+      continue;
+    }
+
+    if (norm == 'waterdistancecm') {
+      result[key] = [
+        for (var i = 0; i < safeCount; i++)
+          () {
+            final v = double.parse(
+              (164.0 - (44.0 * (i / (safeCount - 1)))).toStringAsFixed(0),
+            );
+            return TbTsPoint(
+              ts: startTs + step * i,
+              rawValue: v,
+              numericValue: v,
+            );
+          }(),
+      ];
+      continue;
+    }
+
     if (norm.contains('waterlevel') || norm == 'level') {
       result[key] = [
         for (var i = 0; i < safeCount; i++)
           () {
             final v = double.parse(
-              (22.0 + (52.0 * (i / (safeCount - 1)))).toStringAsFixed(1),
+              (36.0 + (44.0 * (i / (safeCount - 1)))).toStringAsFixed(1),
             );
+            return TbTsPoint(
+              ts: startTs + step * i,
+              rawValue: v,
+              numericValue: v,
+            );
+          }(),
+      ];
+      continue;
+    }
+
+    if (norm == 'batterymv') {
+      result[key] = [
+        for (var i = 0; i < safeCount; i++)
+          () {
+            final v = (3310 - (21 * i ~/ (safeCount - 1))).toDouble();
             return TbTsPoint(
               ts: startTs + step * i,
               rawValue: v,
@@ -1407,7 +1731,7 @@ Map<String, List<TbTsPoint>> buildDemoTelemetryHistory({
         for (var i = 0; i < safeCount; i++)
           () {
             final v = double.parse(
-              (96.0 - (12.0 * (i / (safeCount - 1)))).toStringAsFixed(0),
+              (100.0 - (4.0 * (i / (safeCount - 1)))).toStringAsFixed(0),
             );
             return TbTsPoint(
               ts: startTs + step * i,
@@ -1420,7 +1744,7 @@ Map<String, List<TbTsPoint>> buildDemoTelemetryHistory({
     }
 
     final base = switch (norm) {
-      'temperature' => 22.0,
+      'temperature' || 'temperaturec' => 27.6,
       'humidity' => 48.0,
       'voltage' => 230.0,
       'power' || 'activepower' || 'powerconsumption' => 3.8,
@@ -1431,7 +1755,7 @@ Map<String, List<TbTsPoint>> buildDemoTelemetryHistory({
       _ => 20.0,
     };
     final amplitude = switch (norm) {
-      'temperature' => 3.5,
+      'temperature' || 'temperaturec' => 2.2,
       'humidity' => 6.0,
       'voltage' => 2.5,
       'power' || 'activepower' || 'powerconsumption' => 0.9,
@@ -1467,7 +1791,7 @@ const TbUserNotificationSettings demoNotificationSettings =
 
 /// Seeded general user settings for Demo Mode.
 const Map<String, dynamic> demoUserGeneralSettings = {
-  'lang': 'en_US',
+  'lang': 'vi_VN',
   'unitSystem': 'METRIC',
   'homeDashboardHideToolbar': true,
 };

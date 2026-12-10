@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_app_preferences.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
@@ -34,6 +35,16 @@ abstract interface class DeviceRepository {
   Future<TbDeviceInfo> updateDeviceFirmware(
     String deviceId, {
     String? firmwareId,
+  });
+
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
   });
 }
 
@@ -222,12 +233,25 @@ final class RestDeviceRepository implements DeviceRepository {
     return null;
   }
 
+  static bool _deviceMatchesSearch(TbDeviceInfo d, String query) =>
+      matchesSearchTokens(query, <String?>[
+        d.name,
+        d.label,
+        d.type,
+        d.deviceProfileName,
+        d.ownerName,
+        ...d.telemetry.keys,
+        ...d.telemetry.values,
+      ]);
+
   @override
   Future<PageData<TbDeviceInfo>> getDevices(
     PageQuery query,
     TbDeviceQuery filter, {
     CancelToken? cancelToken,
   }) async {
+    final search = (filter.textSearch ?? query.textSearch ?? '').trim();
+
     if (!await _deviceInfosAllMissing()) {
       final peParams = <String, dynamic>{
         ...query.toQueryParameters(),
@@ -245,10 +269,44 @@ final class RestDeviceRepository implements DeviceRepository {
           queryParameters: peParams,
           cancelToken: cancelToken,
         );
-        final page = PageData<TbDeviceInfo>.fromJson(
+        var page = PageData<TbDeviceInfo>.fromJson(
           response.data ?? const <String, dynamic>{},
           TbDeviceInfo.fromJson,
         );
+        if (page.data.isEmpty && search.isNotEmpty && query.page == 0) {
+          final scanParams = <String, dynamic>{
+            ...PageQuery(
+              pageSize: 100,
+              sortProperty: query.sortProperty,
+              sortOrder: query.sortOrder,
+            ).toQueryParameters(),
+            'includeCustomers': true,
+            if (filter.deviceProfileId != null &&
+                filter.deviceProfileId!.isNotEmpty)
+              'deviceProfileId': filter.deviceProfileId,
+            if (filter.active != null) 'active': filter.active,
+          };
+          final scanResponse = await _client.get<Map<String, dynamic>>(
+            '/api/deviceInfos/all',
+            queryParameters: scanParams,
+            cancelToken: cancelToken,
+          );
+          final scanPage = PageData<TbDeviceInfo>.fromJson(
+            scanResponse.data ?? const <String, dynamic>{},
+            TbDeviceInfo.fromJson,
+          );
+          final localMatches = scanPage.data
+              .where((d) => _deviceMatchesSearch(d, search))
+              .toList(growable: false);
+          page = PageData<TbDeviceInfo>(
+            data: localMatches.take(query.pageSize).toList(growable: false),
+            totalPages: localMatches.isEmpty
+                ? 0
+                : (localMatches.length / query.pageSize).ceil(),
+            totalElements: localMatches.length,
+            hasNext: localMatches.length > query.pageSize,
+          );
+        }
         if (filter.deviceType != null &&
             filter.deviceType!.isNotEmpty &&
             (filter.deviceProfileId == null ||
@@ -297,7 +355,6 @@ final class RestDeviceRepository implements DeviceRepository {
         filter.deviceProfileId != null && filter.deviceProfileId!.isNotEmpty;
     final hasDeviceType =
         filter.deviceType != null && filter.deviceType!.isNotEmpty;
-    final search = (filter.textSearch ?? query.textSearch ?? '').trim();
 
     final fallbackParams = <String, dynamic>{
       ...query.toQueryParameters(),
@@ -315,10 +372,46 @@ final class RestDeviceRepository implements DeviceRepository {
       queryParameters: fallbackParams,
       cancelToken: cancelToken,
     );
-    return _parseAndEnrichDevicePage(
+    final parsed = await _parseAndEnrichDevicePage(
       fallback.data ?? const <String, dynamic>{},
       cancelToken: cancelToken,
     );
+    if (parsed.data.isEmpty && search.isNotEmpty && query.page == 0) {
+      final scanFallbackParams = <String, dynamic>{
+        ...PageQuery(
+          pageSize: 100,
+          sortProperty: query.sortProperty,
+          sortOrder: query.sortOrder,
+        ).toQueryParameters(),
+        if (hasProfileId)
+          'deviceProfileId': filter.deviceProfileId
+        else if (hasDeviceType)
+          'type': filter.deviceType
+        else
+          'deviceProfileId': '',
+      };
+      final scanFallback = await _client.get<Map<String, dynamic>>(
+        fallbackPath,
+        queryParameters: scanFallbackParams,
+        cancelToken: cancelToken,
+      );
+      final scanPage = await _parseAndEnrichDevicePage(
+        scanFallback.data ?? const <String, dynamic>{},
+        cancelToken: cancelToken,
+      );
+      final localMatches = scanPage.data
+          .where((d) => _deviceMatchesSearch(d, search))
+          .toList(growable: false);
+      return PageData<TbDeviceInfo>(
+        data: localMatches.take(query.pageSize).toList(growable: false),
+        totalPages: localMatches.isEmpty
+            ? 0
+            : (localMatches.length / query.pageSize).ceil(),
+        totalElements: localMatches.length,
+        hasNext: localMatches.length > query.pageSize,
+      );
+    }
+    return parsed;
   }
 
   /// Direct `GET /api/tenant/deviceInfos` (falls back to `GET /api/tenant/devices` on PE 4.4 404).
@@ -658,6 +751,49 @@ final class RestDeviceRepository implements DeviceRepository {
     await _client.post<Map<String, dynamic>>('/api/device', data: payload);
     return getDeviceInfo(trimmedId);
   }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async {
+    final trimmedId = deviceId.trim();
+    final rawResp = await _client.get<Map<String, dynamic>>(
+      '/api/device/$trimmedId',
+    );
+    final payload = Map<String, dynamic>.from(
+      rawResp.data ?? const <String, dynamic>{},
+    );
+    payload['name'] = name.trim();
+    if (label != null) {
+      payload['label'] = label.trim();
+    }
+    final trimmedProfileId = deviceProfileId?.trim();
+    if (trimmedProfileId != null && trimmedProfileId.isNotEmpty) {
+      payload['deviceProfileId'] = <String, dynamic>{
+        'entityType': 'DEVICE_PROFILE',
+        'id': trimmedProfileId,
+      };
+    }
+    final trimmedProfileName = deviceProfileName?.trim();
+    if (trimmedProfileName != null && trimmedProfileName.isNotEmpty) {
+      payload['type'] = trimmedProfileName;
+    }
+    if (updateFirmware) {
+      final trimmedFw = firmwareId?.trim();
+      payload['firmwareId'] = (trimmedFw != null && trimmedFw.isNotEmpty)
+          ? <String, dynamic>{'entityType': 'OTA_PACKAGE', 'id': trimmedFw}
+          : null;
+    }
+
+    await _client.post<Map<String, dynamic>>('/api/device', data: payload);
+    return getDeviceInfo(trimmedId);
+  }
 }
 
 final class DemoDeviceRepository implements DeviceRepository {
@@ -670,6 +806,7 @@ final class DemoDeviceRepository implements DeviceRepository {
             type: d.type,
             label: d.label,
             deviceProfileId: _profileIdForType(d.type),
+            deviceProfileName: d.type,
             active: d.active,
             ownerName: d.customerName,
             firmwareId: d.firmwareId,
@@ -684,7 +821,7 @@ final class DemoDeviceRepository implements DeviceRepository {
     'Thermostat' => 'dp-1',
     'Energy Meter' => 'dp-2',
     'GPS Tracker' => 'dp-3',
-    'Water Sensor' => 'dp-4',
+    'SmartFlood' || 'Water Sensor' => 'dp-4',
     _ => 'dp-1',
   };
 
@@ -719,12 +856,12 @@ final class DemoDeviceRepository implements DeviceRepository {
       (id: 'dp-1', name: 'Thermostat'),
       (id: 'dp-2', name: 'Energy Meter'),
       (id: 'dp-3', name: 'GPS Tracker'),
-      (id: 'dp-4', name: 'Water Sensor'),
+      (id: 'dp-4', name: 'SmartFlood'),
     ];
-    final search = query.textSearch?.trim().toLowerCase() ?? '';
+    final search = query.textSearch?.trim() ?? '';
     final list = [
       for (final def in defs)
-        if (search.isEmpty || def.name.toLowerCase().contains(search))
+        if (search.isEmpty || matchesSearchTokens(search, [def.name]))
           TbDeviceProfileSummary(
             id: def.id,
             name: def.name,
@@ -750,9 +887,7 @@ final class DemoDeviceRepository implements DeviceRepository {
     TbDeviceQuery filter, {
     CancelToken? cancelToken,
   }) async {
-    final search = (filter.textSearch ?? query.textSearch ?? '')
-        .trim()
-        .toLowerCase();
+    final search = (filter.textSearch ?? query.textSearch ?? '').trim();
     final filtered = _devices
         .where((d) {
           if (filter.deviceProfileId != null &&
@@ -767,9 +902,15 @@ final class DemoDeviceRepository implements DeviceRepository {
           }
           if (filter.active != null && d.active != filter.active) return false;
           if (search.isNotEmpty &&
-              !d.name.toLowerCase().contains(search) &&
-              !d.label.toLowerCase().contains(search) &&
-              !d.type.toLowerCase().contains(search)) {
+              !matchesSearchTokens(search, <String?>[
+                d.name,
+                d.label,
+                d.type,
+                d.deviceProfileName,
+                d.ownerName,
+                ...d.telemetry.keys,
+                ...d.telemetry.values,
+              ])) {
             return false;
           }
           return true;
@@ -839,6 +980,47 @@ final class DemoDeviceRepository implements DeviceRepository {
     final updated = _devices[idx].copyWith(
       firmwareId: trimmed,
       clearFirmwareId: trimmed == null || trimmed.isEmpty,
+    );
+    _devices[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async {
+    final idx = _devices.indexWhere((d) => d.id == deviceId);
+    if (idx < 0) {
+      throw const TbFailure(
+        type: TbFailureType.notFound,
+        message: 'Device not found',
+      );
+    }
+    final current = _devices[idx];
+    final nextProfileName =
+        (deviceProfileName != null && deviceProfileName.trim().isNotEmpty)
+        ? deviceProfileName.trim()
+        : current.type;
+    final nextProfileId =
+        (deviceProfileId != null && deviceProfileId.trim().isNotEmpty)
+        ? deviceProfileId.trim()
+        : _profileIdForType(nextProfileName);
+    final trimmedFw = firmwareId?.trim();
+    final updated = current.copyWith(
+      name: name.trim(),
+      label: label?.trim() ?? current.label,
+      type: nextProfileName,
+      deviceProfileId: nextProfileId,
+      deviceProfileName: nextProfileName,
+      firmwareId: updateFirmware ? trimmedFw : current.firmwareId,
+      clearFirmwareId:
+          updateFirmware && (trimmedFw == null || trimmedFw.isEmpty),
     );
     _devices[idx] = updated;
     return updated;

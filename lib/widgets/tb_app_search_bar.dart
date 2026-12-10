@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 
 /// Material 3 debounced (`300ms`) search app bar with `>=48dp` actions.
@@ -11,6 +12,7 @@ class TbAppSearchBar extends StatefulWidget implements PreferredSizeWidget {
     this.shadowColor,
     this.showLoadingIndicator = false,
     this.searchHint,
+    this.onChanged,
     this.onSearch,
     this.leading,
     this.debounceDuration = const Duration(milliseconds: 300),
@@ -22,6 +24,7 @@ class TbAppSearchBar extends StatefulWidget implements PreferredSizeWidget {
   final Color? shadowColor;
   final bool showLoadingIndicator;
   final String? searchHint;
+  final ValueChanged<String>? onChanged;
   final void Function(String searchText)? onSearch;
   final Widget? leading;
   final Duration debounceDuration;
@@ -46,6 +49,7 @@ class _TbAppSearchBarState extends State<TbAppSearchBar> {
 
   void _onTextChanged() {
     final current = _filter.text;
+    widget.onChanged?.call(current);
     if (current == _lastDispatched) return;
     _debounce?.cancel();
     _debounce = Timer(widget.debounceDuration, () {
@@ -76,6 +80,7 @@ class _TbAppSearchBarState extends State<TbAppSearchBar> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -112,7 +117,7 @@ class _TbAppSearchBarState extends State<TbAppSearchBar> {
               contentPadding: const EdgeInsets.symmetric(
                 vertical: DesignTokens.spacing12,
               ),
-              hintText: widget.searchHint ?? 'Search',
+              hintText: widget.searchHint ?? l10n.tr('Tìm kiếm', 'Search'),
             ),
           ),
           actions: [
@@ -123,7 +128,7 @@ class _TbAppSearchBarState extends State<TbAppSearchBar> {
                   return const SizedBox.shrink();
                 }
                 return IconButton(
-                  tooltip: 'Clear search',
+                  tooltip: l10n.tr('Xóa tìm kiếm', 'Clear search'),
                   constraints: const BoxConstraints(
                     minWidth: DesignTokens.minTouchTarget,
                     minHeight: DesignTokens.minTouchTarget,

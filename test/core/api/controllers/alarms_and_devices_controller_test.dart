@@ -378,10 +378,10 @@ void main() {
         );
         expect(initialList.items.map((a) => a.id), ['alm-3x-1', 'alm-3x-2']);
         // Banner sorts active unacknowledged alarms by severity + newest createdTime first.
-        expect(
-          initialBanner.activeUnacknowledgedAlarms.map((a) => a.id),
-          ['alm-3x-2', 'alm-3x-1'],
-        );
+        expect(initialBanner.activeUnacknowledgedAlarms.map((a) => a.id), [
+          'alm-3x-2',
+          'alm-3x-1',
+        ]);
 
         await container
             .read(alarmsListProvider(activeFilter).notifier)

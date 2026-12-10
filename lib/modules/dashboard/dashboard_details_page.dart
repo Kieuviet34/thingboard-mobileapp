@@ -153,9 +153,14 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
         : await launchUrl(uri, mode: LaunchMode.externalApplication);
 
     if (!launched && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Unable to open browser')));
+      final l10n = context.l10n;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.tr('Không thể mở trình duyệt', 'Unable to open browser'),
+          ),
+        ),
+      );
     }
   }
 
@@ -190,7 +195,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
 
     final actionButtons = <Widget>[
       IconButton(
-        tooltip: 'Open in browser',
+        tooltip: l10n.tr('Mở trong trình duyệt', 'Open in browser'),
         constraints: const BoxConstraints(
           minWidth: DesignTokens.minTouchTarget,
           minHeight: DesignTokens.minTouchTarget,
@@ -199,7 +204,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
         onPressed: _openInBrowser,
       ),
       IconButton(
-        tooltip: 'Fullscreen',
+        tooltip: l10n.tr('Toàn màn hình', 'Fullscreen'),
         constraints: const BoxConstraints(
           minWidth: DesignTokens.minTouchTarget,
           minHeight: DesignTokens.minTouchTarget,
@@ -244,7 +249,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
             ),
       floatingActionButton: _isFullscreen
           ? FloatingActionButton.small(
-              tooltip: 'Exit fullscreen',
+              tooltip: l10n.tr('Thoát toàn màn hình', 'Exit fullscreen'),
               onPressed: () => setState(() => _isFullscreen = false),
               child: const Icon(Icons.fullscreen_exit_rounded),
             )
@@ -317,10 +322,21 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                           .valueOrNull ??
                       const <TbAttributeEntry>[])
                 : const <TbAttributeEntry>[];
+            final clientAttrs = entityId.entityType == EntityType.device
+                ? (ref
+                          .watch(
+                            entityAttributesProvider((
+                              id: entityId,
+                              scope: TbAttributeScope.clientScope,
+                            )),
+                          )
+                          .valueOrNull ??
+                      const <TbAttributeEntry>[])
+                : const <TbAttributeEntry>[];
 
             var maxAttrCoordTs = 0;
             final mergedAttributes = <String, Object?>{};
-            for (final a in [...sharedAttrs, ...serverAttrs]) {
+            for (final a in [...clientAttrs, ...sharedAttrs, ...serverAttrs]) {
               mergedAttributes[a.key] = a.value;
               if (_coordKeys.contains(a.key.toLowerCase()) &&
                   a.lastUpdateTs > maxAttrCoordTs) {
@@ -368,6 +384,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
               latest: mergedLatest,
               history: alignedHistory,
               attributes: mergedAttributes,
+              isVi: l10n.isVi,
             );
 
             final targetName = isDemo
@@ -430,8 +447,14 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                       else if (!hasRenderableTelemetry)
                         TbEmptyState(
                           icon: TbIconKind.dashboardTile,
-                          title: 'Web dashboard',
-                          actionLabel: 'Open in browser',
+                          title: l10n.tr(
+                            'Bảng điều khiển web',
+                            'Web dashboard',
+                          ),
+                          actionLabel: l10n.tr(
+                            'Mở trong trình duyệt',
+                            'Open in browser',
+                          ),
                           onAction: _openInBrowser,
                         )
                       else ...[
@@ -636,6 +659,7 @@ class _DashboardSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -716,14 +740,16 @@ class _DashboardSummaryCard extends StatelessWidget {
                 LivePulseDot(
                   active: isLiveActive,
                   semanticLabel: isLiveActive
-                      ? 'Stream active'
-                      : 'Stream offline',
+                      ? l10n.tr('Luồng đang hoạt động', 'Stream active')
+                      : l10n.tr('Luồng ngoại tuyến', 'Stream offline'),
                 ),
                 if (isDemo)
                   TbStatusBadge.demo(compact: true)
                 else
                   TbStatusBadge(
-                    label: isLiveActive ? 'LIVE' : 'OFFLINE',
+                    label: isLiveActive
+                        ? l10n.tr('TRỰC TUYẾN', 'LIVE')
+                        : l10n.tr('NGOẠI TUYẾN', 'OFFLINE'),
                     icon: isLiveActive
                         ? TbIconKind.livePulse
                         : TbIconKind.offlineNode,
@@ -748,7 +774,7 @@ class _DashboardSummaryCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  context.l10n.isVi ? 'chỉ số' : 'metrics',
+                  l10n.tr('chỉ số', 'metrics'),
                   style: textTheme.labelMedium?.copyWith(
                     color: scheme.onPrimaryContainer,
                   ),
@@ -758,13 +784,13 @@ class _DashboardSummaryCard extends StatelessWidget {
             const SizedBox(height: DesignTokens.spacing8),
             if (targetName != null && targetName!.isNotEmpty)
               TbKvRow(
-                label: 'Target',
+                label: l10n.tr('Mục tiêu', 'Target'),
                 value: targetName!,
                 valueKey: const Key('dashboard-summary-target'),
               ),
             if (lastUpdateTs != null)
               TbKvRow(
-                label: 'Updated',
+                label: l10n.tr('Cập nhật', 'Updated'),
                 value: _timeFormat.format(
                   DateTime.fromMillisecondsSinceEpoch(lastUpdateTs!),
                 ),

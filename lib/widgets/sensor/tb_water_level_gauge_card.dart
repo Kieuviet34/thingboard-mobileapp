@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
@@ -17,6 +18,7 @@ class TbWaterLevelGaugeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
     final textTheme = Theme.of(context).textTheme;
@@ -33,21 +35,21 @@ class TbWaterLevelGaugeCard extends StatelessWidget {
         statusColors.critical,
         statusColors.criticalContainer,
         statusColors.onCriticalContainer,
-        'DANGER',
+        l10n.tr('NGUY HIỂM', 'DANGER'),
         TbStatusTone.critical,
       ),
       SensorReadingTone.watch => (
         statusColors.warning,
         statusColors.warningContainer,
         statusColors.onWarningContainer,
-        'WATCH',
+        l10n.tr('THEO DÕI', 'WATCH'),
         TbStatusTone.warning,
       ),
       _ => (
         scheme.primary,
         scheme.primaryContainer,
         scheme.onPrimaryContainer,
-        'NORMAL',
+        l10n.tr('BÌNH THƯỜNG', 'NORMAL'),
         TbStatusTone.online,
       ),
     };
@@ -67,8 +69,10 @@ class TbWaterLevelGaugeCard extends StatelessWidget {
         : 0.5;
 
     final gaugeWidget = Semantics(
-      label:
-          'Water level ${summary.formattedLevel}, status $statusLabel, watch ${summary.watchThreshold.round()} ${summary.unit}, danger ${summary.dangerThreshold.round()} ${summary.unit}',
+      label: l10n.tr(
+        'Mực nước ${summary.formattedLevel}, trạng thái $statusLabel, theo dõi ${summary.watchThreshold.round()} ${summary.unit}, nguy hiểm ${summary.dangerThreshold.round()} ${summary.unit}',
+        'Water level ${summary.formattedLevel}, status $statusLabel, watch ${summary.watchThreshold.round()} ${summary.unit}, danger ${summary.dangerThreshold.round()} ${summary.unit}',
+      ),
       child: SizedBox(
         height: 196,
         width: 148,
@@ -148,7 +152,7 @@ class TbWaterLevelGaugeCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Rate-of-Rise',
+                    l10n.tr('Tốc độ nước dâng', 'Rate-of-Rise'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textTheme.labelMedium?.copyWith(
@@ -189,12 +193,18 @@ class TbWaterLevelGaugeCard extends StatelessWidget {
         ],
         _ThresholdLegendRow(
           color: statusColors.critical,
-          label: '${summary.dangerThreshold.round()} ${summary.unit} Danger',
+          label: l10n.tr(
+            '${summary.dangerThreshold.round()} ${summary.unit} Nguy hiểm',
+            '${summary.dangerThreshold.round()} ${summary.unit} Danger',
+          ),
         ),
         const SizedBox(height: DesignTokens.spacing4),
         _ThresholdLegendRow(
           color: statusColors.warning,
-          label: '${summary.watchThreshold.round()} ${summary.unit} Watch',
+          label: l10n.tr(
+            '${summary.watchThreshold.round()} ${summary.unit} Theo dõi',
+            '${summary.watchThreshold.round()} ${summary.unit} Watch',
+          ),
         ),
       ],
     );

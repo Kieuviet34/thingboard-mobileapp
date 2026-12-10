@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/key_labels_controller.dart';
 import 'package:thingsboard_democloud_app/modules/profile/key_label_dialog.dart';
@@ -15,17 +16,21 @@ class DisplayNamesPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final labels = ref.watch(keyLabelsProvider).valueOrNull ?? const {};
     final entries = labels.entries.toList()
       ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
 
     return Scaffold(
-      appBar: TbAppBar(canGoBack: true, title: const Text('Display names')),
+      appBar: TbAppBar(canGoBack: true, title: Text(l10n.displayNames)),
       body: entries.isEmpty
-          ? const TbEmptyState(
+          ? TbEmptyState(
               icon: TbIconKind.temperature,
-              title: 'No display names yet',
-              subtitle: 'Long-press a telemetry value on a device to name it.',
+              title: l10n.tr('Chưa có tên hiển thị', 'No display names yet'),
+              subtitle: l10n.tr(
+                'Nhấn giữ vào một giá trị đo lường trên thiết bị để đặt tên.',
+                'Long-press a telemetry value on a device to name it.',
+              ),
             )
           : ListView.builder(
               padding: const EdgeInsets.all(DesignTokens.spacing16),
@@ -38,7 +43,7 @@ class DisplayNamesPage extends ConsumerWidget {
                     title: e.value,
                     meta: e.key,
                     trailing: IconButton(
-                      tooltip: 'Edit ${e.key}',
+                      tooltip: l10n.tr('Sửa ${e.key}', 'Edit ${e.key}'),
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: () => showKeyLabelDialog(context, ref, e.key),
                     ),

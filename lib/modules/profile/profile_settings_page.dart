@@ -12,6 +12,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/notification_cont
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/user_profile_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/notification_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/user_models.dart';
@@ -29,6 +30,21 @@ import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 /// language, host endpoint / session mode switching, and notification preferences.
 class ProfileSettingsPage extends ConsumerWidget {
   const ProfileSettingsPage({super.key});
+
+  static String _localizedAuthorityLabel(Authority authority, TbStrings l10n) {
+    if (!l10n.isVi) return authority.displayLabel;
+    return switch (authority) {
+      Authority.sysAdmin => 'Quản trị hệ thống',
+      Authority.tenantAdmin => 'Quản trị Tenant',
+      Authority.customerUser => 'Người dùng khách hàng',
+      Authority.billingAdmin => 'Quản trị thanh toán',
+      Authority.billingService => 'Dịch vụ thanh toán',
+      Authority.refreshToken => 'Token làm mới',
+      Authority.preVerificationToken => 'Chờ xác thực 2FA',
+      Authority.mfaConfigurationToken => 'Thiết lập 2FA',
+      Authority.unknown => 'Người dùng',
+    };
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -112,7 +128,10 @@ class ProfileSettingsPage extends ConsumerWidget {
                             icon: Icons.badge_outlined,
                             tone: _TileTone.tertiary,
                             title: l10n.userAuthority,
-                            subtitle: user.authority.displayLabel,
+                            subtitle: _localizedAuthorityLabel(
+                              user.authority,
+                              l10n,
+                            ),
                             trailing: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: DesignTokens.spacing8,
@@ -615,8 +634,8 @@ class _ProfileHeader extends StatelessWidget {
                     if (mode == SessionMode.demo)
                       TbStatusBadge.demo(compact: true)
                     else
-                      const TbStatusBadge(
-                        label: 'LIVE',
+                      TbStatusBadge(
+                        label: l10n.tr('TRỰC TUYẾN', 'LIVE'),
                         icon: TbIconKind.livePulse,
                         tone: TbStatusTone.online,
                         compact: true,
@@ -878,6 +897,7 @@ class _EditProfileSheetState extends ConsumerState<_EditProfileSheet> {
   }
 
   Future<void> _save() async {
+    final l10n = context.l10n;
     setState(() {
       _errorText = null;
       _saving = true;
@@ -894,9 +914,12 @@ class _EditProfileSheetState extends ConsumerState<_EditProfileSheet> {
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
+        final msg = e is TbFailure ? e.message : '$e';
         setState(
-          () => _errorText =
-              'Failed to update: ${e is TbFailure ? e.message : e}',
+          () => _errorText = l10n.tr(
+            'Cập nhật thất bại: $msg',
+            'Failed to update: $msg',
+          ),
         );
       }
     } finally {
@@ -1030,52 +1053,72 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
     super.dispose();
   }
 
-  String? _validatePassword(String password) {
+  String? _validatePassword(String password, TbStrings l10n) {
     final policy = widget.policy;
     if (policy != null) {
       if (password.length < policy.minimumLength) {
-        return 'Password must be at least ${policy.minimumLength} characters';
+        return l10n.tr(
+          'Mật khẩu phải có ít nhất ${policy.minimumLength} ký tự',
+          'Password must be at least ${policy.minimumLength} characters',
+        );
       }
       if (policy.minimumUppercaseLetters != null &&
           policy.minimumUppercaseLetters! > 0 &&
           !RegExp(r'[A-Z]').hasMatch(password)) {
-        return 'Must contain uppercase letters';
+        return l10n.tr(
+          'Phải chứa chữ cái viết hoa',
+          'Must contain uppercase letters',
+        );
       }
       if (policy.minimumDigits != null &&
           policy.minimumDigits! > 0 &&
           !RegExp(r'[0-9]').hasMatch(password)) {
-        return 'Must contain numeric digits';
+        return l10n.tr('Phải chứa chữ số', 'Must contain numeric digits');
       }
       if (policy.minimumSpecialCharacters != null &&
           policy.minimumSpecialCharacters! > 0 &&
           !RegExp(r'[!@#$%^&*(),.?":{}|<>]').hasMatch(password)) {
-        return 'Must contain special characters';
+        return l10n.tr(
+          'Phải chứa ký tự đặc biệt',
+          'Must contain special characters',
+        );
       }
     } else if (password.length < 6) {
-      return 'Password must be at least 6 characters';
+      return l10n.tr(
+        'Mật khẩu phải có ít nhất 6 ký tự',
+        'Password must be at least 6 characters',
+      );
     }
     return null;
   }
 
   Future<void> _submit() async {
     if (_saving) return;
+    final l10n = context.l10n;
     final current = _currentCtrl.text;
     final newPass = _newCtrl.text;
     final confirm = _confirmCtrl.text;
 
     if (current.isEmpty) {
-      _showError('Current password is required');
+      _showError(
+        l10n.tr(
+          'Vui lòng nhập mật khẩu hiện tại',
+          'Current password is required',
+        ),
+      );
       return;
     }
 
-    final validationError = _validatePassword(newPass);
+    final validationError = _validatePassword(newPass, l10n);
     if (validationError != null) {
       _showError(validationError);
       return;
     }
 
     if (newPass != confirm) {
-      _showError('New passwords do not match');
+      _showError(
+        l10n.tr('Mật khẩu mới không khớp', 'New passwords do not match'),
+      );
       return;
     }
 
@@ -1093,7 +1136,11 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
           .changePassword(currentPassword: current, newPassword: newPass);
       if (mounted && (route?.isCurrent ?? false)) navigator.pop();
       messenger.showSnackBar(
-        const SnackBar(content: Text('Password changed successfully')),
+        SnackBar(
+          content: Text(
+            l10n.tr('Đổi mật khẩu thành công', 'Password changed successfully'),
+          ),
+        ),
       );
     } catch (e) {
       if (mounted) _showError(e is TbFailure ? e.message : e.toString());

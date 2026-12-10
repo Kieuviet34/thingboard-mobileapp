@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
@@ -51,9 +52,11 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
   Future<void> _confirmAndRun({
     required String title,
     required String actionLabel,
+    required String confirmKeyId,
     required Future<void> Function() action,
     required String successText,
   }) async {
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
@@ -61,10 +64,10 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
-            key: Key('confirm-${actionLabel.toLowerCase()}-button'),
+            key: Key('confirm-$confirmKeyId-button'),
             onPressed: () => Navigator.of(dialogCtx).pop(true),
             child: Text(actionLabel),
           ),
@@ -93,6 +96,7 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
   }
 
   Future<void> _openAssigneePicker(TbAlarmInfo alarm) async {
+    final l10n = context.l10n;
     final picked =
         await showModalBottomSheet<({bool unassign, TbUserEmailInfo? user})>(
           context: context,
@@ -113,8 +117,11 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
       ref.invalidate(alarmsListProvider);
       if (!mounted) return;
       final label = picked.unassign
-          ? 'Alarm unassigned'
-          : 'Assigned to ${picked.user?.displayName ?? ''}';
+          ? l10n.tr('Đã bỏ gán cảnh báo', 'Alarm unassigned')
+          : l10n.tr(
+              'Đã giao cho ${picked.user?.displayName ?? ''}',
+              'Assigned to ${picked.user?.displayName ?? ''}',
+            );
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(label)));
@@ -163,13 +170,15 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final alarmAsync = ref.watch(alarmDetailsProvider(widget.id));
     final commentsAsync = ref.watch(alarmCommentsProvider(widget.id));
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final statusColors = TbStatusColors.of(context);
 
-    final titleText = alarmAsync.valueOrNull?.type ?? 'Alarm';
+    final titleText =
+        alarmAsync.valueOrNull?.type ?? l10n.tr('Cảnh báo', 'Alarm');
 
     return Scaffold(
       appBar: widget.embedded
@@ -180,7 +189,7 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
               actions: [
                 IconButton(
                   key: const Key('alarm-details-refresh-button'),
-                  tooltip: 'Refresh alarm',
+                  tooltip: l10n.tr('Làm mới cảnh báo', 'Refresh alarm'),
                   constraints: const BoxConstraints(
                     minWidth: DesignTokens.minTouchTarget,
                     minHeight: DesignTokens.minTouchTarget,
@@ -207,12 +216,17 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                 err is TbFailure && err.type == TbFailureType.permissionDenied;
             return TbEmptyState(
               icon: TbIconKind.severityCritical,
-              title: is403 ? 'Access Restricted' : 'Failed to load alarm',
+              title: is403
+                  ? l10n.accessRestricted
+                  : l10n.tr('Không tải được cảnh báo', 'Failed to load alarm'),
               subtitle: is403
-                  ? 'You do not have permission to view this alarm.'
+                  ? l10n.tr(
+                      'Bạn không có quyền xem cảnh báo này.',
+                      'You do not have permission to view this alarm.',
+                    )
                   : (err is TbFailure ? err.message : err.toString()),
               isError: true,
-              actionLabel: is403 ? null : 'Retry',
+              actionLabel: is403 ? null : l10n.retry,
               onAction: is403 ? null : _refreshAll,
             );
           },
@@ -236,7 +250,10 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                 TbIcons.kindForSeverity(alarm.severity),
                 size: DesignTokens.iconMedium,
                 color: tone.onContainer,
-                semanticLabel: '${alarm.severity.label} severity',
+                semanticLabel: l10n.tr(
+                  'Mức độ ${l10n.severityChipLabel(alarm.severity)}',
+                  '${alarm.severity.label} severity',
+                ),
               ),
             );
 
@@ -333,7 +350,10 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                               key: const Key(
                                                 'alarm-embedded-refresh-button',
                                               ),
-                                              tooltip: 'Refresh alarm',
+                                              tooltip: l10n.tr(
+                                                'Làm mới cảnh báo',
+                                                'Refresh alarm',
+                                              ),
                                               constraints: const BoxConstraints(
                                                 minWidth:
                                                     DesignTokens.minTouchTarget,
@@ -358,8 +378,8 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                           else
                                             TbStatusBadge(
                                               label: alarm.acknowledged
-                                                  ? 'ACK'
-                                                  : 'UNACK',
+                                                  ? l10n.tr('ĐÃ XN', 'ACK')
+                                                  : l10n.tr('CHƯA XN', 'UNACK'),
                                               icon: alarm.acknowledged
                                                   ? TbIconKind.statusCleared
                                                   : TbIconKind.navAlarms,
@@ -375,7 +395,7 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
 
                                 if (hasActions)
                                   TbSectionCard(
-                                    title: 'Actions',
+                                    title: l10n.tr('Thao tác', 'Actions'),
                                     child: Wrap(
                                       spacing: DesignTokens.spacing8,
                                       runSpacing: DesignTokens.spacing8,
@@ -386,8 +406,15 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                             onPressed: _mutating
                                                 ? null
                                                 : () => _confirmAndRun(
-                                                    title: 'Acknowledge alarm?',
-                                                    actionLabel: 'Acknowledge',
+                                                    title: l10n.tr(
+                                                      'Xác nhận cảnh báo?',
+                                                      'Acknowledge alarm?',
+                                                    ),
+                                                    actionLabel: l10n.tr(
+                                                      'Xác nhận',
+                                                      'Acknowledge',
+                                                    ),
+                                                    confirmKeyId: 'acknowledge',
                                                     action: () => ref
                                                         .read(
                                                           alarmDetailsProvider(
@@ -396,13 +423,18 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                                         )
                                                         .acknowledge(),
                                                     successText:
-                                                        'Alarm acknowledged',
+                                                        l10n.alarmAcknowledged,
                                                   ),
                                             icon: const Icon(
                                               Icons.check,
                                               size: DesignTokens.iconSmall,
                                             ),
-                                            label: const Text('Acknowledge'),
+                                            label: Text(
+                                              l10n.tr(
+                                                'Xác nhận',
+                                                'Acknowledge',
+                                              ),
+                                            ),
                                           ),
                                         if (!alarm.cleared)
                                           FilledButton.icon(
@@ -412,8 +444,15 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                             onPressed: _mutating
                                                 ? null
                                                 : () => _confirmAndRun(
-                                                    title: 'Clear alarm?',
-                                                    actionLabel: 'Clear',
+                                                    title: l10n.tr(
+                                                      'Xóa cảnh báo?',
+                                                      'Clear alarm?',
+                                                    ),
+                                                    actionLabel: l10n.tr(
+                                                      'Xóa',
+                                                      'Clear',
+                                                    ),
+                                                    confirmKeyId: 'clear',
                                                     action: () => ref
                                                         .read(
                                                           alarmDetailsProvider(
@@ -422,13 +461,15 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                                         )
                                                         .clear(),
                                                     successText:
-                                                        'Alarm cleared',
+                                                        l10n.alarmCleared,
                                                   ),
                                             icon: const Icon(
                                               Icons.done_all,
                                               size: DesignTokens.iconSmall,
                                             ),
-                                            label: const Text('Clear'),
+                                            label: Text(
+                                              l10n.tr('Xóa', 'Clear'),
+                                            ),
                                           ),
                                         if (alarm.dashboardId != null &&
                                             alarm.dashboardId!.isNotEmpty)
@@ -448,13 +489,18 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                               size: DesignTokens.iconSmall,
                                               color: scheme.primary,
                                             ),
-                                            label: const Text('Dashboard'),
+                                            label: Text(
+                                              l10n.tr(
+                                                'Bảng điều khiển',
+                                                'Dashboard',
+                                              ),
+                                            ),
                                           ),
                                       ],
                                     ),
                                   ),
                                 TbSectionCard(
-                                  title: 'Assignee',
+                                  title: l10n.tr('Người phụ trách', 'Assignee'),
                                   child: TbListRow(
                                     key: const Key('alarm-assignee-tile'),
                                     leading: UserInfoAvatarWidget(
@@ -462,12 +508,18 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                         alarm.assigneeName,
                                       ),
                                       semanticLabel: alarm.assigneeName != null
-                                          ? 'Assigned to ${alarm.assigneeName}'
-                                          : 'Unassigned',
+                                          ? l10n.tr(
+                                              'Giao cho ${alarm.assigneeName}',
+                                              'Assigned to ${alarm.assigneeName}',
+                                            )
+                                          : l10n.tr('Chưa gán', 'Unassigned'),
                                     ),
-                                    title: alarm.assigneeName ?? 'Unassigned',
+                                    title:
+                                        alarm.assigneeName ??
+                                        l10n.tr('Chưa gán', 'Unassigned'),
                                     meta:
-                                        alarm.assigneeEmail ?? 'Tap to assign',
+                                        alarm.assigneeEmail ??
+                                        l10n.tr('Chạm để gán', 'Tap to assign'),
                                     trailing: const Icon(Icons.chevron_right),
                                     onTap: _mutating
                                         ? null
@@ -475,26 +527,35 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                   ),
                                 ),
                                 TbSectionCard(
-                                  title: 'Timeline & details',
+                                  title: l10n.tr(
+                                    'Dòng thời gian & chi tiết',
+                                    'Timeline & details',
+                                  ),
                                   child: Column(
                                     children: [
                                       TbKvRow(
-                                        label: 'Created',
+                                        label: l10n.tr('Đã tạo', 'Created'),
                                         value: _formatTs(alarm.createdTime),
                                       ),
                                       if (alarm.ackTs > 0)
                                         TbKvRow(
-                                          label: 'Acknowledged',
+                                          label: l10n.tr(
+                                            'Đã xác nhận',
+                                            'Acknowledged',
+                                          ),
                                           value: _formatTs(alarm.ackTs),
                                         ),
                                       if (alarm.clearTs > 0)
                                         TbKvRow(
-                                          label: 'Cleared',
+                                          label: l10n.tr('Đã xóa', 'Cleared'),
                                           value: _formatTs(alarm.clearTs),
                                         ),
                                       if (alarm.originator != null)
                                         TbKvRow(
-                                          label: 'Originator',
+                                          label: l10n.tr(
+                                            'Nguồn phát',
+                                            'Originator',
+                                          ),
                                           value: alarm
                                               .originator!
                                               .entityType
@@ -509,12 +570,15 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                   ),
                                 ),
                                 TbSectionCard(
-                                  title: 'Activity',
+                                  title: l10n.tr('Hoạt động', 'Activity'),
                                   trailing: IconButton(
                                     key: const Key(
                                       'alarm-activity-refresh-button',
                                     ),
-                                    tooltip: 'Refresh activity',
+                                    tooltip: l10n.tr(
+                                      'Làm mới hoạt động',
+                                      'Refresh activity',
+                                    ),
                                     constraints: const BoxConstraints(
                                       minWidth: DesignTokens.minTouchTarget,
                                       minHeight: DesignTokens.minTouchTarget,
@@ -530,21 +594,27 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                         const TbShimmerList(itemCount: 2),
                                     error: (err, _) => TbEmptyState(
                                       icon: TbIconKind.severityCritical,
-                                      title: 'Activity unavailable',
+                                      title: l10n.tr(
+                                        'Không tải được hoạt động',
+                                        'Activity unavailable',
+                                      ),
                                       subtitle: err is TbFailure
                                           ? err.message
                                           : err.toString(),
                                       isError: true,
-                                      actionLabel: 'Retry',
+                                      actionLabel: l10n.retry,
                                       onAction: () => ref.invalidate(
                                         alarmCommentsProvider(widget.id),
                                       ),
                                     ),
                                     data: (commentsState) {
                                       if (commentsState.items.isEmpty) {
-                                        return const TbEmptyState(
+                                        return TbEmptyState(
                                           icon: TbIconKind.auditLog,
-                                          title: 'No activity yet',
+                                          title: l10n.tr(
+                                            'Chưa có hoạt động',
+                                            'No activity yet',
+                                          ),
                                         );
                                       }
                                       return Column(
@@ -595,8 +665,11 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                             controller: _commentController,
                             textInputAction: TextInputAction.send,
                             onSubmitted: (_) => _submitComment(),
-                            decoration: const InputDecoration(
-                              hintText: 'Add comment...',
+                            decoration: InputDecoration(
+                              hintText: l10n.tr(
+                                'Thêm bình luận...',
+                                'Add comment...',
+                              ),
                               isDense: true,
                             ),
                           ),
@@ -604,7 +677,7 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                         const SizedBox(width: DesignTokens.spacing8),
                         IconButton(
                           key: const Key('alarm-comment-send-button'),
-                          tooltip: 'Send comment',
+                          tooltip: l10n.tr('Gửi bình luận', 'Send comment'),
                           constraints: const BoxConstraints(
                             minWidth: DesignTokens.minTouchTarget,
                             minHeight: DesignTokens.minTouchTarget,
@@ -741,6 +814,7 @@ class _AssigneePickerSheetState extends ConsumerState<_AssigneePickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final assigneesAsync = ref.watch(
       alarmAssigneesProvider((alarmId: widget.alarmId, search: _search)),
     );
@@ -762,7 +836,7 @@ class _AssigneePickerSheetState extends ConsumerState<_AssigneePickerSheet> {
           spacing: DesignTokens.spacing12,
           children: [
             Text(
-              'Assign alarm',
+              l10n.tr('Gán cảnh báo', 'Assign alarm'),
               style: textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -771,9 +845,9 @@ class _AssigneePickerSheetState extends ConsumerState<_AssigneePickerSheet> {
               key: const Key('assignee-search-input'),
               controller: _searchController,
               onChanged: (value) => setState(() => _search = value.trim()),
-              decoration: const InputDecoration(
-                hintText: 'Search user',
-                prefixIcon: Icon(Icons.search),
+              decoration: InputDecoration(
+                hintText: l10n.tr('Tìm người dùng', 'Search user'),
+                prefixIcon: const Icon(Icons.search),
                 isDense: true,
               ),
             ),
@@ -781,7 +855,7 @@ class _AssigneePickerSheetState extends ConsumerState<_AssigneePickerSheet> {
               key: const Key('assignee-unassign-option'),
               minTileHeight: DesignTokens.minTouchTarget,
               leading: const Icon(Icons.person_off_outlined),
-              title: const Text('Unassigned'),
+              title: Text(l10n.tr('Chưa gán', 'Unassigned')),
               trailing: widget.currentAssigneeId == null
                   ? const Icon(Icons.check)
                   : null,
@@ -795,10 +869,13 @@ class _AssigneePickerSheetState extends ConsumerState<_AssigneePickerSheet> {
                 ),
                 error: (err, _) => TbEmptyState(
                   icon: TbIconKind.severityCritical,
-                  title: 'Failed to load users',
+                  title: l10n.tr(
+                    'Không tải được người dùng',
+                    'Failed to load users',
+                  ),
                   subtitle: err is TbFailure ? err.message : err.toString(),
                   isError: true,
-                  actionLabel: 'Retry',
+                  actionLabel: l10n.retry,
                   onAction: () => ref.invalidate(
                     alarmAssigneesProvider((
                       alarmId: widget.alarmId,
@@ -808,9 +885,12 @@ class _AssigneePickerSheetState extends ConsumerState<_AssigneePickerSheet> {
                 ),
                 data: (users) {
                   if (users.isEmpty) {
-                    return const TbEmptyState(
+                    return TbEmptyState(
                       icon: TbIconKind.customerOrg,
-                      title: 'No matching users',
+                      title: l10n.tr(
+                        'Không có người dùng phù hợp',
+                        'No matching users',
+                      ),
                     );
                   }
                   return ListView.builder(

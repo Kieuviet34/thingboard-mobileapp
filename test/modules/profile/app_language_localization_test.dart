@@ -105,7 +105,7 @@ class _StubAuth extends AuthController {
 void main() {
   group('Vietnamese (Tiếng Việt) Localization & Persistence', () {
     testWidgets(
-      'ProfileSettingsPage language SegmentedButton switches UI to Tiếng Việt, persists preference, and syncs vi_VN to user profile',
+      'ProfileSettingsPage defaults to Tiếng Việt and SegmentedButton switches between English and Tiếng Việt while persisting preference',
       (tester) async {
         final prefs = FakeAppPreferences();
         final userRepo = _FakeUserRepo();
@@ -138,9 +138,10 @@ void main() {
                     GlobalCupertinoLocalizations.delegate,
                   ],
                   builder: (ctx, child) => MediaQuery(
-                    data: MediaQuery.of(
-                      ctx,
-                    ).copyWith(size: const Size(390, 844), disableAnimations: true),
+                    data: MediaQuery.of(ctx).copyWith(
+                      size: const Size(390, 844),
+                      disableAnimations: true,
+                    ),
                     child: child!,
                   ),
                   home: const ProfileSettingsPage(),
@@ -151,19 +152,31 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Profile & Settings'), findsOneWidget);
-        expect(find.text('Language'), findsOneWidget);
+        // Default startup language is Vietnamese (Tiếng Việt)
+        expect(find.text('Hồ sơ & Cài đặt'), findsOneWidget);
+        expect(find.text('Ngôn ngữ'), findsOneWidget);
+        expect(find.text('Giao diện'), findsOneWidget);
 
+        // Switch to English
         final langSegments = find.byKey(const Key('app_language_segments'));
         await tester.scrollUntilVisible(langSegments, 200);
+        await tester.tap(find.text('English'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Profile & Settings'), findsOneWidget);
+        expect(find.text('Language'), findsOneWidget);
+        expect(await prefs.getAppLanguage(), 'en');
+        expect(userRepo.updateCalls, 1);
+        expect(userRepo.profile.language, 'en_US');
+
+        // Switch back to Tiếng Việt
         await tester.tap(find.text('Tiếng Việt'));
         await tester.pumpAndSettle();
 
         expect(find.text('Hồ sơ & Cài đặt'), findsOneWidget);
         expect(find.text('Ngôn ngữ'), findsOneWidget);
-        expect(find.text('Giao diện'), findsOneWidget);
         expect(await prefs.getAppLanguage(), 'vi');
-        expect(userRepo.updateCalls, 1);
+        expect(userRepo.updateCalls, 2);
         expect(userRepo.profile.language, 'vi_VN');
         expect(
           (userRepo.profile.toUserPayload()['additionalInfo']
@@ -174,35 +187,44 @@ void main() {
     );
 
     test(
-      'ServerConfigController.initialize restores persisted vi language',
+      'ServerConfigController.initialize defaults to vi when unset and restores persisted en language',
       () async {
-        final prefs = FakeAppPreferences();
-        await prefs.setAppLanguage('vi');
-
-        final container = createTestContainer(
+        final unsetPrefs = FakeAppPreferences();
+        final defaultContainer = createTestContainer(
           overrides: [
             tbStorageProvider.overrideWithValue(FakeSecureStorage()),
-            tbAppPreferencesProvider.overrideWithValue(prefs),
+            tbAppPreferencesProvider.overrideWithValue(unsetPrefs),
             tbHttpClientAdapterProvider.overrideWithValue(MockDioAdapter()),
             wsChannelFactoryProvider.overrideWithValue(
               (_) => FakeWebSocketChannel(),
             ),
           ],
         );
+        await defaultContainer.read(serverConfigProvider.notifier).initialize();
+        expect(defaultContainer.read(appLanguageProvider), AppLanguage.vi);
 
-        await container.read(serverConfigProvider.notifier).initialize();
-        expect(container.read(appLanguageProvider), AppLanguage.vi);
+        final enPrefs = FakeAppPreferences();
+        await enPrefs.setAppLanguage('en');
+        final enContainer = createTestContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(FakeSecureStorage()),
+            tbAppPreferencesProvider.overrideWithValue(enPrefs),
+            tbHttpClientAdapterProvider.overrideWithValue(MockDioAdapter()),
+            wsChannelFactoryProvider.overrideWithValue(
+              (_) => FakeWebSocketChannel(),
+            ),
+          ],
+        );
+        await enContainer.read(serverConfigProvider.notifier).initialize();
+        expect(enContainer.read(appLanguageProvider), AppLanguage.en);
       },
     );
 
     testWidgets(
-      'TbStatusBadge localizes ONLINE, OFFLINE, and LIVE labels in Tiếng Việt',
+      'TbStatusBadge localizes ONLINE, OFFLINE, and LIVE labels in Tiếng Việt by default',
       (tester) async {
         await tester.pumpWidget(
           ProviderScope(
-            overrides: [
-              appLanguageProvider.overrideWith(() => _InitialViLanguage()),
-            ],
             child: Consumer(
               builder: (context, ref, _) {
                 final lang = ref.watch(appLanguageProvider);
@@ -245,10 +267,23 @@ void main() {
         expect(find.text('TRỰC TIẾP'), findsOneWidget);
       },
     );
-  });
-}
 
-class _InitialViLanguage extends AppLanguageNotifier {
-  @override
-  AppLanguage build() => AppLanguage.vi;
+    test(
+      'TbStrings.vi provides Vietnamese labels across core navigation and device config',
+      () {
+        const vi = TbStrings.vi;
+        expect(vi.isVi, isTrue);
+        expect(vi.navHome, 'Trang chủ');
+        expect(vi.navAlarms, 'Cảnh báo');
+        expect(vi.navDevices, 'Thiết bị');
+        expect(vi.navMore, 'Thêm');
+        expect(vi.configSectionTitle, 'Cấu hình');
+        expect(vi.rebootDevice, 'Khởi động lại thiết bị');
+        expect(vi.editDeviceInfo, 'Sửa thông tin thiết bị');
+        expect(vi.otaPackages, 'Gói OTA');
+        expect(vi.tr('Xin chào', 'Hello'), 'Xin chào');
+        expect(TbStrings.en.tr('Xin chào', 'Hello'), 'Hello');
+      },
+    );
+  });
 }

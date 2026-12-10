@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
@@ -40,6 +41,7 @@ class _TbSimplifiedTelemetryViewState extends State<TbSimplifiedTelemetryView> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final snap = widget.snapshot;
     final hasAnyContent =
         snap.waterLevel != null ||
@@ -49,10 +51,13 @@ class _TbSimplifiedTelemetryViewState extends State<TbSimplifiedTelemetryView> {
         (widget.showFirmwareCard && snap.firmware != null);
 
     if (!hasAnyContent) {
-      return const TbEmptyState(
+      return TbEmptyState(
         icon: TbIconKind.sensorNode,
-        title: 'No telemetry yet',
-        subtitle: 'Waiting for sensor readings',
+        title: l10n.tr('Chưa có dữ liệu đo', 'No telemetry yet'),
+        subtitle: l10n.tr(
+          'Đang chờ dữ liệu từ cảm biến',
+          'Waiting for sensor readings',
+        ),
       );
     }
 
@@ -64,6 +69,12 @@ class _TbSimplifiedTelemetryViewState extends State<TbSimplifiedTelemetryView> {
               .firstOrNull ??
           snap.primaryTrends.first;
     }
+
+    final batteryPill = snap.battery != null
+        ? (snap.battery!.formattedVoltageSubtitle != null
+              ? '${snap.battery!.formattedPercent} · ${snap.battery!.formattedVoltageSubtitle}'
+              : snap.battery!.formattedPercent)
+        : '%';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -96,7 +107,10 @@ class _TbSimplifiedTelemetryViewState extends State<TbSimplifiedTelemetryView> {
                             ),
                             label: Text(
                               snap.primaryTrends[i].unit.isEmpty
-                                  ? '${snap.primaryTrends[i].title} trend'
+                                  ? l10n.tr(
+                                      'Xu hướng ${snap.primaryTrends[i].title}',
+                                      '${snap.primaryTrends[i].title} trend',
+                                    )
                                   : '${snap.primaryTrends[i].title} (${snap.primaryTrends[i].unit})',
                             ),
                             selected:
@@ -124,10 +138,11 @@ class _TbSimplifiedTelemetryViewState extends State<TbSimplifiedTelemetryView> {
         if (snap.batteryUsageTrend != null)
           TbSectionCard(
             key: const Key('battery-usage-chart-card'),
-            title: 'Battery Usage (${widget.windowLabel})',
-            trailing: snap.battery != null
-                ? _UnitPill(unit: snap.battery!.formattedPercent)
-                : const _UnitPill(unit: '%'),
+            title: l10n.tr(
+              'Mức pin (${widget.windowLabel})',
+              'Battery Usage (${widget.windowLabel})',
+            ),
+            trailing: _UnitPill(unit: batteryPill),
             child: _ReadableTrendChart(
               series: snap.batteryUsageTrend!,
               fixedMin: 0,
@@ -329,6 +344,7 @@ class _CompactFirmwareCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -350,7 +366,10 @@ class _CompactFirmwareCard extends StatelessWidget {
 
     return Semantics(
       container: true,
-      label: 'Firmware $titlePart, state ${firmware.normalizedState}',
+      label: l10n.tr(
+        'Firmware $titlePart, trạng thái ${firmware.normalizedState}',
+        'Firmware $titlePart, state ${firmware.normalizedState}',
+      ),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: scheme.surfaceContainerLow,
@@ -376,7 +395,7 @@ class _CompactFirmwareCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Current Firmware',
+                      l10n.tr('Firmware đang chạy', 'Current Firmware'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.labelMedium?.copyWith(

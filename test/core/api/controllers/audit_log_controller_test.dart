@@ -517,7 +517,7 @@ void main() {
       'seeded logs are served offline with local search and action filters',
       () async {
         await container.read(authProvider.notifier).loginDemo();
-        const pumpQuery = TbAuditLogQuery(textSearch: 'pump');
+        const pumpQuery = TbAuditLogQuery(textSearch: 'station-02');
         const ackQuery = TbAuditLogQuery(actionTypes: ['ALARM_ACK']);
         container.listen(auditLogsListProvider(_tenantQuery), (_, _) {});
         container.listen(auditLogsListProvider(pumpQuery), (_, _) {});

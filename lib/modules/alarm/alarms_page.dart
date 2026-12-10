@@ -460,9 +460,9 @@ class _AlarmsPageState extends ConsumerState<AlarmsPage> {
                       id: effectiveSelectedId,
                       embedded: true,
                     )
-                  : const TbEmptyState(
+                  : TbEmptyState(
                       icon: TbIconKind.navAlarms,
-                      title: 'Select an alarm',
+                      title: l10n.tr('Chọn cảnh báo', 'Select an alarm'),
                     ),
             ),
           ],
@@ -494,15 +494,19 @@ class _AlarmRowCard extends StatelessWidget {
   final VoidCallback? onAck;
   final VoidCallback? onClear;
 
-  String _relativeTime(int epochMs) {
-    if (epochMs <= 0) return 'now';
+  String _relativeTime(int epochMs, TbStrings l10n) {
+    if (epochMs <= 0) return l10n.tr('vừa xong', 'now');
     final diff = DateTime.now().difference(
       DateTime.fromMillisecondsSinceEpoch(epochMs),
     );
-    if (diff.inSeconds < 60) return 'now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
+    if (diff.inSeconds < 60) return l10n.tr('vừa xong', 'now');
+    if (diff.inMinutes < 60) {
+      return l10n.tr('${diff.inMinutes}p trước', '${diff.inMinutes}m ago');
+    }
+    if (diff.inHours < 24) {
+      return l10n.tr('${diff.inHours}g trước', '${diff.inHours}h ago');
+    }
+    return l10n.tr('${diff.inDays}ng trước', '${diff.inDays}d ago');
   }
 
   String _initials(String name) {
@@ -514,6 +518,7 @@ class _AlarmRowCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final tone = AlarmTone.of(
       TbStatusColors.of(context),
@@ -534,7 +539,10 @@ class _AlarmRowCard extends StatelessWidget {
         TbIcons.kindForSeverity(alarm.severity),
         size: DesignTokens.iconMedium,
         color: tone.onContainer,
-        semanticLabel: '${alarm.severity.label} alarm',
+        semanticLabel: l10n.tr(
+          'Cảnh báo ${l10n.severityChipLabel(alarm.severity)}',
+          '${alarm.severity.label} alarm',
+        ),
       ),
     );
     final leading = enableHero
@@ -573,7 +581,7 @@ class _AlarmRowCard extends StatelessWidget {
               leading: leading,
               title: alarm.type,
               meta:
-                  '${alarm.displayOriginator} · ${_relativeTime(alarm.createdTime)}',
+                  '${alarm.displayOriginator} · ${_relativeTime(alarm.createdTime, l10n)}',
               metaMaxLines: 2,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -599,7 +607,10 @@ class _AlarmRowCard extends StatelessWidget {
                     UserInfoAvatarWidget(
                       shortName: _initials(alarm.assigneeName!),
                       size: 24,
-                      semanticLabel: 'Assigned to ${alarm.assigneeName}',
+                      semanticLabel: l10n.tr(
+                        'Giao cho ${alarm.assigneeName}',
+                        'Assigned to ${alarm.assigneeName}',
+                      ),
                     ),
                   ],
                 ],

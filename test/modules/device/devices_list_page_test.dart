@@ -191,6 +191,17 @@ class _ControlledDevicesListRepo implements DeviceRepository {
     String deviceId, {
     String? firmwareId,
   }) async => getDeviceInfo(deviceId);
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) async => getDeviceInfo(deviceId);
 }
 
 /// A complete live snapshot where every listed device has the given active flag.
@@ -669,6 +680,64 @@ void main() {
 
         expect(find.text('Temperature Sensor 01'), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'filters cached devices immediately while typing and clears cleanly',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('devices-list-search-toggle')));
+        await tester.pumpAndSettle();
+
+        // Type draft query without waiting full 300ms debounce
+        await tester.enterText(find.byType(TextField), 'Room 101');
+        await tester.pump();
+
+        expect(find.text('Temperature Sensor 01'), findsOneWidget);
+        expect(find.text('Energy Meter 02'), findsNothing);
+      },
+    );
+
+    test(
+      'DemoDeviceRepository matches Vietnamese accents and telemetry insensitively',
+      () async {
+        final demoRepo = DemoDeviceRepository([
+          MockDevice(
+            id: 'vn-1',
+            name: 'Cảm biến Cầu Giấy',
+            label: 'Trần Duy Hưng - Hà Nội',
+            type: 'Air Quality Sensor',
+            active: true,
+            createdTime: DateTime(2025, 7, 1),
+            customerName: 'Hà Nội Ops',
+            telemetry: const {'pm25': '18.5'},
+          ),
+          MockDevice(
+            id: 'vn-2',
+            name: 'Smart Meter Thủ Đức',
+            label: 'TP. Hồ Chí Minh',
+            type: 'Smart Meter',
+            active: true,
+            createdTime: DateTime(2025, 7, 2),
+            customerName: 'Saigon Ops',
+            telemetry: const {'power': '4.2 kW'},
+          ),
+        ]);
+
+        final byNoAccentName = await demoRepo.getDevices(
+          const PageQuery(textSearch: 'cau giay ha noi'),
+          const TbDeviceQuery(textSearch: 'cau giay ha noi'),
+        );
+        expect(byNoAccentName.data.map((d) => d.id), ['vn-1']);
+
+        final byNoAccentLabel = await demoRepo.getDevices(
+          const PageQuery(textSearch: 'thu duc'),
+          const TbDeviceQuery(textSearch: 'thu duc'),
+        );
+        expect(byNoAccentLabel.data.map((d) => d.id), ['vn-2']);
       },
     );
   });

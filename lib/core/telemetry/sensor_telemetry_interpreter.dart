@@ -33,6 +33,7 @@ class WaterLevelSummary {
     required this.dangerThreshold,
     required this.tone,
     this.rateOfRisePerHour,
+    this.rateUnit,
   });
 
   final String key;
@@ -42,6 +43,7 @@ class WaterLevelSummary {
   final double dangerThreshold;
   final SensorReadingTone tone;
   final double? rateOfRisePerHour;
+  final String? rateUnit;
 
   String get formattedLevel =>
       '${_formatCleanNumber(levelValue, maxDecimals: unit == 'm' ? 2 : 0)} $unit'
@@ -50,16 +52,19 @@ class WaterLevelSummary {
   String? get formattedRisingRate {
     final rate = rateOfRisePerHour;
     if (rate == null) return null;
+    final resolvedRateUnit = rateUnit ?? '$unit/1h';
+    final isPerMinute =
+        resolvedRateUnit.contains('min') || resolvedRateUnit.contains('phút');
     final rounded = _formatCleanNumber(
       rate.abs(),
-      maxDecimals: unit == 'm' ? 2 : 0,
+      maxDecimals: unit == 'm' ? 2 : (isPerMinute ? 1 : 0),
     );
     final sign = rate > 0.05
         ? '+'
         : rate < -0.05
         ? '-'
         : '';
-    return '$sign$rounded $unit/1h';
+    return '$sign$rounded $resolvedRateUnit';
   }
 }
 
@@ -70,15 +75,23 @@ class BatterySummary {
     required this.key,
     required this.percent,
     this.rawVoltage,
+    this.rawMillivolts,
     this.usageSeries = const <TbTsPoint>[],
   });
 
   final String key;
   final int percent;
   final double? rawVoltage;
+  final int? rawMillivolts;
   final List<TbTsPoint> usageSeries;
 
   String get formattedPercent => '$percent%';
+
+  String? get formattedVoltageSubtitle {
+    if (rawMillivolts != null) return '$rawMillivolts mV';
+    if (rawVoltage != null) return '${rawVoltage!.toStringAsFixed(2)} V';
+    return null;
+  }
 
   SensorReadingTone get tone {
     if (percent <= 15) return SensorReadingTone.critical;
@@ -295,6 +308,7 @@ abstract final class SensorTelemetryInterpreter {
     String? fallbackLabel,
     String? assignedFirmwareVersion,
     String? assignedFirmwareTitle,
+    bool isVi = false,
   }) {
     final geoPoint = extractGeoPoint(
       attributes: attributes,
@@ -313,10 +327,11 @@ abstract final class SensorTelemetryInterpreter {
       latest: latest,
       history: history,
       attributes: attributes,
+      isVi: isVi,
     );
 
     final battery = _extractBattery(latest: latest, history: history);
-    final signal = _extractSignal(latest: latest);
+    final signal = _extractSignal(latest: latest, isVi: isVi);
 
     final kpis = <SimplifiedKpiItem>[];
 
@@ -338,12 +353,17 @@ abstract final class SensorTelemetryInterpreter {
         continue;
       }
       // Battery and Signal are added via their normalized summaries below so multiple
-      // raw keys (`vbat` + `batteryLevel`) don't duplicate.
+      // raw keys (`battery_mv` + `battery_pct` or `vbat` + `batteryLevel`) don't duplicate.
       if (_isBatteryKey(normKey, entry.value) || _isSignalKey(normKey)) {
         continue;
       }
 
-      final formatted = _formatProcessKpi(rawKey, normKey, entry.value);
+      final formatted = _formatProcessKpi(
+        rawKey,
+        normKey,
+        entry.value,
+        isVi: isVi,
+      );
       if (formatted != null) {
         kpis.add(formatted);
       }
@@ -353,10 +373,11 @@ abstract final class SensorTelemetryInterpreter {
       kpis.add(
         SimplifiedKpiItem(
           key: battery.key,
-          label: 'Battery',
+          label: isVi ? 'Pin' : 'Battery',
           value: battery.formattedPercent,
           iconKind: TbIconKind.battery,
           tone: battery.tone,
+          subtitle: battery.formattedVoltageSubtitle,
         ),
       );
     }
@@ -365,7 +386,7 @@ abstract final class SensorTelemetryInterpreter {
       kpis.add(
         SimplifiedKpiItem(
           key: signal.key,
-          label: 'Signal',
+          label: isVi ? 'Tín hiệu' : 'Signal',
           value: signal.qualityLabel,
           iconKind: TbIconKind.signalRssi,
           tone: signal.tone,
@@ -374,7 +395,7 @@ abstract final class SensorTelemetryInterpreter {
       );
     }
 
-    // Build curated primary trend series (excluding fw_*, coordinates, signal, battery, booleans).
+    // Build curated primary trend series (excluding fw_*, coordinates, signal, battery, counters/enums).
     final primaryTrends = <CuratedTrendSeries>[];
     final candidateKeys = <String>{...history.keys, ...latest.keys};
 
@@ -383,7 +404,8 @@ abstract final class SensorTelemetryInterpreter {
       if (_isCoordinateKey(norm) ||
           _isFirmwareKey(norm) ||
           _isSignalKey(norm) ||
-          _isRisingRateKey(norm)) {
+          _isRisingRateKey(norm) ||
+          _isNonTrendDiagnosticKey(norm)) {
         continue;
       }
       final latestPt = latest[key];
@@ -397,7 +419,7 @@ abstract final class SensorTelemetryInterpreter {
           .toList(growable: false);
       if (numericPts.length < 2) continue;
 
-      final meta = _seriesLabelAndUnit(key, norm, latestPt);
+      final meta = _seriesLabelAndUnit(key, norm, latestPt, isVi: isVi);
       final isWaterKey = waterLevel != null && key == waterLevel.key;
       primaryTrends.add(
         CuratedTrendSeries(
@@ -420,7 +442,7 @@ abstract final class SensorTelemetryInterpreter {
     final batteryTrend = (battery != null && battery.usageSeries.length >= 2)
         ? CuratedTrendSeries(
             key: battery.key,
-            title: 'Battery Usage',
+            title: isVi ? 'Mức pin theo thời gian' : 'Battery Usage',
             unit: '%',
             points: battery.usageSeries,
             watchThreshold: 30,
@@ -463,6 +485,17 @@ abstract final class SensorTelemetryInterpreter {
     final norm = _normalizeKey(key);
     final text = (rawText ?? '').toLowerCase();
 
+    // Millivolt-based battery reading (`battery_mv`, e.g. 3000mV..4200mV).
+    if (norm.endsWith('mv') ||
+        norm.contains('millivolt') ||
+        text.contains('mv')) {
+      final volts = numericValue / 1000.0;
+      if (volts >= 1.8 && volts <= 4.5) {
+        final pct = ((volts - 3.0) / 1.2) * 100.0;
+        return pct.round().clamp(0, 100);
+      }
+    }
+
     // Voltage-based battery reading (`vbat`, `battery_voltage`, e.g. 3.0V..4.2V or 10.8V..12.8V).
     if (norm.contains('volt') ||
         norm.contains('vbat') ||
@@ -492,6 +525,7 @@ abstract final class SensorTelemetryInterpreter {
     required Map<String, TbTsPoint> latest,
     required Map<String, List<TbTsPoint>> history,
     required Map<String, Object?> attributes,
+    required bool isVi,
   }) {
     String? levelKey;
     TbTsPoint? levelPt;
@@ -514,33 +548,63 @@ abstract final class SensorTelemetryInterpreter {
     final rawStr = levelPt.displayValue;
     final unit = _extractUnit(rawStr, fallback: 'cm');
 
+    final explicitWatch = _findAttrDouble(attributes, const {
+      'watchthreshold',
+      'watchlevel',
+      'warninglevel',
+    });
+    final explicitDanger = _findAttrDouble(attributes, const {
+      'dangerthreshold',
+      'dangerlevel',
+      'criticallevel',
+    });
+
+    // SmartFlood dynamic threshold derivation (`install_height_cm` * `threshold_pct` / 100).
+    final installHeight = _findAttrDouble(attributes, const {
+      'installheightcm',
+      'activeinstallheightcm',
+    });
+    final thresholdPct = _findAttrDouble(attributes, const {
+      'thresholdpct',
+      'activethresholdpct',
+    });
+    final watchEnterPctOfThreshold = _findAttrDouble(attributes, const {
+      'watchenterpctofthreshold',
+      'activewatchenterpctofthreshold',
+    });
+
+    double? smartFloodDanger;
+    double? smartFloodWatch;
+    if (installHeight != null &&
+        installHeight > 0 &&
+        thresholdPct != null &&
+        thresholdPct > 0) {
+      smartFloodDanger = installHeight * (thresholdPct / 100.0);
+      final ratio =
+          (watchEnterPctOfThreshold != null &&
+              watchEnterPctOfThreshold > 0 &&
+              watchEnterPctOfThreshold < 100)
+          ? (watchEnterPctOfThreshold / 100.0)
+          : 0.75;
+      smartFloodWatch = smartFloodDanger * ratio;
+    }
+
     final defaultWatch = unit == 'm' ? 0.2 : 20.0;
     final defaultDanger = unit == 'm' ? 0.4 : 40.0;
 
-    final watch =
-        _findAttrDouble(attributes, const {
-          'watchthreshold',
-          'watch_threshold',
-          'warninglevel',
-          'warning_level',
-          'watchlevel',
-        }) ??
-        defaultWatch;
-    final danger =
-        _findAttrDouble(attributes, const {
-          'dangerthreshold',
-          'danger_threshold',
-          'criticallevel',
-          'critical_level',
-          'dangerlevel',
-        }) ??
-        defaultDanger;
+    final danger = explicitDanger ?? smartFloodDanger ?? defaultDanger;
+    final watch = explicitWatch ?? smartFloodWatch ?? defaultWatch;
 
     double? risingRate;
+    String? rateUnit;
     for (final entry in latest.entries) {
-      if (_isRisingRateKey(_normalizeKey(entry.key))) {
+      final norm = _normalizeKey(entry.key);
+      if (_isRisingRateKey(norm)) {
         risingRate =
             entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
+        if (norm.contains('permin')) {
+          rateUnit = isVi ? '$unit/phút' : '$unit/min';
+        }
         break;
       }
     }
@@ -560,11 +624,23 @@ abstract final class SensorTelemetryInterpreter {
       }
     }
 
-    final tone = val >= danger
+    var tone = val >= danger
         ? SensorReadingTone.critical
         : val >= watch
         ? SensorReadingTone.watch
         : SensorReadingTone.normal;
+
+    for (final entry in latest.entries) {
+      if (_normalizeKey(entry.key) == 'reporttype') {
+        final mode = entry.value.displayValue.trim().toLowerCase();
+        if (mode == 'event' || mode == 'emergency') {
+          tone = SensorReadingTone.critical;
+        } else if (mode == 'watch') {
+          tone = _maxTone([tone, SensorReadingTone.watch]);
+        }
+        break;
+      }
+    }
 
     return WaterLevelSummary(
       key: levelKey,
@@ -574,6 +650,7 @@ abstract final class SensorTelemetryInterpreter {
       dangerThreshold: danger,
       tone: tone,
       rateOfRisePerHour: risingRate,
+      rateUnit: rateUnit,
     );
   }
 
@@ -583,11 +660,25 @@ abstract final class SensorTelemetryInterpreter {
   }) {
     String? battKey;
     TbTsPoint? battPt;
+    int? companionMv;
+    double? companionVolts;
 
-    // Prefer direct percentage keys over `vbat` if both exist.
     for (final entry in latest.entries) {
       final norm = _normalizeKey(entry.key);
-      if (_isBatteryKey(norm, entry.value) && !norm.contains('volt')) {
+      if (!_isBatteryKey(norm, entry.value)) continue;
+      final v = entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
+      if (v == null) continue;
+      if (norm.endsWith('mv') || norm.contains('millivolt')) {
+        companionMv ??= v.round();
+      } else if (_isBatteryVoltageKey(norm)) {
+        companionVolts ??= v;
+      }
+    }
+
+    // Prefer direct percentage keys (`battery_pct`, `batteryLevel`, `soc`) over `battery_mv` / `vbat`.
+    for (final entry in latest.entries) {
+      final norm = _normalizeKey(entry.key);
+      if (_isBatteryKey(norm, entry.value) && !_isBatteryVoltageKey(norm)) {
         battKey = entry.key;
         battPt = entry.value;
         break;
@@ -633,14 +724,21 @@ abstract final class SensorTelemetryInterpreter {
     return BatterySummary(
       key: battKey,
       percent: pct,
-      rawVoltage: _normalizeKey(battKey).contains('volt') ? numVal : null,
+      rawVoltage: companionVolts,
+      rawMillivolts: companionMv,
       usageSeries: usagePts,
     );
   }
 
   static SignalSummary? _extractSignal({
     required Map<String, TbTsPoint> latest,
+    required bool isVi,
   }) {
+    String labelGood() => isVi ? 'Tốt' : 'Good';
+    String labelFair() => isVi ? 'TB' : 'Fair';
+    String labelWeak() => isVi ? 'Yếu' : 'Weak';
+    String labelOffline() => isVi ? 'Mất sóng' : 'Offline';
+
     for (final entry in latest.entries) {
       final norm = _normalizeKey(entry.key);
       if (!_isSignalKey(norm)) continue;
@@ -650,7 +748,7 @@ abstract final class SensorTelemetryInterpreter {
           rawText.toLowerCase() == 'disconnected') {
         return SignalSummary(
           key: entry.key,
-          qualityLabel: 'Offline',
+          qualityLabel: labelOffline(),
           tone: SensorReadingTone.offline,
         );
       }
@@ -670,7 +768,7 @@ abstract final class SensorTelemetryInterpreter {
         if (dbm >= -67) {
           return SignalSummary(
             key: entry.key,
-            qualityLabel: 'Good',
+            qualityLabel: labelGood(),
             tone: SensorReadingTone.normal,
             rawDbm: dbm,
           );
@@ -678,14 +776,14 @@ abstract final class SensorTelemetryInterpreter {
         if (dbm >= -82) {
           return SignalSummary(
             key: entry.key,
-            qualityLabel: 'Fair',
+            qualityLabel: labelFair(),
             tone: SensorReadingTone.watch,
             rawDbm: dbm,
           );
         }
         return SignalSummary(
           key: entry.key,
-          qualityLabel: 'Weak',
+          qualityLabel: labelWeak(),
           tone: SensorReadingTone.critical,
           rawDbm: dbm,
         );
@@ -696,20 +794,20 @@ abstract final class SensorTelemetryInterpreter {
       if (pct >= 70) {
         return SignalSummary(
           key: entry.key,
-          qualityLabel: 'Good',
+          qualityLabel: labelGood(),
           tone: SensorReadingTone.normal,
         );
       }
       if (pct >= 40) {
         return SignalSummary(
           key: entry.key,
-          qualityLabel: 'Fair',
+          qualityLabel: labelFair(),
           tone: SensorReadingTone.watch,
         );
       }
       return SignalSummary(
         key: entry.key,
-        qualityLabel: 'Weak',
+        qualityLabel: labelWeak(),
         tone: SensorReadingTone.critical,
       );
     }
@@ -771,13 +869,35 @@ abstract final class SensorTelemetryInterpreter {
   static SimplifiedKpiItem? _formatProcessKpi(
     String rawKey,
     String normKey,
-    TbTsPoint pt,
-  ) {
+    TbTsPoint pt, {
+    required bool isVi,
+  }) {
     final rawStr = pt.displayValue.trim();
     if (rawStr.isEmpty) return null;
 
+    if (normKey == 'reporttype') {
+      final mode = rawStr.toLowerCase();
+      final (display, tone) = switch (mode) {
+        'event' || 'emergency' => (
+          isVi ? 'Khẩn cấp' : 'Emergency',
+          SensorReadingTone.critical,
+        ),
+        'watch' => (isVi ? 'Theo dõi' : 'Watch', SensorReadingTone.watch),
+        'periodic' ||
+        'normal' => (isVi ? 'Bình thường' : 'Normal', SensorReadingTone.normal),
+        _ => (rawStr, SensorReadingTone.normal),
+      };
+      return SimplifiedKpiItem(
+        key: rawKey,
+        label: isVi ? 'Chế độ đo' : 'Report Mode',
+        value: display,
+        iconKind: TbIconKind.livePulse,
+        tone: tone,
+      );
+    }
+
     final numVal = pt.numericValue ?? _parseDouble(pt.rawValue);
-    final meta = _seriesLabelAndUnit(rawKey, normKey, pt);
+    final meta = _seriesLabelAndUnit(rawKey, normKey, pt, isVi: isVi);
 
     if (numVal == null) {
       return SimplifiedKpiItem(
@@ -791,15 +911,19 @@ abstract final class SensorTelemetryInterpreter {
     // Rising rate standalone formatting
     if (_isRisingRateKey(normKey)) {
       final sign = numVal > 0.05 ? '+' : '';
-      final unit = meta.unit.isEmpty ? 'cm/h' : meta.unit;
+      final defaultUnit = normKey.contains('permin')
+          ? (isVi ? 'cm/phút' : 'cm/min')
+          : (isVi ? 'cm/giờ' : 'cm/h');
+      final unit = meta.unit.isEmpty ? defaultUnit : meta.unit;
+      final isPerMin = normKey.contains('permin');
       return SimplifiedKpiItem(
         key: rawKey,
-        label: 'Rising Rate',
+        label: isVi ? 'Tốc độ dâng' : 'Rising Rate',
         value: '$sign${_formatCleanNumber(numVal, maxDecimals: 1)} $unit',
         iconKind: TbIconKind.waterSensor,
-        tone: numVal >= 15
+        tone: numVal >= (isPerMin ? 2.0 : 15.0)
             ? SensorReadingTone.critical
-            : numVal >= 5
+            : numVal >= (isPerMin ? 0.5 : 5.0)
             ? SensorReadingTone.watch
             : SensorReadingTone.normal,
       );
@@ -810,7 +934,11 @@ abstract final class SensorTelemetryInterpreter {
           when normKey.contains('co2') ||
               normKey.contains('humid') ||
               normKey.contains('rain') ||
-              normKey.contains('speed') =>
+              normKey.contains('speed') ||
+              normKey.contains('count') ||
+              normKey.contains('outlier') ||
+              normKey == 'waterlevelpct' ||
+              normKey == 'waterdistancecm' =>
         0,
       _ => 1,
     };
@@ -822,9 +950,22 @@ abstract final class SensorTelemetryInterpreter {
         : '$formattedNum ${meta.unit}';
 
     var tone = SensorReadingTone.normal;
-    if (normKey.contains('temp') && numVal >= 35) {
+    if (normKey.contains('temp') && numVal >= 45) {
       tone = SensorReadingTone.critical;
-    } else if (normKey.contains('temp') && numVal >= 30) {
+    } else if (normKey.contains('temp') &&
+        normKey != 'temperaturec' &&
+        numVal >= 35) {
+      tone = SensorReadingTone.critical;
+    } else if (normKey.contains('temp') &&
+        normKey != 'temperaturec' &&
+        numVal >= 30) {
+      tone = SensorReadingTone.watch;
+    } else if ((normKey.startsWith('error') || normKey == 'hasoutlier') &&
+        numVal > 0) {
+      tone = SensorReadingTone.watch;
+    } else if (normKey == 'waterlevelpct' && numVal >= 90) {
+      tone = SensorReadingTone.critical;
+    } else if (normKey == 'waterlevelpct' && numVal >= 70) {
       tone = SensorReadingTone.watch;
     }
 
@@ -840,71 +981,128 @@ abstract final class SensorTelemetryInterpreter {
   static ({String label, String unit}) _seriesLabelAndUnit(
     String rawKey,
     String normKey,
-    TbTsPoint? pt,
-  ) {
+    TbTsPoint? pt, {
+    required bool isVi,
+  }) {
     final rawText = pt?.displayValue ?? '';
     if (_isWaterLevelKey(normKey)) {
       return (
-        label: 'Water Level',
+        label: isVi ? 'Mực nước' : 'Water Level',
+        unit: _extractUnit(rawText, fallback: 'cm'),
+      );
+    }
+    if (normKey == 'waterlevelpct') {
+      return (label: isVi ? 'Mực nước (%)' : 'Water Level (%)', unit: '%');
+    }
+    if (normKey == 'waterdistancecm') {
+      return (
+        label: isVi ? 'Khoảng cách nước' : 'Water Distance',
         unit: _extractUnit(rawText, fallback: 'cm'),
       );
     }
     if (_isRisingRateKey(normKey)) {
+      final fallbackUnit = normKey.contains('permin')
+          ? (isVi ? 'cm/phút' : 'cm/min')
+          : 'cm/h';
       return (
-        label: 'Rising Rate',
-        unit: _extractUnit(rawText, fallback: 'cm/h'),
+        label: isVi ? 'Tốc độ dâng' : 'Rising Rate',
+        unit: _extractUnit(rawText, fallback: fallbackUnit),
       );
     }
+    if (normKey == 'temperaturec') {
+      return (
+        label: isVi ? 'Nhiệt độ mạch' : 'Board Temp',
+        unit: _extractUnit(rawText, fallback: '°C'),
+      );
+    }
+    if (normKey == 'validcount') {
+      return (label: isVi ? 'Mẫu hợp lệ' : 'Valid Samples', unit: '');
+    }
+    if (normKey == 'hasoutlier') {
+      return (label: isVi ? 'Mẫu nhiễu' : 'Outliers', unit: '');
+    }
+    final errMatch = RegExp(r'^error(\d+)count$').firstMatch(normKey);
+    if (errMatch != null) {
+      final code = errMatch.group(1)!;
+      return (label: isVi ? 'Lỗi CB #$code' : 'Sensor Err #$code', unit: '');
+    }
     if (normKey.contains('flow')) {
-      return (label: 'Flow Rate', unit: _extractUnit(rawText, fallback: 'm/s'));
+      return (
+        label: isVi ? 'Lưu lượng' : 'Flow Rate',
+        unit: _extractUnit(rawText, fallback: 'm/s'),
+      );
     }
     if (normKey.contains('rain') || normKey.contains('precip')) {
-      return (label: 'Rainfall', unit: _extractUnit(rawText, fallback: 'mm'));
+      return (
+        label: isVi ? 'Lượng mưa' : 'Rainfall',
+        unit: _extractUnit(rawText, fallback: 'mm'),
+      );
     }
     if (normKey == 'targettemp' || normKey == 'setpoint') {
       return (
-        label: 'Target Temp',
+        label: isVi ? 'Nhiệt độ đặt' : 'Target Temp',
         unit: _extractUnit(rawText, fallback: '°C'),
       );
     }
     if (normKey.contains('temp')) {
       return (
-        label: 'Temperature',
+        label: isVi ? 'Nhiệt độ' : 'Temperature',
         unit: _extractUnit(rawText, fallback: '°C'),
       );
     }
     if (normKey.contains('humid')) {
-      return (label: 'Humidity', unit: '%');
+      return (label: isVi ? 'Độ ẩm' : 'Humidity', unit: '%');
     }
     if (normKey.contains('co2')) {
       return (label: 'CO₂', unit: _extractUnit(rawText, fallback: 'ppm'));
     }
     if (normKey.contains('press')) {
-      return (label: 'Pressure', unit: _extractUnit(rawText, fallback: 'bar'));
+      return (
+        label: isVi ? 'Áp suất' : 'Pressure',
+        unit: _extractUnit(rawText, fallback: 'bar'),
+      );
     }
     if (normKey.contains('power') || normKey.contains('pvgen')) {
-      return (label: 'Power', unit: _extractUnit(rawText, fallback: 'kW'));
+      return (
+        label: isVi ? 'Công suất' : 'Power',
+        unit: _extractUnit(rawText, fallback: 'kW'),
+      );
     }
     if (normKey.contains('volt')) {
-      return (label: 'Voltage', unit: _extractUnit(rawText, fallback: 'V'));
+      return (
+        label: isVi ? 'Điện áp' : 'Voltage',
+        unit: _extractUnit(rawText, fallback: 'V'),
+      );
     }
     if (normKey.contains('current')) {
-      return (label: 'Current', unit: _extractUnit(rawText, fallback: 'A'));
+      return (
+        label: isVi ? 'Dòng điện' : 'Current',
+        unit: _extractUnit(rawText, fallback: 'A'),
+      );
     }
     if (normKey.contains('energy')) {
-      return (label: 'Energy', unit: _extractUnit(rawText, fallback: 'kWh'));
+      return (
+        label: isVi ? 'Điện năng' : 'Energy',
+        unit: _extractUnit(rawText, fallback: 'kWh'),
+      );
     }
     if (normKey == 'ph' || normKey == 'waterph') {
-      return (label: 'Water pH', unit: '');
+      return (label: isVi ? 'Độ pH' : 'Water pH', unit: '');
     }
     if (normKey.contains('turbid')) {
-      return (label: 'Turbidity', unit: _extractUnit(rawText, fallback: 'NTU'));
+      return (
+        label: isVi ? 'Độ đục' : 'Turbidity',
+        unit: _extractUnit(rawText, fallback: 'NTU'),
+      );
     }
     if (normKey.contains('speed')) {
-      return (label: 'Speed', unit: _extractUnit(rawText, fallback: 'km/h'));
+      return (
+        label: isVi ? 'Tốc độ' : 'Speed',
+        unit: _extractUnit(rawText, fallback: 'km/h'),
+      );
     }
     if (normKey.contains('fuel')) {
-      return (label: 'Fuel', unit: '%');
+      return (label: isVi ? 'Nhiên liệu' : 'Fuel', unit: '%');
     }
 
     return (label: _humanizeKey(rawKey), unit: _extractUnit(rawText));
@@ -935,14 +1133,16 @@ abstract final class SensorTelemetryInterpreter {
 
   static int _trendPriority(String normKey) {
     if (_isWaterLevelKey(normKey)) return 0;
-    if (normKey.contains('temp') && normKey != 'targettemp') return 1;
-    if (normKey.contains('flow')) return 2;
-    if (normKey.contains('power')) return 3;
-    if (normKey.contains('rain')) return 4;
-    if (normKey.contains('humid')) return 5;
-    if (normKey.contains('press')) return 6;
-    if (normKey.contains('volt')) return 7;
-    if (normKey.contains('speed')) return 8;
+    if (normKey == 'waterlevelpct') return 1;
+    if (normKey == 'waterdistancecm') return 2;
+    if (normKey.contains('temp') && normKey != 'targettemp') return 3;
+    if (normKey.contains('flow')) return 4;
+    if (normKey.contains('power')) return 5;
+    if (normKey.contains('rain')) return 6;
+    if (normKey.contains('humid')) return 7;
+    if (normKey.contains('press')) return 8;
+    if (normKey.contains('volt')) return 9;
+    if (normKey.contains('speed')) return 10;
     return 20;
   }
 
@@ -981,6 +1181,7 @@ abstract final class SensorTelemetryInterpreter {
 
   static bool _isWaterLevelKey(String normKey) =>
       normKey == 'waterlevel' ||
+      normKey == 'waterlevelcm' ||
       normKey == 'floodlevel' ||
       normKey == 'level' ||
       normKey == 'waterdepth' ||
@@ -989,8 +1190,22 @@ abstract final class SensorTelemetryInterpreter {
   static bool _isRisingRateKey(String normKey) =>
       normKey == 'risingrate' ||
       normKey == 'rateofrise' ||
+      normKey == 'rateofrisecmpermin' ||
+      normKey == 'rateofrisecmh' ||
       normKey == 'levelrate' ||
       normKey == 'waterrisingrate';
+
+  static bool _isNonTrendDiagnosticKey(String normKey) =>
+      normKey == 'reporttype' ||
+      normKey == 'validcount' ||
+      normKey == 'hasoutlier' ||
+      RegExp(r'^error\d+count$').hasMatch(normKey);
+
+  static bool _isBatteryVoltageKey(String normKey) =>
+      normKey.contains('volt') ||
+      normKey == 'vbat' ||
+      normKey.endsWith('mv') ||
+      normKey.contains('millivolt');
 
   static bool _isBatteryKey(String normKey, TbTsPoint? pt) {
     if (normKey.contains('batt') ||
@@ -1010,6 +1225,7 @@ abstract final class SensorTelemetryInterpreter {
 
   static bool _isSignalKey(String normKey) =>
       normKey == 'rssi' ||
+      normKey == 'rssidbm' ||
       normKey == 'signal' ||
       normKey == 'signalstrength' ||
       normKey == 'wifirssi' ||

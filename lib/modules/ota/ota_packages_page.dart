@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
@@ -101,16 +102,22 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
   }
 
   Future<bool> _confirmAndDelete(TbOtaPackageInfo pkg) async {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete OTA package?'),
-        content: Text('Remove "${pkg.displayTag}" permanently?'),
+        title: Text(l10n.tr('Xóa gói OTA?', 'Delete OTA package?')),
+        content: Text(
+          l10n.tr(
+            'Xóa vĩnh viễn "${pkg.displayTag}"?',
+            'Remove "${pkg.displayTag}" permanently?',
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -118,7 +125,7 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
               foregroundColor: scheme.onError,
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Delete'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -133,7 +140,9 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
         if (_selectedPackageId == pkg.id) {
           setState(() => _selectedPackageId = null);
         }
-        _showSnackBar('Deleted ${pkg.displayTag}');
+        _showSnackBar(
+          l10n.tr('Đã xóa ${pkg.displayTag}', 'Deleted ${pkg.displayTag}'),
+        );
       }
       return true;
     } on TbFailure catch (e) {
@@ -149,6 +158,7 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
     TbOtaPackageInfo pkg,
     String profileLabel,
   ) async {
+    final l10n = context.l10n;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -162,7 +172,9 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
           onCopyChecksum: (checksum) {
             Clipboard.setData(ClipboardData(text: checksum));
             Navigator.of(sheetContext).pop();
-            _showSnackBar('Checksum copied');
+            _showSnackBar(
+              l10n.tr('Đã sao chép mã kiểm tra', 'Checksum copied'),
+            );
           },
           onDelete: () async {
             Navigator.of(sheetContext).pop();
@@ -175,6 +187,7 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
     final isTwoPane = width >= DesignTokens.mediumMaxWidth;
@@ -187,17 +200,20 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
     };
 
     String resolveProfileName(String? id) {
-      if (id == null || id.isEmpty) return 'All profiles';
+      if (id == null || id.isEmpty) {
+        return l10n.tr('Tất cả cấu hình', 'All profiles');
+      }
+      final shortId = id.substring(0, id.length.clamp(0, 8));
       return profileNames[id] ??
-          'Profile ${id.substring(0, id.length.clamp(0, 8))}';
+          l10n.tr('Cấu hình $shortId', 'Profile $shortId');
     }
 
     final appBar = _isSearching
         ? TbAppSearchBar(
-            searchHint: 'Search OTA packages...',
+            searchHint: l10n.tr('Tìm gói OTA...', 'Search OTA packages...'),
             onSearch: _handleSearch,
             leading: IconButton(
-              tooltip: 'Close search',
+              tooltip: l10n.closeSearch,
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -208,10 +224,10 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
           )
         : TbAppBar(
             canGoBack: false,
-            title: const Text('OTA Packages'),
+            title: Text(l10n.otaPackages),
             actions: [
               IconButton(
-                tooltip: 'Search OTA packages',
+                tooltip: l10n.tr('Tìm gói OTA', 'Search OTA packages'),
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -235,18 +251,18 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
             spacing: DesignTokens.spacing8,
             children: [
               FilterChip(
-                label: const Text('All'),
+                label: Text(l10n.all),
                 selected: _selectedType == null,
                 onSelected: (_) => setState(() => _selectedType = null),
               ),
               FilterChip(
-                label: const Text('Firmware'),
+                label: Text(l10n.tr('Firmware', 'Firmware')),
                 selected: _selectedType == OtaPackageType.firmware,
                 onSelected: (_) =>
                     setState(() => _selectedType = OtaPackageType.firmware),
               ),
               FilterChip(
-                label: const Text('Software'),
+                label: Text(l10n.tr('Phần mềm', 'Software')),
                 selected: _selectedType == OtaPackageType.software,
                 onSelected: (_) =>
                     setState(() => _selectedType = OtaPackageType.software),
@@ -262,12 +278,18 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
               return TbEmptyState(
                 icon: TbIconKind.navOta,
                 title: is403
-                    ? 'Access Restricted'
-                    : 'Failed to load OTA packages',
+                    ? l10n.accessRestricted
+                    : l10n.tr(
+                        'Không tải được gói OTA',
+                        'Failed to load OTA packages',
+                      ),
                 subtitle: is403
-                    ? 'You do not have permission to view OTA packages.'
+                    ? l10n.tr(
+                        'Bạn không có quyền xem gói OTA.',
+                        'You do not have permission to view OTA packages.',
+                      )
                     : (failure?.message ?? error.toString()),
-                actionLabel: is403 ? null : 'Retry',
+                actionLabel: is403 ? null : l10n.retry,
                 onAction: is403
                     ? null
                     : () => ref
@@ -292,12 +314,18 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
                 return TbEmptyState(
                   icon: TbIconKind.navOta,
                   title: isFiltered
-                      ? 'No matching packages'
-                      : 'No OTA packages',
+                      ? l10n.tr('Không có gói phù hợp', 'No matching packages')
+                      : l10n.tr('Chưa có gói OTA', 'No OTA packages'),
                   subtitle: isFiltered
-                      ? 'Adjust your search or package type filter.'
-                      : 'Uploaded firmware and software images appear here.',
-                  actionLabel: isFiltered ? 'Clear filters' : null,
+                      ? l10n.tr(
+                          'Điều chỉnh từ khóa tìm kiếm hoặc bộ lọc loại gói.',
+                          'Adjust your search or package type filter.',
+                        )
+                      : l10n.tr(
+                          'Các bản firmware và phần mềm đã tải lên sẽ hiển thị tại đây.',
+                          'Uploaded firmware and software images appear here.',
+                        ),
+                  actionLabel: isFiltered ? l10n.clearFilters : null,
                   onAction: isFiltered
                       ? () => setState(() {
                           _searchQuery = null;
@@ -421,13 +449,21 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
                             ),
                             onCopyChecksum: (checksum) {
                               Clipboard.setData(ClipboardData(text: checksum));
-                              _showSnackBar('Checksum copied');
+                              _showSnackBar(
+                                l10n.tr(
+                                  'Đã sao chép mã kiểm tra',
+                                  'Checksum copied',
+                                ),
+                              );
                             },
                             onDelete: () => _confirmAndDelete(selectedPkg),
                           )
                         : Center(
                             child: Text(
-                              'Select an OTA package',
+                              l10n.tr(
+                                'Chọn một gói OTA',
+                                'Select an OTA package',
+                              ),
                               style: Theme.of(context).textTheme.bodyLarge
                                   ?.copyWith(color: scheme.onSurfaceVariant),
                             ),
@@ -448,6 +484,23 @@ class _OtaPackagesPageState extends ConsumerState<OtaPackagesPage> {
   }
 }
 
+String _localizedOtaType(OtaPackageType type, TbStrings l10n) {
+  return switch (type) {
+    OtaPackageType.firmware => l10n.tr('Firmware', 'Firmware'),
+    OtaPackageType.software => l10n.tr('Phần mềm', 'Software'),
+  };
+}
+
+String _localizedOtaSize(TbOtaPackageInfo pkg, TbStrings l10n) {
+  if (pkg.dataSize != null && pkg.dataSize! >= 0) {
+    return pkg.formattedSize;
+  }
+  if (pkg.url != null && pkg.url!.trim().isNotEmpty) {
+    return l10n.tr('URL ngoài', 'External URL');
+  }
+  return l10n.tr('Chưa có tệp', 'No binary');
+}
+
 class _OtaPackageCard extends StatelessWidget {
   const _OtaPackageCard({
     required this.pkg,
@@ -463,10 +516,13 @@ class _OtaPackageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final statusColors = Theme.of(context).extension<TbStatusColors>();
     final isFirmware = pkg.type == OtaPackageType.firmware;
+    final typeLabel = _localizedOtaType(pkg.type, l10n);
+    final sizeLabel = _localizedOtaSize(pkg, l10n);
 
     final badgeBg = !pkg.isUploaded
         ? scheme.surfaceContainerHighest
@@ -479,13 +535,14 @@ class _OtaPackageCard extends StatelessWidget {
 
     final fileSummary = pkg.fileName?.trim().isNotEmpty == true
         ? pkg.fileName!
-        : (pkg.url?.trim().isNotEmpty == true ? 'External URL' : 'Draft');
+        : (pkg.url?.trim().isNotEmpty == true
+              ? l10n.tr('URL ngoài', 'External URL')
+              : l10n.tr('Bản nháp', 'Draft'));
 
     return Semantics(
       button: true,
       selected: isSelected,
-      label:
-          '${pkg.displayTag}, ${pkg.type.label}, $profileLabel, ${pkg.formattedSize}',
+      label: '${pkg.displayTag}, $typeLabel, $profileLabel, $sizeLabel',
       child: Material(
         color: isSelected
             ? scheme.secondaryContainer.withValues(alpha: 0.45)
@@ -570,7 +627,7 @@ class _OtaPackageCard extends StatelessWidget {
                         ),
                         const SizedBox(height: DesignTokens.spacing4),
                         Text(
-                          '$profileLabel · $fileSummary · ${pkg.formattedSize}',
+                          '$profileLabel · $fileSummary · $sizeLabel',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TbTextStyles.tabular(
@@ -607,7 +664,9 @@ class _OtaPackageCard extends StatelessWidget {
                           ),
                           const SizedBox(width: DesignTokens.spacing4),
                           Text(
-                            pkg.isUploaded ? pkg.type.label : 'Draft',
+                            pkg.isUploaded
+                                ? typeLabel
+                                : l10n.tr('Bản nháp', 'Draft'),
                             style: textTheme.labelSmall?.copyWith(
                               fontWeight: FontWeight.w600,
                               color: pkg.isUploaded
@@ -645,6 +704,7 @@ class _OtaPackageDetailPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final createdStr = pkg.createdTime > 0
@@ -653,6 +713,7 @@ class _OtaPackageDetailPane extends StatelessWidget {
           ).format(DateTime.fromMillisecondsSinceEpoch(pkg.createdTime))
         : '—';
     final checksum = pkg.checksum?.trim() ?? '';
+    final typeLabel = _localizedOtaType(pkg.type, l10n);
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -684,7 +745,7 @@ class _OtaPackageDetailPane extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${pkg.type.label} · $profileLabel',
+                    '$typeLabel · $profileLabel',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textTheme.bodySmall?.copyWith(
@@ -698,25 +759,34 @@ class _OtaPackageDetailPane extends StatelessWidget {
         ),
         const SizedBox(height: DesignTokens.spacing16),
         TbSectionCard(
-          title: 'Package Metadata',
+          title: l10n.tr('Thông tin gói', 'Package Metadata'),
           child: Column(
             children: [
-              TbKvRow(label: 'Title', value: pkg.title),
-              TbKvRow(label: 'Version', value: pkg.version),
-              TbKvRow(label: 'Tag', value: pkg.displayTag),
-              TbKvRow(label: 'Profile', value: profileLabel),
-              TbKvRow(label: 'Created', value: createdStr),
+              TbKvRow(label: l10n.tr('Tiêu đề', 'Title'), value: pkg.title),
+              TbKvRow(
+                label: l10n.tr('Phiên bản', 'Version'),
+                value: pkg.version,
+              ),
+              TbKvRow(label: l10n.tr('Thẻ', 'Tag'), value: pkg.displayTag),
+              TbKvRow(
+                label: l10n.tr('Cấu hình', 'Profile'),
+                value: profileLabel,
+              ),
+              TbKvRow(label: l10n.tr('Ngày tạo', 'Created'), value: createdStr),
               if (pkg.description.isNotEmpty)
-                TbKvRow(label: 'Note', value: pkg.description),
+                TbKvRow(
+                  label: l10n.tr('Ghi chú', 'Note'),
+                  value: pkg.description,
+                ),
             ],
           ),
         ),
         const SizedBox(height: DesignTokens.spacing12),
         TbSectionCard(
-          title: 'Binary & Integrity',
+          title: l10n.tr('Tệp nhị phân & toàn vẹn', 'Binary & Integrity'),
           trailing: checksum.isNotEmpty
               ? IconButton(
-                  tooltip: 'Copy checksum',
+                  tooltip: l10n.tr('Sao chép mã kiểm tra', 'Copy checksum'),
                   constraints: const BoxConstraints(
                     minWidth: DesignTokens.minTouchTarget,
                     minHeight: DesignTokens.minTouchTarget,
@@ -732,12 +802,24 @@ class _OtaPackageDetailPane extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TbKvRow(
-                label: 'File',
-                value: pkg.fileName ?? pkg.url ?? 'Not uploaded',
+                label: l10n.tr('Tệp', 'File'),
+                value:
+                    pkg.fileName ??
+                    pkg.url ??
+                    l10n.tr('Chưa tải lên', 'Not uploaded'),
               ),
-              TbKvRow(label: 'Size', value: pkg.formattedSize),
-              TbKvRow(label: 'Content-Type', value: pkg.contentType ?? '—'),
-              TbKvRow(label: 'Algorithm', value: pkg.checksumAlgorithm ?? '—'),
+              TbKvRow(
+                label: l10n.tr('Dung lượng', 'Size'),
+                value: _localizedOtaSize(pkg, l10n),
+              ),
+              TbKvRow(
+                label: l10n.tr('Định dạng', 'Content-Type'),
+                value: pkg.contentType ?? '—',
+              ),
+              TbKvRow(
+                label: l10n.tr('Thuật toán', 'Algorithm'),
+                value: pkg.checksumAlgorithm ?? '—',
+              ),
               if (checksum.isNotEmpty) ...[
                 const SizedBox(height: DesignTokens.spacing8),
                 DecoratedBox(
@@ -773,7 +855,7 @@ class _OtaPackageDetailPane extends StatelessWidget {
             ),
             onPressed: onDelete,
             icon: const Icon(Icons.delete_outline),
-            label: const Text('Delete package'),
+            label: Text(l10n.tr('Xóa gói', 'Delete package')),
           ),
         ),
       ],

@@ -79,7 +79,10 @@ class LoginWidget extends HookConsumerWidget {
                       LoginHeader(
                         trailing: Semantics(
                           button: true,
-                          label: 'Server $hostLabel',
+                          label: l10n.tr(
+                            'Máy chủ $hostLabel',
+                            'Server $hostLabel',
+                          ),
                           child: ActionChip(
                             key: const Key('server-url-pill'),
                             avatar: TbIcon(
@@ -101,9 +104,10 @@ class LoginWidget extends HookConsumerWidget {
                         ),
                       ),
                       Text(
-                        l10n.isVi
-                            ? 'Đăng nhập vào tài khoản'
-                            : 'Login to your account',
+                        l10n.tr(
+                          'Đăng nhập vào tài khoản',
+                          'Login to your account',
+                        ),
                         textAlign: TextAlign.center,
                         style: textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w600,
@@ -146,9 +150,7 @@ class LoginWidget extends HookConsumerWidget {
                           spacing: DesignTokens.spacing12,
                           children: [
                             Text(
-                              l10n.isVi
-                                  ? 'Hoặc đăng nhập bằng'
-                                  : 'Or log in with',
+                              l10n.tr('Hoặc đăng nhập bằng', 'Or log in with'),
                               textAlign: TextAlign.center,
                               style: textTheme.labelMedium?.copyWith(
                                 color: scheme.onSurfaceVariant,
@@ -164,7 +166,7 @@ class LoginWidget extends HookConsumerWidget {
                                   ),
                               clients: oauthClients,
                             ),
-                            TextDivider(text: l10n.isVi ? 'HOẶC' : 'OR'),
+                            TextDivider(text: l10n.tr('HOẶC', 'OR')),
                             TbTextField(
                               formControlName: 'email',
                               label: l10n.emailLabel,
@@ -184,9 +186,7 @@ class LoginWidget extends HookConsumerWidget {
                               child: TextButton(
                                 onPressed: () => onForgotPassword(context),
                                 child: Text(
-                                  l10n.isVi
-                                      ? 'Quên mật khẩu?'
-                                      : 'Forgot Password?',
+                                  l10n.tr('Quên mật khẩu?', 'Forgot Password?'),
                                 ),
                               ),
                             ),
@@ -213,7 +213,7 @@ class LoginWidget extends HookConsumerWidget {
                                           submitting,
                                         );
                                       },
-                                child: Text(l10n.isVi ? 'Đăng nhập' : 'Log In'),
+                                child: Text(l10n.tr('Đăng nhập', 'Log In')),
                               ),
                               FilledButton.tonalIcon(
                                 key: const Key('try-demo-mode-button'),
@@ -296,12 +296,13 @@ class LoginWidget extends HookConsumerWidget {
                 controller: controller,
                 keyboardType: TextInputType.url,
                 decoration: InputDecoration(
-                  labelText: l10n.isVi ? 'Địa chỉ máy chủ' : 'Server URL',
+                  labelText: l10n.tr('Địa chỉ máy chủ', 'Server URL'),
                   hintText: 'https://thingsboard.democloud.xyz/',
                   suffixIcon: IconButton(
-                    tooltip: l10n.isVi
-                        ? 'Dán từ bộ nhớ tạm'
-                        : 'Paste from clipboard',
+                    tooltip: l10n.tr(
+                      'Dán từ bộ nhớ tạm',
+                      'Paste from clipboard',
+                    ),
                     icon: const Icon(Icons.content_paste_rounded),
                     onPressed: () async {
                       final clip = await Clipboard.getData(
@@ -322,7 +323,7 @@ class LoginWidget extends HookConsumerWidget {
                 children: [
                   OutlinedButton.icon(
                     icon: const Icon(Icons.paste_rounded, size: 16),
-                    label: Text(l10n.isVi ? 'Dán liên kết' : 'Paste link'),
+                    label: Text(l10n.tr('Dán liên kết', 'Paste link')),
                     onPressed: () async {
                       final clip = await Clipboard.getData(
                         Clipboard.kTextPlain,
@@ -338,9 +339,7 @@ class LoginWidget extends HookConsumerWidget {
                       controller.text =
                           ThingsboardAppConstants.defaultApiEndpoint;
                     },
-                    child: Text(
-                      l10n.isVi ? 'Đặt lại mặc định' : 'Reset default',
-                    ),
+                    child: Text(l10n.tr('Đặt lại mặc định', 'Reset default')),
                   ),
                   FilledButton(
                     key: const Key('save-server-url-button'),
@@ -351,7 +350,7 @@ class LoginWidget extends HookConsumerWidget {
                           .read(serverConfigProvider.notifier)
                           .switchServerUrl(nextUrl);
                     },
-                    child: Text(l10n.isVi ? 'Lưu máy chủ' : 'Save server'),
+                    child: Text(l10n.tr('Lưu máy chủ', 'Save server')),
                   ),
                 ],
               ),
@@ -412,11 +411,17 @@ Future<void> onOauth2ButtonPressed(
     }
   }
   if (context.mounted) {
+    final l10n = context.l10n;
     toastification.show(
       context: context,
       type: ToastificationType.info,
       style: ToastificationStyle.fillColored,
-      title: Text('OAuth2 (${client.name}) unavailable'),
+      title: Text(
+        l10n.tr(
+          'OAuth2 (${client.name}) không khả dụng',
+          'OAuth2 (${client.name}) unavailable',
+        ),
+      ),
       autoCloseDuration: const Duration(seconds: 2),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
@@ -127,6 +128,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final unreadTotal =
         ref.watch(unreadNotificationsCountProvider).valueOrNull ?? 0;
@@ -141,7 +143,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
     final PreferredSizeWidget appBar = _isSelectionMode
         ? AppBar(
             leading: IconButton(
-              tooltip: 'Cancel selection',
+              tooltip: l10n.tr('Bỏ chọn', 'Cancel selection'),
               constraints: const BoxConstraints(
                 minWidth: DesignTokens.minTouchTarget,
                 minHeight: DesignTokens.minTouchTarget,
@@ -149,10 +151,18 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
               icon: const Icon(Icons.close),
               onPressed: _clearSelection,
             ),
-            title: Text('${_selectedIds.length} selected'),
+            title: Text(
+              l10n.tr(
+                'Đã chọn ${_selectedIds.length}',
+                '${_selectedIds.length} selected',
+              ),
+            ),
             actions: [
               IconButton(
-                tooltip: 'Mark selected as read',
+                tooltip: l10n.tr(
+                  'Đánh dấu đã đọc mục chọn',
+                  'Mark selected as read',
+                ),
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -161,7 +171,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                 onPressed: _markSelectedAsRead,
               ),
               IconButton(
-                tooltip: 'Delete selected',
+                tooltip: l10n.tr('Xóa mục đã chọn', 'Delete selected'),
                 constraints: const BoxConstraints(
                   minWidth: DesignTokens.minTouchTarget,
                   minHeight: DesignTokens.minTouchTarget,
@@ -173,11 +183,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
           )
         : TbAppBar(
             canGoBack: true,
-            title: const Text('Notifications'),
+            title: Text(l10n.notificationsTitle),
             actions: [
               if (!unavailable)
                 IconButton(
-                  tooltip: 'Mark all as read',
+                  tooltip: l10n.tr(
+                    'Đánh dấu tất cả đã đọc',
+                    'Mark all as read',
+                  ),
                   constraints: const BoxConstraints(
                     minWidth: DesignTokens.minTouchTarget,
                     minHeight: DesignTokens.minTouchTarget,
@@ -208,21 +221,21 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                     ),
                     child: SegmentedButton<NotificationFilter>(
                       showSelectedIcon: false,
-                      segments: const [
+                      segments: [
                         ButtonSegment<NotificationFilter>(
                           value: NotificationFilter.all,
-                          label: Text('All'),
-                          icon: Icon(Icons.inbox_outlined),
+                          label: Text(l10n.all),
+                          icon: const Icon(Icons.inbox_outlined),
                         ),
                         ButtonSegment<NotificationFilter>(
                           value: NotificationFilter.unread,
-                          label: Text('Unread'),
-                          icon: Icon(Icons.mark_email_unread_outlined),
+                          label: Text(l10n.tr('Chưa đọc', 'Unread')),
+                          icon: const Icon(Icons.mark_email_unread_outlined),
                         ),
                         ButtonSegment<NotificationFilter>(
                           value: NotificationFilter.read,
-                          label: Text('Read'),
-                          icon: Icon(Icons.drafts_outlined),
+                          label: Text(l10n.tr('Đã đọc', 'Read')),
+                          icon: const Icon(Icons.drafts_outlined),
                         ),
                       ],
                       selected: {_filter},
@@ -245,21 +258,36 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                       if (isMissing) {
                         return TbEmptyState(
                           icon: TbIconKind.notificationInbox,
-                          title: 'Notifications unavailable',
+                          title: l10n.tr(
+                            'Thông báo không khả dụng',
+                            'Notifications unavailable',
+                          ),
                           subtitle: unread > 0
-                              ? 'You have $unread unread. This server does not provide a notification list to the app.'
-                              : 'This server does not provide a notification list to the app.',
+                              ? l10n.tr(
+                                  'Bạn có $unread thông báo chưa đọc. Máy chủ này không cung cấp danh sách thông báo cho ứng dụng.',
+                                  'You have $unread unread. This server does not provide a notification list to the app.',
+                                )
+                              : l10n.tr(
+                                  'Máy chủ này không cung cấp danh sách thông báo cho ứng dụng.',
+                                  'This server does not provide a notification list to the app.',
+                                ),
                         );
                       }
                       return TbEmptyState(
                         icon: TbIconKind.notificationInbox,
                         title: is403
-                            ? 'Access Restricted'
-                            : 'Failed to load notifications',
+                            ? l10n.accessRestricted
+                            : l10n.tr(
+                                'Không tải được thông báo',
+                                'Failed to load notifications',
+                              ),
                         subtitle: is403
-                            ? 'You do not have permission to view notifications.'
+                            ? l10n.tr(
+                                'Bạn không có quyền xem thông báo.',
+                                'You do not have permission to view notifications.',
+                              )
                             : (failure?.message ?? error.toString()),
-                        actionLabel: is403 ? null : 'Retry',
+                        actionLabel: is403 ? null : l10n.retry,
                         onAction: is403
                             ? null
                             : () => ref
@@ -312,25 +340,43 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                         return TbEmptyState(
                           icon: TbIconKind.notificationInbox,
                           title: switch (_filter) {
-                            NotificationFilter.unread =>
+                            NotificationFilter.unread => l10n.tr(
+                              'Không có thông báo chưa đọc',
                               'No unread notifications',
-                            NotificationFilter.read => 'No read notifications',
-                            NotificationFilter.all => 'Inbox is empty',
+                            ),
+                            NotificationFilter.read => l10n.tr(
+                              'Chưa có thông báo đã đọc',
+                              'No read notifications',
+                            ),
+                            NotificationFilter.all => l10n.tr(
+                              'Hộp thư trống',
+                              'Inbox is empty',
+                            ),
                           },
                           subtitle: switch (_filter) {
-                            NotificationFilter.unread =>
+                            NotificationFilter.unread => l10n.tr(
+                              'Bạn đã đọc hết! Hãy kiểm tra lại sau.',
                               'All caught up! Check back later.',
-                            NotificationFilter.read =>
+                            ),
+                            NotificationFilter.read => l10n.tr(
+                              'Thông báo đã mở hoặc đánh dấu đã đọc sẽ hiện tại đây.',
                               'Notifications you open or mark as read appear here.',
+                            ),
                             NotificationFilter.all =>
                               unreadTotal > 0
-                                  ? 'You have $unreadTotal unread. This server does not return the list to the app.'
-                                  : 'System alerts and messages will arrive here.',
+                                  ? l10n.tr(
+                                      'Bạn có $unreadTotal chưa đọc. Máy chủ này không trả về danh sách cho ứng dụng.',
+                                      'You have $unreadTotal unread. This server does not return the list to the app.',
+                                    )
+                                  : l10n.tr(
+                                      'Cảnh báo và tin nhắn hệ thống sẽ hiển thị tại đây.',
+                                      'System alerts and messages will arrive here.',
+                                    ),
                           },
                           // Every empty state offers exactly one action.
                           actionLabel: _filter == NotificationFilter.all
-                              ? 'Refresh'
-                              : 'Show all',
+                              ? l10n.refresh
+                              : l10n.tr('Xem tất cả', 'Show all'),
                           onAction: _filter == NotificationFilter.all
                               ? () => ref
                                     .read(
@@ -347,6 +393,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                       final rows = groupNotificationsByDay(
                         visible,
                         DateTime.now(),
+                        todayLabel: l10n.tr('Hôm nay', 'Today'),
+                        yesterdayLabel: l10n.tr('Hôm qua', 'Yesterday'),
                       );
 
                       final unreadCount = pagedState.items
@@ -501,6 +549,7 @@ class _NotificationsSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final numberStyle = (textTheme.headlineSmall ?? const TextStyle()).copyWith(
@@ -558,7 +607,7 @@ class _NotificationsSummary extends StatelessWidget {
                   style: numberStyle,
                 ),
                 Text(
-                  'unread',
+                  l10n.tr('chưa đọc', 'unread'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.labelLarge?.copyWith(
@@ -578,7 +627,7 @@ class _NotificationsSummary extends StatelessWidget {
                     child: TbAnimatedNumber(
                       key: const Key('notifications-summary-total'),
                       value: total,
-                      suffix: ' total',
+                      suffix: l10n.tr(' tổng', ' total'),
                       style: textTheme.labelMedium?.copyWith(
                         color: scheme.onSecondaryContainer,
                         fontWeight: FontWeight.w600,
@@ -614,6 +663,7 @@ class _NotificationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
 
@@ -678,8 +728,10 @@ class _NotificationCard extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label:
-          'Notification ${notification.subject}${notification.isRead ? ", read" : ", unread"}',
+      label: l10n.tr(
+        'Thông báo ${notification.subject}${notification.isRead ? ", đã đọc" : ", chưa đọc"}',
+        'Notification ${notification.subject}${notification.isRead ? ", read" : ", unread"}',
+      ),
       child: Material(
         color: cardColor,
         shape: RoundedRectangleBorder(
@@ -721,7 +773,7 @@ class _NotificationCard extends StatelessWidget {
             trailing: isUnread
                 ? TbStatusBadge(
                     key: ValueKey('notification-unread-${notification.id}'),
-                    label: 'NEW',
+                    label: l10n.tr('MỚI', 'NEW'),
                     icon: TbIconKind.notificationInbox,
                     tone: TbStatusTone.indeterminate,
                     compact: true,
@@ -751,9 +803,14 @@ List<TbNotification> notificationsForFilter(
   NotificationFilter.read => items.where((n) => n.isRead).toList(),
 };
 
-/// Groups [items] under "Today", "Yesterday" or a date header, newest first.
+/// Groups [items] under [todayLabel], [yesterdayLabel] or a date header, newest first.
 /// Returns header strings and notifications in one list.
-List<Object> groupNotificationsByDay(List<TbNotification> items, DateTime now) {
+List<Object> groupNotificationsByDay(
+  List<TbNotification> items,
+  DateTime now, {
+  String todayLabel = 'Today',
+  String yesterdayLabel = 'Yesterday',
+}) {
   final dateFormat = DateFormat.yMMMd();
   final today = DateTime(now.year, now.month, now.day);
   final yesterday = today.subtract(const Duration(days: 1));
@@ -765,9 +822,9 @@ List<Object> groupNotificationsByDay(List<TbNotification> items, DateTime now) {
     final when = DateTime.fromMillisecondsSinceEpoch(n.createdTime);
     final day = DateTime(when.year, when.month, when.day);
     final header = day == today
-        ? 'Today'
+        ? todayLabel
         : day == yesterday
-        ? 'Yesterday'
+        ? yesterdayLabel
         : dateFormat.format(day);
     if (header != lastHeader) {
       rows.add(header);

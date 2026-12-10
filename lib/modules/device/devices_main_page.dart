@@ -161,14 +161,23 @@ class DevicesMainPage extends ConsumerWidget {
                       DesignTokens.spacing12,
                     ),
                     sliver: SliverToBoxAdapter(
-                      child: _AllDevicesSummaryTile(
-                        activeCount: activeTotal,
-                        inactiveCount: inactiveTotal,
-                        onOpenAll: () => _openDeviceList(context),
-                        onOpenOnline: () =>
-                            _openDeviceList(context, active: true),
-                        onOpenOffline: () =>
-                            _openDeviceList(context, active: false),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _QuickSearchEntryBar(
+                            onTap: () => _openDeviceList(context, search: true),
+                          ),
+                          const SizedBox(height: DesignTokens.spacing12),
+                          _AllDevicesSummaryTile(
+                            activeCount: activeTotal,
+                            inactiveCount: inactiveTotal,
+                            onOpenAll: () => _openDeviceList(context),
+                            onOpenOnline: () =>
+                                _openDeviceList(context, active: true),
+                            onOpenOffline: () =>
+                                _openDeviceList(context, active: false),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -208,6 +217,71 @@ class DevicesMainPage extends ConsumerWidget {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickSearchEntryBar extends StatelessWidget {
+  const _QuickSearchEntryBar({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final hint = l10n.tr(
+      'Tìm thiết bị theo tên, nhãn, loại...',
+      'Search devices by name, label, type...',
+    );
+
+    return Semantics(
+      button: true,
+      label: l10n.searchDevices,
+      child: Material(
+        key: const Key('devices-main-quick-search'),
+        color: scheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: DesignTokens.borderRadiusRound,
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: DesignTokens.minTouchTarget,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spacing16,
+                vertical: DesignTokens.spacing12,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.search,
+                    size: DesignTokens.iconSmall,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: DesignTokens.spacing12),
+                  Expanded(
+                    child: Text(
+                      hint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -392,6 +466,7 @@ class _OnlineRatioBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
     final ratio = total <= 0 ? 0.0 : (active / total).clamp(0.0, 1.0);
@@ -400,7 +475,10 @@ class _OnlineRatioBar extends StatelessWidget {
         : DesignTokens.motionSlow;
 
     return Semantics(
-      label: '$active of $total online',
+      label: l10n.tr(
+        '$active trên $total trực tuyến',
+        '$active of $total online',
+      ),
       excludeSemantics: true,
       child: SizedBox(
         height: height,
@@ -508,6 +586,7 @@ class _DeviceProfileCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final statusColors = TbStatusColors.of(context);
@@ -590,7 +669,7 @@ class _DeviceProfileCard extends StatelessWidget {
                       color: statusColors.online,
                       bg: statusColors.onlineContainer,
                       fg: statusColors.onOnlineContainer,
-                      semanticPrefix: 'online',
+                      semanticPrefix: l10n.onlineLabel.toLowerCase(),
                     ),
                     _MiniStatusCount(
                       icon: TbIconKind.offlineNode,
@@ -598,7 +677,7 @@ class _DeviceProfileCard extends StatelessWidget {
                       color: statusColors.offline,
                       bg: statusColors.offlineContainer,
                       fg: statusColors.onOfflineContainer,
-                      semanticPrefix: 'offline',
+                      semanticPrefix: l10n.offlineLabel.toLowerCase(),
                     ),
                   ],
                 ),

@@ -45,9 +45,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Login to your account'), findsOneWidget);
-    expect(find.text('Forgot Password?'), findsOneWidget);
-    expect(find.text('Log In'), findsOneWidget);
-    expect(find.text('Try Demo Mode'), findsOneWidget);
+    expect(find.text('Đăng nhập vào tài khoản'), findsOneWidget);
+    expect(find.text('Quên mật khẩu?'), findsOneWidget);
+    expect(find.text('Đăng nhập'), findsOneWidget);
+    expect(find.text('Dùng thử Demo'), findsOneWidget);
   });
 }

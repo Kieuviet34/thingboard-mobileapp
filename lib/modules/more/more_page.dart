@@ -85,9 +85,11 @@ class MorePage extends ConsumerWidget {
                     index: 0,
                     child: _UserHeaderCard(
                       initials: user?.initials ?? 'TB',
-                      displayName: user?.displayName ?? 'ThingsBoard User',
+                      displayName:
+                          user?.displayName ??
+                          l10n.tr('Người dùng ThingsBoard', 'ThingsBoard User'),
                       email: user?.email ?? '',
-                      roleLabel: _shortRoleLabel(authority),
+                      roleLabel: _shortRoleLabel(authority, l10n),
                       mode: mode,
                       hostLabel: _hostFromUrl(serverConfig.baseUrl),
                       onTap: () => _navigate(context, AppRoutes.profile),
@@ -240,13 +242,14 @@ class MorePage extends ConsumerWidget {
     }
   }
 
-  static String _shortRoleLabel(Authority authority) => switch (authority) {
-    Authority.sysAdmin => 'Sys Admin',
-    Authority.tenantAdmin => 'Tenant Admin',
-    Authority.customerUser => 'Customer',
-    Authority.billingAdmin => 'Billing Admin',
-    _ => 'User',
-  };
+  static String _shortRoleLabel(Authority authority, TbStrings l10n) =>
+      switch (authority) {
+        Authority.sysAdmin => l10n.tr('Quản trị HT', 'Sys Admin'),
+        Authority.tenantAdmin => l10n.tr('Quản trị', 'Tenant Admin'),
+        Authority.customerUser => l10n.tr('Khách hàng', 'Customer'),
+        Authority.billingAdmin => l10n.tr('Thanh toán', 'Billing Admin'),
+        _ => l10n.tr('Người dùng', 'User'),
+      };
 
   static String _hostFromUrl(String url) {
     final parsed = Uri.tryParse(url);
@@ -278,12 +281,13 @@ class _UserHeaderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
     return Semantics(
       button: true,
-      label: 'Profile $displayName',
+      label: l10n.tr('Hồ sơ $displayName', 'Profile $displayName'),
       child: Material(
         color: Colors.transparent,
         shape: RoundedRectangleBorder(
@@ -362,8 +366,8 @@ class _UserHeaderCard extends StatelessWidget {
                             if (mode == SessionMode.demo)
                               TbStatusBadge.demo(compact: true)
                             else
-                              const TbStatusBadge(
-                                label: 'LIVE',
+                              TbStatusBadge(
+                                label: l10n.tr('TRỰC TUYẾN', 'LIVE'),
                                 icon: TbIconKind.livePulse,
                                 tone: TbStatusTone.online,
                                 compact: true,
@@ -485,12 +489,16 @@ class _UnreadCountPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final label = count > 99 ? '99+' : '$count';
 
     return Semantics(
-      label: '$count unread notifications',
+      label: l10n.tr(
+        '$count thông báo chưa đọc',
+        '$count unread notifications',
+      ),
       child: Container(
         padding: const EdgeInsets.symmetric(
           horizontal: DesignTokens.spacing8,

@@ -428,6 +428,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
                         targetName: targetName,
                         isDemo: isDemo,
                         isLiveActive: isLiveActive,
+                        overallTone: snapshot.overallTone,
                         metricCount: metricCount,
                         lastUpdateTs: _lastUpdateTs(<TbTsPoint>[
                           ...?latestTelemetry?.values,
@@ -506,6 +507,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
           label: primaryLabel,
           geoPoint: primaryGeo!,
           primaryMetric: primaryMetric,
+          tone: snapshot.overallTone,
         ),
       ];
     }
@@ -523,6 +525,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
             return pin.copyWith(
               geoPoint: primaryGeo,
               primaryMetric: primaryMetric ?? pin.primaryMetric,
+              tone: snapshot.overallTone,
             );
           })()
         else
@@ -537,6 +540,7 @@ class _DashboardDetailsPageState extends ConsumerState<DashboardDetailsPage> {
           label: primaryLabel,
           geoPoint: primaryGeo,
           primaryMetric: primaryMetric,
+          tone: snapshot.overallTone,
         ),
       );
     }
@@ -637,6 +641,7 @@ class _DashboardSummaryCard extends StatelessWidget {
     required this.targetName,
     required this.isDemo,
     required this.isLiveActive,
+    required this.overallTone,
     required this.metricCount,
     required this.lastUpdateTs,
     required this.timeWindow,
@@ -651,6 +656,7 @@ class _DashboardSummaryCard extends StatelessWidget {
   final String? targetName;
   final bool isDemo;
   final bool isLiveActive;
+  final SensorReadingTone overallTone;
   final int metricCount;
   final int? lastUpdateTs;
   final DashboardTimeWindow timeWindow;
@@ -756,6 +762,22 @@ class _DashboardSummaryCard extends StatelessWidget {
                     tone: isLiveActive
                         ? TbStatusTone.online
                         : TbStatusTone.offline,
+                    compact: true,
+                  ),
+                if (overallTone == SensorReadingTone.critical)
+                  TbStatusBadge(
+                    key: const Key('dashboard-summary-tone-badge'),
+                    label: l10n.tr('BÁO ĐỘNG', 'ALARM'),
+                    icon: TbIconKind.severityCritical,
+                    tone: TbStatusTone.critical,
+                    compact: true,
+                  )
+                else if (overallTone == SensorReadingTone.watch)
+                  TbStatusBadge(
+                    key: const Key('dashboard-summary-tone-badge'),
+                    label: l10n.tr('THEO DÕI', 'WATCH'),
+                    icon: TbIconKind.severityWarning,
+                    tone: TbStatusTone.warning,
                     compact: true,
                   ),
                 AnimatedSwitcher(

@@ -46,6 +46,7 @@ class DashboardMapPin {
     required this.geoPoint,
     this.primaryMetric,
     this.isActive = true,
+    this.tone = SensorReadingTone.normal,
   });
 
   final EntityId entityId;
@@ -53,11 +54,13 @@ class DashboardMapPin {
   final SensorGeoPoint geoPoint;
   final String? primaryMetric;
   final bool isActive;
+  final SensorReadingTone tone;
 
   DashboardMapPin copyWith({
     SensorGeoPoint? geoPoint,
     String? primaryMetric,
     bool? isActive,
+    SensorReadingTone? tone,
   }) {
     return DashboardMapPin(
       entityId: entityId,
@@ -65,6 +68,7 @@ class DashboardMapPin {
       geoPoint: geoPoint ?? this.geoPoint,
       primaryMetric: primaryMetric ?? this.primaryMetric,
       isActive: isActive ?? this.isActive,
+      tone: tone ?? this.tone,
     );
   }
 }
@@ -349,10 +353,21 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
             target.id,
             TbAttributeScope.sharedScope,
           );
+          List<TbAttributeEntry> clientAttrs = const [];
+          try {
+            clientAttrs = await telemetryRepo.getAttributes(
+              target.id,
+              TbAttributeScope.clientScope,
+            );
+          } catch (_) {}
 
           var maxAttrCoordTs = 0;
           final mergedAttributes = <String, Object?>{};
-          for (final entry in [...sharedAttrs, ...serverAttrs]) {
+          for (final entry in [
+            ...clientAttrs,
+            ...sharedAttrs,
+            ...serverAttrs,
+          ]) {
             mergedAttributes[entry.key] = entry.value;
             final lower = entry.key.toLowerCase();
             if ((latKeys.contains(lower) || lonKeys.contains(lower)) &&
@@ -399,6 +414,7 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
               geoPoint: geoPoint,
               primaryMetric: primaryMetric,
               isActive: target.isActive,
+              tone: interpreted.overallTone,
             ),
           );
         } on TbFailure catch (e) {

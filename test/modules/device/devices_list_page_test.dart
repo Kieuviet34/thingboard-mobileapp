@@ -270,6 +270,7 @@ void main() {
     bool? active,
     bool searchMode = false,
     String? initialSelectedDeviceId,
+    String? initialRegion,
     ThemeData? theme,
     double textScale = 1.0,
     bool disableAnimations = true,
@@ -298,6 +299,7 @@ void main() {
             active: active,
             searchMode: searchMode,
             initialSelectedDeviceId: initialSelectedDeviceId,
+            initialRegion: initialRegion,
           ),
         ),
       ),
@@ -740,5 +742,81 @@ void main() {
         expect(byNoAccentLabel.data.map((d) => d.id), ['vn-2']);
       },
     );
+
+    testWidgets(
+      'displays device regions, groups by region headers, and filters by region chips',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        // dev-1 & dev-2 inherit Hanoi coordinates from demoTelemetry; dev-3 has TP. Hồ Chí Minh.
+        expect(
+          find.byKey(const Key('device-region-header-VN-HN')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('device-region-header-VN-HCM')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('device-region-pill-dev-1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('device-region-pill-dev-3')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('device-region-filter-bar')),
+          findsOneWidget,
+        );
+
+        // Filter to Ho Chi Minh City -> only dev-3 remains.
+        final hcmChip = find.byKey(const Key('device-region-chip-VN-HCM'));
+        await tester.ensureVisible(hcmChip);
+        await tester.tap(hcmChip);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('device-row-dev-3')), findsOneWidget);
+        expect(find.byKey(const Key('device-row-dev-1')), findsNothing);
+        expect(find.byKey(const Key('device-row-dev-2')), findsNothing);
+
+        // Clear region filter back to All regions.
+        await tester.tap(find.byKey(const Key('device-region-chip-all')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('device-row-dev-1')), findsOneWidget);
+        expect(find.byKey(const Key('device-row-dev-3')), findsOneWidget);
+
+        // Toggle off "Group by region" -> headers disappear, pills stay visible.
+        final groupChip = find.byKey(const Key('device-group-by-region-chip'));
+        await tester.ensureVisible(groupChip);
+        await tester.tap(groupChip);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('device-region-header-VN-HN')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('device-region-header-VN-HCM')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('device-region-pill-dev-1')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('applies initialRegion query filter on initial load', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester, initialRegion: 'VN-HCM'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('device-row-dev-3')), findsOneWidget);
+      expect(find.byKey(const Key('device-row-dev-1')), findsNothing);
+      expect(find.byKey(const Key('device-row-dev-2')), findsNothing);
+    });
   });
 }

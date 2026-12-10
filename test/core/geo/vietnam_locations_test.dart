@@ -95,5 +95,56 @@ void main() {
         expect(nearestVietnamAdminUnit(51.5074, -0.1278), isNull);
       },
     );
+
+    test(
+      'assigns macroRegion across all 34 units and resolves device regions cleanly',
+      () {
+        final northCount = vietnamAdminUnits
+            .where((u) => u.macroRegion == VietnamMacroRegion.north)
+            .length;
+        final centralCount = vietnamAdminUnits
+            .where((u) => u.macroRegion == VietnamMacroRegion.central)
+            .length;
+        final southCount = vietnamAdminUnits
+            .where((u) => u.macroRegion == VietnamMacroRegion.south)
+            .length;
+        expect(northCount + centralCount + southCount, 34);
+        expect(northCount, greaterThan(0));
+        expect(centralCount, greaterThan(0));
+        expect(southCount, greaterThan(0));
+
+        // 1. Explicit Vietnam province attribute
+        final explicitHcm = resolveDeviceRegion(
+          explicitRegion: 'TP. Hồ Chí Minh',
+        );
+        expect(explicitHcm.key, 'VN-HCM');
+        expect(explicitHcm.macroRegion, VietnamMacroRegion.south);
+        expect(
+          explicitHcm.groupLabel(isVi: true),
+          'TP. Hồ Chí Minh · Miền Nam',
+        );
+
+        // 2. GPS coordinates
+        final byCoords = resolveDeviceRegion(
+          latitude: 16.0611,
+          longitude: 108.2275,
+        );
+        expect(byCoords.key, 'VN-DN');
+        expect(byCoords.macroRegion, VietnamMacroRegion.central);
+
+        // 3. Free-text address / label without coordinates
+        final byAddress = resolveDeviceRegion(
+          address: 'Trạm Cầu Rồng, Đà Nẵng',
+        );
+        expect(byAddress.key, 'VN-DN');
+
+        // 4. Generic English device labels never false-match 2-3 letter province codes
+        final genericDevice = resolveDeviceRegion(
+          name: 'Thermostat-Floor-1',
+          label: 'Pressure Transmitter Room 101',
+        );
+        expect(genericDevice.isUnassigned, isTrue);
+      },
+    );
   });
 }

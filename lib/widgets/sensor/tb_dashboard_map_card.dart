@@ -10,6 +10,7 @@ import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
+import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
@@ -265,14 +266,39 @@ class _DashboardPinMarker extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
     final textTheme = Theme.of(context).textTheme;
-    final bg = pin.isActive ? statusColors.online : statusColors.offline;
-    final fg = pin.isActive ? statusColors.onOnline : statusColors.onOffline;
-    final statusIcon = pin.isActive
-        ? TbIconKind.livePulse
-        : TbIconKind.offlineNode;
-    final statusLabel = pin.isActive
-        ? l10n.tr('Trực tuyến', 'Online')
-        : l10n.tr('Ngoại tuyến', 'Offline');
+    final (bg, fg, statusIcon, statusLabel) = !pin.isActive
+        ? (
+            statusColors.offline,
+            statusColors.onOffline,
+            TbIconKind.offlineNode,
+            l10n.tr('Ngoại tuyến', 'Offline'),
+          )
+        : switch (pin.tone) {
+            SensorReadingTone.critical => (
+              statusColors.critical,
+              statusColors.onCritical,
+              TbIconKind.severityCritical,
+              l10n.tr('Báo động', 'Alarm'),
+            ),
+            SensorReadingTone.watch => (
+              statusColors.warning,
+              statusColors.onWarning,
+              TbIconKind.severityWarning,
+              l10n.tr('Theo dõi', 'Watch'),
+            ),
+            SensorReadingTone.normal => (
+              statusColors.online,
+              statusColors.onOnline,
+              TbIconKind.livePulse,
+              l10n.tr('Trực tuyến', 'Online'),
+            ),
+            SensorReadingTone.offline => (
+              statusColors.offline,
+              statusColors.onOffline,
+              TbIconKind.offlineNode,
+              l10n.tr('Ngoại tuyến', 'Offline'),
+            ),
+          };
     final metricText = pin.primaryMetric?.trim();
     final subLine = metricText != null && metricText.isNotEmpty
         ? '$statusLabel · $metricText'

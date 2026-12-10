@@ -348,6 +348,28 @@ class ProfileSettingsPage extends ConsumerWidget {
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () => TbNetworkInspectorDialog.show(context),
                           ),
+                          if (user.authority.isAdmin)
+                            _SettingsTile(
+                              icon: Icons.developer_mode_rounded,
+                              tone: _TileTone.tertiary,
+                              title: l10n.tr(
+                                'Debug Admin (/dashboard)',
+                                'Admin Debug (/dashboard)',
+                              ),
+                              subtitle: l10n.tr(
+                                'Bật đường dẫn bảng điều khiển chẩn đoán thiết bị',
+                                'Enable diagnostic /dashboard routes for devices',
+                              ),
+                              trailing: Switch(
+                                key: const Key(
+                                  'profile-admin-debug-mode-switch',
+                                ),
+                                value: ref.watch(adminDebugModeProvider),
+                                onChanged: (enabled) => ref
+                                    .read(adminDebugModeProvider.notifier)
+                                    .setEnabled(enabled),
+                              ),
+                            ),
                         ],
                       ),
                     ),

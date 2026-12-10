@@ -495,7 +495,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('dashboard-pin-station-1')),
-            matching: find.textContaining('Online'),
+            matching: find.textContaining('Watch'),
           ),
           findsOneWidget,
         );
@@ -503,6 +503,13 @@ void main() {
           find.descendant(
             of: find.byKey(const Key('dashboard-pin-station-2')),
             matching: find.text('Station My Dinh'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('dashboard-pin-station-2')),
+            matching: find.textContaining('Online'),
           ),
           findsOneWidget,
         );

@@ -8,6 +8,7 @@ import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/modules/alarm/widgets/alarm_tone.dart';
@@ -471,7 +472,10 @@ class _AlarmDetailsPageState extends ConsumerState<AlarmDetailsPage> {
                                               l10n.tr('Xóa', 'Clear'),
                                             ),
                                           ),
-                                        if (alarm.dashboardId != null &&
+                                        if (ref.watch(
+                                              canAccessAdminDebugDashboardsProvider,
+                                            ) &&
+                                            alarm.dashboardId != null &&
                                             alarm.dashboardId!.isNotEmpty)
                                           OutlinedButton.icon(
                                             onPressed: () {

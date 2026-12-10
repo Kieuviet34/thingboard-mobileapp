@@ -194,6 +194,108 @@ void main() {
         expect(redirected, '/oauth2/callback?accessToken=abc&refreshToken=def');
       },
     );
+
+    test(
+      'gates /home/dashboards and /dashboard/:id behind Admin authority + debug mode',
+      () {
+        const tenantAdmin = AsyncData<AuthState>(
+          AuthAuthenticated(
+            session: TbAuthSession(
+              accessToken: 'jwt',
+              refreshToken: 'ref',
+              userId: 'u-1',
+              email: 'tenant@tb.io',
+              authority: Authority.tenantAdmin,
+            ),
+            user: TbUserProfile(
+              id: 'u-1',
+              email: 'tenant@tb.io',
+              authority: Authority.tenantAdmin,
+            ),
+            mode: SessionMode.live,
+          ),
+        );
+        const customerUser = AsyncData<AuthState>(
+          AuthAuthenticated(
+            session: TbAuthSession(
+              accessToken: 'jwt',
+              refreshToken: 'ref',
+              userId: 'u-2',
+              email: 'customer@tb.io',
+              authority: Authority.customerUser,
+            ),
+            user: TbUserProfile(
+              id: 'u-2',
+              email: 'customer@tb.io',
+              authority: Authority.customerUser,
+            ),
+            mode: SessionMode.live,
+          ),
+        );
+
+        // Allowed ONLY when admin + isDebugMode == true
+        expect(
+          tbAuthRedirect(
+            auth: tenantAdmin,
+            uri: Uri.parse('/home/dashboards'),
+            isDebugMode: true,
+          ),
+          isNull,
+        );
+        expect(
+          tbAuthRedirect(
+            auth: tenantAdmin,
+            uri: Uri.parse('/dashboard/dash-1'),
+            isDebugMode: true,
+          ),
+          isNull,
+        );
+
+        // Blocked for admin when debug mode is disabled
+        expect(
+          tbAuthRedirect(
+            auth: tenantAdmin,
+            uri: Uri.parse('/home/dashboards'),
+            isDebugMode: false,
+          ),
+          AppRoutes.home,
+        );
+        expect(
+          tbAuthRedirect(
+            auth: tenantAdmin,
+            uri: Uri.parse('/dashboard/dash-1'),
+            isDebugMode: false,
+          ),
+          AppRoutes.home,
+        );
+        expect(
+          tbAuthRedirect(
+            auth: tenantAdmin,
+            uri: Uri.parse('/login?from=%2Fdashboard%2Fdash-1'),
+            isDebugMode: false,
+          ),
+          AppRoutes.home,
+        );
+
+        // Blocked for customer user even when debug mode is enabled
+        expect(
+          tbAuthRedirect(
+            auth: customerUser,
+            uri: Uri.parse('/home/dashboards'),
+            isDebugMode: true,
+          ),
+          AppRoutes.home,
+        );
+        expect(
+          tbAuthRedirect(
+            auth: customerUser,
+            uri: Uri.parse('/dashboard/dash-1'),
+            isDebugMode: true,
+          ),
+          AppRoutes.home,
+        );
+      },
+    );
   });
 
   group('GoRouter live widget redirect & shell integration', () {

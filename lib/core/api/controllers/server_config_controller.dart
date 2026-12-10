@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
@@ -193,11 +194,12 @@ class ServerConfigController extends Notifier<ServerConfigState> {
     final client = ref.read(tbApiClientProvider);
     final startGen = client.sessionGeneration;
     final prefs = ref.read(tbAppPreferencesProvider);
-    final (baseUrl, mode, themeMode, savedLang) = await (
+    final (baseUrl, mode, themeMode, savedLang, savedAdminDebugMode) = await (
       prefs.getServerBaseUrl(),
       prefs.getSessionMode(),
       prefs.getThemeMode(),
       prefs.getAppLanguage(),
+      prefs.getAdminDebugMode(),
     ).wait;
 
     ref.read(themeModeProvider.notifier).setThemeMode(themeMode);
@@ -205,6 +207,9 @@ class ServerConfigController extends Notifier<ServerConfigState> {
       ref
           .read(appLanguageProvider.notifier)
           .setLanguage(AppLanguage.fromStorage(savedLang));
+    }
+    if (savedAdminDebugMode != null) {
+      ref.read(adminDebugModeProvider.notifier).hydrate(savedAdminDebugMode);
     }
 
     // Do not overwrite session mode if login/demo/server switch already ran.
@@ -357,3 +362,33 @@ final serverConfigProvider =
     NotifierProvider<ServerConfigController, ServerConfigState>(
       ServerConfigController.new,
     );
+
+/// Controls device-debug mode enabling `/dashboard` API routes for Admin users.
+/// Defaults to `kDebugMode` so debug/test builds allow admin inspection while
+/// release builds disable `/dashboard` routes unless explicitly enabled by an admin.
+class AdminDebugModeNotifier extends Notifier<bool> {
+  @override
+  bool build() => kDebugMode;
+
+  void hydrate(bool enabled) {
+    state = enabled;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    await ref.read(tbAppPreferencesProvider).setAdminDebugMode(enabled);
+  }
+}
+
+final adminDebugModeProvider = NotifierProvider<AdminDebugModeNotifier, bool>(
+  AdminDebugModeNotifier.new,
+);
+
+/// True only when the authenticated user has admin authority (`SYS_ADMIN` or
+/// `TENANT_ADMIN`) AND device debug mode ([adminDebugModeProvider]) is active.
+final canAccessAdminDebugDashboardsProvider = Provider<bool>((ref) {
+  final auth = ref.watch(authProvider).valueOrNull;
+  final debugEnabled = ref.watch(adminDebugModeProvider);
+  if (!debugEnabled) return false;
+  return auth is AuthAuthenticated && auth.session.authority.isAdmin;
+});

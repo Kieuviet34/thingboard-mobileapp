@@ -152,6 +152,7 @@ void main() {
     tbAppPreferencesProvider.overrideWithValue(prefs),
     tbStorageProvider.overrideWithValue(storage),
     wsChannelFactoryProvider.overrideWithValue((_) => FakeWebSocketChannel()),
+    canAccessAdminDebugDashboardsProvider.overrideWithValue(false),
     deviceRepositoryProvider.overrideWithValue(repo),
   ];
 

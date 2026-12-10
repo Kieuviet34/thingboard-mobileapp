@@ -362,6 +362,7 @@ abstract final class SensorTelemetryInterpreter {
         rawKey,
         normKey,
         entry.value,
+        attributes: attributes,
         isVi: isVi,
       );
       if (formatted != null) {
@@ -450,6 +451,11 @@ abstract final class SensorTelemetryInterpreter {
           )
         : null;
 
+    final explicitModeTone = _extractExplicitModeTone(
+      latest: latest,
+      attributes: attributes,
+    );
+
     final headlineBadge = _pickHeadlineBadge(
       waterLevel: waterLevel,
       kpis: kpis,
@@ -457,6 +463,7 @@ abstract final class SensorTelemetryInterpreter {
     );
 
     final overallTone = _maxTone([
+      if (explicitModeTone != null) explicitModeTone,
       if (waterLevel != null) waterLevel.tone,
       for (final item in kpis) item.tone,
       if (battery != null) battery.tone,
@@ -583,7 +590,7 @@ abstract final class SensorTelemetryInterpreter {
       final ratio =
           (watchEnterPctOfThreshold != null &&
               watchEnterPctOfThreshold > 0 &&
-              watchEnterPctOfThreshold < 100)
+              watchEnterPctOfThreshold <= 100)
           ? (watchEnterPctOfThreshold / 100.0)
           : 0.75;
       smartFloodWatch = smartFloodDanger * ratio;
@@ -597,12 +604,14 @@ abstract final class SensorTelemetryInterpreter {
 
     double? risingRate;
     String? rateUnit;
+    var isPerMinRate = false;
     for (final entry in latest.entries) {
       final norm = _normalizeKey(entry.key);
       if (_isRisingRateKey(norm)) {
         risingRate =
             entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
         if (norm.contains('permin')) {
+          isPerMinRate = true;
           rateUnit = isVi ? '$unit/phút' : '$unit/min';
         }
         break;
@@ -624,22 +633,61 @@ abstract final class SensorTelemetryInterpreter {
       }
     }
 
+    final explicitModeTone = _extractExplicitModeTone(
+      latest: latest,
+      attributes: attributes,
+    );
+
+    // If watch == danger (e.g. SmartFlood `watch_enter_pct_of_threshold == 100`)
+    // and firmware explicitly reports `watch` (not `event`), honor WATCH mode!
     var tone = val >= danger
-        ? SensorReadingTone.critical
+        ? ((watch >= danger && explicitModeTone == SensorReadingTone.watch)
+              ? SensorReadingTone.watch
+              : SensorReadingTone.critical)
         : val >= watch
         ? SensorReadingTone.watch
         : SensorReadingTone.normal;
 
-    for (final entry in latest.entries) {
-      if (_normalizeKey(entry.key) == 'reporttype') {
-        final mode = entry.value.displayValue.trim().toLowerCase();
-        if (mode == 'event' || mode == 'emergency') {
-          tone = SensorReadingTone.critical;
-        } else if (mode == 'watch') {
-          tone = _maxTone([tone, SensorReadingTone.watch]);
-        }
-        break;
+    if (risingRate != null) {
+      final thresholdRatePerMin = _findAttrDouble(attributes, const {
+        'thresholdrate',
+        'activethresholdrate',
+      });
+      final watchRisePct = _findAttrDouble(attributes, const {
+        'watchriseenterpct',
+        'activewatchriseenterpct',
+        'watchenterpctthresholdrate',
+        'activewatchenterpctthresholdrate',
+      });
+
+      final ratePerMin = isPerMinRate ? risingRate : (risingRate / 60.0);
+      final dangerRisePerMin =
+          (thresholdRatePerMin != null && thresholdRatePerMin > 0)
+          ? thresholdRatePerMin
+          : (isPerMinRate ? 2.0 : 15.0 / 60.0);
+      final watchRatio =
+          (watchRisePct != null && watchRisePct > 0 && watchRisePct <= 100)
+          ? (watchRisePct / 100.0)
+          : 0.75;
+      final watchRisePerMin =
+          (thresholdRatePerMin != null && thresholdRatePerMin > 0)
+          ? (dangerRisePerMin * watchRatio)
+          : (isPerMinRate ? 0.5 : 5.0 / 60.0);
+
+      if (ratePerMin >= dangerRisePerMin) {
+        final riseTone =
+            (watchRisePerMin >= dangerRisePerMin &&
+                explicitModeTone == SensorReadingTone.watch)
+            ? SensorReadingTone.watch
+            : SensorReadingTone.critical;
+        tone = _maxTone([tone, riseTone]);
+      } else if (ratePerMin >= watchRisePerMin) {
+        tone = _maxTone([tone, SensorReadingTone.watch]);
       }
+    }
+
+    if (explicitModeTone != null) {
+      tone = _maxTone([tone, explicitModeTone]);
     }
 
     return WaterLevelSummary(
@@ -652,6 +700,64 @@ abstract final class SensorTelemetryInterpreter {
       rateOfRisePerHour: risingRate,
       rateUnit: rateUnit,
     );
+  }
+
+  static const Set<String> _explicitModeKeys = {
+    'reporttype',
+    'mode',
+    'state',
+    'sensorstate',
+    'operatingmode',
+    'floodstate',
+  };
+
+  static const Set<String> _watchFlagKeys = {
+    'watchmode',
+    'inwatchmode',
+    'iswatch',
+  };
+
+  static SensorReadingTone? _extractExplicitModeTone({
+    required Map<String, TbTsPoint> latest,
+    required Map<String, Object?> attributes,
+  }) {
+    SensorReadingTone? result;
+
+    void inspectKeyVal(String rawKey, String rawVal) {
+      final norm = _normalizeKey(rawKey);
+      final val = rawVal.trim().toLowerCase();
+      if (val.isEmpty) return;
+
+      if (_explicitModeKeys.contains(norm)) {
+        if (val == 'event' ||
+            val == 'emergency' ||
+            val == 'alarm' ||
+            val == 'critical' ||
+            val == 'danger') {
+          result = SensorReadingTone.critical;
+        } else if (val == 'watch' || val == 'watching' || val == 'warning') {
+          result = result == SensorReadingTone.critical
+              ? SensorReadingTone.critical
+              : SensorReadingTone.watch;
+        }
+      } else if (_watchFlagKeys.contains(norm)) {
+        if (val == 'true' || val == '1' || val == 'yes' || val == 'on') {
+          result = result == SensorReadingTone.critical
+              ? SensorReadingTone.critical
+              : SensorReadingTone.watch;
+        }
+      }
+    }
+
+    for (final entry in attributes.entries) {
+      if (entry.value != null) {
+        inspectKeyVal(entry.key, entry.value.toString());
+      }
+    }
+    for (final entry in latest.entries) {
+      inspectKeyVal(entry.key, entry.value.displayValue);
+    }
+    return result;
   }
 
   static BatterySummary? _extractBattery({
@@ -870,19 +976,22 @@ abstract final class SensorTelemetryInterpreter {
     String rawKey,
     String normKey,
     TbTsPoint pt, {
+    Map<String, Object?> attributes = const {},
     required bool isVi,
   }) {
     final rawStr = pt.displayValue.trim();
     if (rawStr.isEmpty) return null;
 
-    if (normKey == 'reporttype') {
+    if (_explicitModeKeys.contains(normKey)) {
       final mode = rawStr.toLowerCase();
       final (display, tone) = switch (mode) {
-        'event' || 'emergency' => (
+        'event' || 'emergency' || 'alarm' || 'critical' || 'danger' => (
           isVi ? 'Khẩn cấp' : 'Emergency',
           SensorReadingTone.critical,
         ),
-        'watch' => (isVi ? 'Theo dõi' : 'Watch', SensorReadingTone.watch),
+        'watch' ||
+        'watching' ||
+        'warning' => (isVi ? 'Theo dõi' : 'Watch', SensorReadingTone.watch),
         'periodic' ||
         'normal' => (isVi ? 'Bình thường' : 'Normal', SensorReadingTone.normal),
         _ => (rawStr, SensorReadingTone.normal),
@@ -893,6 +1002,21 @@ abstract final class SensorTelemetryInterpreter {
         value: display,
         iconKind: TbIconKind.livePulse,
         tone: tone,
+      );
+    }
+
+    if (_watchFlagKeys.contains(normKey)) {
+      final lower = rawStr.toLowerCase();
+      final isWatch =
+          lower == 'true' || lower == '1' || lower == 'yes' || lower == 'on';
+      return SimplifiedKpiItem(
+        key: rawKey,
+        label: isVi ? 'Chế độ đo' : 'Report Mode',
+        value: isWatch
+            ? (isVi ? 'Theo dõi' : 'Watch')
+            : (isVi ? 'Bình thường' : 'Normal'),
+        iconKind: TbIconKind.livePulse,
+        tone: isWatch ? SensorReadingTone.watch : SensorReadingTone.normal,
       );
     }
 
@@ -916,14 +1040,37 @@ abstract final class SensorTelemetryInterpreter {
           : (isVi ? 'cm/giờ' : 'cm/h');
       final unit = meta.unit.isEmpty ? defaultUnit : meta.unit;
       final isPerMin = normKey.contains('permin');
+      final thresholdRatePerMin = _findAttrDouble(attributes, const {
+        'thresholdrate',
+        'activethresholdrate',
+      });
+      final watchRisePct = _findAttrDouble(attributes, const {
+        'watchriseenterpct',
+        'activewatchriseenterpct',
+        'watchenterpctthresholdrate',
+        'activewatchenterpctthresholdrate',
+      });
+      final ratePerMin = isPerMin ? numVal : (numVal / 60.0);
+      final dangerPerMin =
+          (thresholdRatePerMin != null && thresholdRatePerMin > 0)
+          ? thresholdRatePerMin
+          : (isPerMin ? 2.0 : 15.0 / 60.0);
+      final watchRatio =
+          (watchRisePct != null && watchRisePct > 0 && watchRisePct <= 100)
+          ? (watchRisePct / 100.0)
+          : 0.75;
+      final watchPerMin =
+          (thresholdRatePerMin != null && thresholdRatePerMin > 0)
+          ? (dangerPerMin * watchRatio)
+          : (isPerMin ? 0.5 : 5.0 / 60.0);
       return SimplifiedKpiItem(
         key: rawKey,
         label: isVi ? 'Tốc độ dâng' : 'Rising Rate',
         value: '$sign${_formatCleanNumber(numVal, maxDecimals: 1)} $unit',
         iconKind: TbIconKind.waterSensor,
-        tone: numVal >= (isPerMin ? 2.0 : 15.0)
+        tone: ratePerMin >= dangerPerMin
             ? SensorReadingTone.critical
-            : numVal >= (isPerMin ? 0.5 : 5.0)
+            : ratePerMin >= watchPerMin
             ? SensorReadingTone.watch
             : SensorReadingTone.normal,
       );

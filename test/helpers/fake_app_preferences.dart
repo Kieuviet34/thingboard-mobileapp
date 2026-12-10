@@ -13,6 +13,7 @@ class FakeAppPreferences implements TbAppPreferences {
     this.mapTileProvider,
     this.mapCustomTileUrl,
     this.mapCustomDarkTileUrl,
+    this.adminDebugMode,
   });
 
   String serverBaseUrl;
@@ -22,6 +23,7 @@ class FakeAppPreferences implements TbAppPreferences {
   String? mapTileProvider;
   String? mapCustomTileUrl;
   String? mapCustomDarkTileUrl;
+  bool? adminDebugMode;
   final Set<String> deviceInfosAllMissingHosts = {};
   Map<String, String> keyLabels = {};
   bool failKeyLabelWrites = false;
@@ -98,5 +100,13 @@ class FakeAppPreferences implements TbAppPreferences {
   @override
   Future<void> setMapCustomDarkTileUrl(String url) async {
     mapCustomDarkTileUrl = url;
+  }
+
+  @override
+  Future<bool?> getAdminDebugMode() async => adminDebugMode;
+
+  @override
+  Future<void> setAdminDebugMode(bool enabled) async {
+    adminDebugMode = enabled;
   }
 }

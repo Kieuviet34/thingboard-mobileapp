@@ -57,6 +57,10 @@ enum Authority {
     return Authority.unknown;
   }
 
+  /// Whether this authority has administrator privileges (`SYS_ADMIN` or `TENANT_ADMIN`).
+  bool get isAdmin =>
+      this == Authority.sysAdmin || this == Authority.tenantAdmin;
+
   /// Display-friendly role label.
   String get displayLabel => switch (this) {
     Authority.sysAdmin => 'System Administrator',

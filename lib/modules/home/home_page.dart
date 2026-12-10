@@ -7,15 +7,14 @@ import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_notification_controller.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
-import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
+import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_critical_alarm_banner.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_map_section.dart';
@@ -29,54 +28,37 @@ import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_shimmer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
 
-bool _isMetadataMetricKey(String rawKey) {
-  final k = rawKey.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
-  return k.startsWith('fw') ||
-      k.startsWith('sw') ||
-      k.startsWith('currentfw') ||
-      k.startsWith('currentsw') ||
-      k.contains('firmware') ||
-      k == 'latitude' ||
-      k == 'longitude' ||
-      k == 'lat' ||
-      k == 'lon' ||
-      k == 'lng';
-}
-
 /// Minimal-text Material 3 IoT command center for Shell Branch 0 (`/home`).
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
 
   Future<void> _refreshAll(WidgetRef ref) async {
     ref.read(alarmMutationOverlayProvider.notifier).clearAll();
-    ref.invalidate(homeDashboardProvider);
-    ref.invalidate(userDashboardsInfoProvider);
     ref.invalidate(alarmsListProvider(const TbAlarmFilter()));
     ref.invalidate(deviceProfilesListProvider);
     ref.invalidate(deviceProfileCountsProvider);
-    ref.invalidate(sensorMapControllerProvider);
     ref.invalidate(alarmNotificationControllerProvider);
-    await ref.read(dashboardsListProvider(null).notifier).refresh();
+    await ref.read(sensorMapControllerProvider.notifier).refresh();
   }
+
+  static int _waterSortRank(SensorMapNode node) => switch (node.status) {
+    SensorNodeStatus.alarm => 0,
+    SensorNodeStatus.watch => 1,
+    SensorNodeStatus.active => 2,
+    SensorNodeStatus.offline => 3,
+  };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
     final isWsOnline = ref.watch(wsStableLiveProvider);
-    final dashboardsAsync = ref.watch(dashboardsListProvider(null));
-    final homeInfo = ref.watch(homeDashboardProvider).valueOrNull;
-    final userDashInfo = ref.watch(userDashboardsInfoProvider).valueOrNull;
+    final mapAsync = ref.watch(sensorMapControllerProvider);
     final alarmsAsync = ref.watch(alarmsListProvider(const TbAlarmFilter()));
     final profilesAsync = ref.watch(liveDeviceProfilesProvider);
     final hasTopAlarm = ref.watch(
       alarmNotificationControllerProvider.select(
         (s) => s.valueOrNull?.topAlarm != null,
-      ),
-    );
-    final hasMapNodes = ref.watch(
-      sensorMapControllerProvider.select(
-        (s) => s.valueOrNull?.nodes.isNotEmpty ?? false,
       ),
     );
 
@@ -87,6 +69,13 @@ class HomePage extends ConsumerWidget {
       DesignTokens.spacing16,
       DesignTokens.bottomScrollPadding(context),
     );
+
+    final mapSnapshot = mapAsync.valueOrNull;
+    final showInitialShimmer =
+        mapAsync.isLoading && mapSnapshot == null && profilesAsync.isLoading;
+    final primaryError = mapAsync.error ?? profilesAsync.error;
+    final showFatalError =
+        mapSnapshot == null && mapAsync.hasError && profilesAsync.hasError;
 
     return Scaffold(
       appBar: TbAppBar(
@@ -113,199 +102,142 @@ class HomePage extends ConsumerWidget {
             ),
           ),
           const TbAlarmAuthorityIconButton(),
-          IconButton(
-            tooltip: l10n.allDashboards,
-            constraints: const BoxConstraints(
-              minWidth: DesignTokens.minTouchTarget,
-              minHeight: DesignTokens.minTouchTarget,
-            ),
-            icon: const TbIcon(TbIconKind.dashboardTile),
-            onPressed: () => context.push(AppRoutes.dashboards),
-          ),
         ],
       ),
       body: SafeArea(
         bottom: false,
-        child: dashboardsAsync.when(
-          loading: () => SingleChildScrollView(
-            padding: scrollPadding,
-            child: const TbShimmerList(itemCount: 3),
-          ),
-          error: (error, _) => TbEmptyState(
-            icon: TbIconKind.dashboardTile,
-            title: l10n.failedToLoad,
-            subtitle: error is TbFailure ? error.message : null,
-            actionLabel: l10n.retry,
-            isError: true,
-            onAction: () => _refreshAll(ref),
-          ),
-          data: (paged) {
-            final dashboards = paged.items;
-            final alarms = alarmsAsync.valueOrNull?.items ?? const [];
-            final activeAlarms = alarms
-                .where((a) => !a.cleared && !a.acknowledged)
-                .length;
-            final profiles = profilesAsync.valueOrNull?.items ?? const [];
-            final onlineDevices = profiles.fold<int>(
-              0,
-              (acc, p) => acc + p.activeCount,
-            );
-            final offlineDevices = profiles.fold<int>(
-              0,
-              (acc, p) => acc + p.inactiveCount,
-            );
+        child: showInitialShimmer
+            ? SingleChildScrollView(
+                padding: scrollPadding,
+                child: const TbShimmerList(itemCount: 3),
+              )
+            : showFatalError
+            ? TbEmptyState(
+                icon: TbIconKind.sensorNode,
+                title: l10n.failedToLoad,
+                subtitle: primaryError is TbFailure
+                    ? primaryError.message
+                    : null,
+                actionLabel: l10n.retry,
+                isError: true,
+                onAction: () => _refreshAll(ref),
+              )
+            : Builder(
+                builder: (context) {
+                  final nodes = mapSnapshot?.nodes ?? const <SensorMapNode>[];
+                  final alarms = alarmsAsync.valueOrNull?.items ?? const [];
+                  final activeAlarms = alarms
+                      .where((a) => !a.cleared && !a.acknowledged)
+                      .length;
+                  final profiles = profilesAsync.valueOrNull?.items ?? const [];
+                  final onlineDevices = profiles.isNotEmpty
+                      ? profiles.fold<int>(0, (acc, p) => acc + p.activeCount)
+                      : nodes.where((n) => n.device.active).length;
+                  final offlineDevices = profiles.isNotEmpty
+                      ? profiles.fold<int>(0, (acc, p) => acc + p.inactiveCount)
+                      : nodes.where((n) => !n.device.active).length;
 
-            final spotlightId = homeInfo?.dashboardId;
-            final spotlight = spotlightId != null
-                ? dashboards.where((d) => d.id == spotlightId).firstOrNull ??
-                      dashboards.firstOrNull
-                : dashboards.firstOrNull;
+                  final waterNodes =
+                      nodes
+                          .where((n) => n.snapshot.waterLevel != null)
+                          .toList(growable: false)
+                        ..sort((a, b) {
+                          final r = _waterSortRank(
+                            a,
+                          ).compareTo(_waterSortRank(b));
+                          if (r != 0) return r;
+                          final lvA = a.snapshot.waterLevel?.levelValue ?? 0;
+                          final lvB = b.snapshot.waterLevel?.levelValue ?? 0;
+                          return lvB.compareTo(lvA);
+                        });
 
-            final recentOrder = <String, int>{
-              for (var i = 0; i < (userDashInfo?.last.length ?? 0); i++)
-                userDashInfo!.last[i].id: i,
-            };
-            final otherDashboards =
-                dashboards
-                    .where((d) => d.id != spotlight?.id)
-                    .toList(growable: false)
-                  ..sort((a, b) {
-                    if (a.isStarred != b.isStarred) {
-                      return a.isStarred ? -1 : 1;
-                    }
-                    final rankA = recentOrder[a.id] ?? 9999;
-                    final rankB = recentOrder[b.id] ?? 9999;
-                    return rankA.compareTo(rankB);
-                  });
+                  final batteryNodes =
+                      nodes
+                          .where((n) => n.snapshot.battery != null)
+                          .toList(growable: false)
+                        ..sort((a, b) {
+                          final pctA = a.snapshot.battery!.percent;
+                          final pctB = b.snapshot.battery!.percent;
+                          final c = pctA.compareTo(pctB);
+                          if (c != 0) return c;
+                          return a.device.name.compareTo(b.device.name);
+                        });
 
-            return RefreshIndicator(
-              onRefresh: () => _refreshAll(ref),
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverPadding(
-                    padding: scrollPadding,
-                    sliver: SliverToBoxAdapter(
-                      // Eager column: dashboard lists are small (one page).
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (hasTopAlarm) ...[
-                            const TbCriticalAlarmBanner(),
-                            const SizedBox(height: DesignTokens.spacing12),
-                          ],
-                          if (hasMapNodes) ...[
-                            const TbSensorMapSection(),
-                            const SizedBox(height: DesignTokens.spacing16),
-                          ],
-                          TbStaggeredEntry(
-                            index: 0,
-                            child: _HomeHero(
-                              activeAlarms: activeAlarms,
-                              onlineDevices: onlineDevices,
-                              offlineDevices: offlineDevices,
-                              isLoadingAlarms: alarmsAsync.isLoading,
-                              isLoadingDevices: profilesAsync.isLoading,
-                              devicesUnavailable: profilesAsync.hasError,
-                            ),
-                          ),
-                          const SizedBox(height: DesignTokens.spacing12),
-                          TbStaggeredEntry(
-                            index: 1,
-                            child: _HomeKpiStrip(
-                              activeAlarms: activeAlarms,
-                              onlineDevices: onlineDevices,
-                              offlineDevices: offlineDevices,
-                              isLoadingAlarms: alarmsAsync.isLoading,
-                              isLoadingDevices: profilesAsync.isLoading,
-                              devicesUnavailable: profilesAsync.hasError,
-                            ),
-                          ),
-                          const SizedBox(height: DesignTokens.spacing16),
-                          if (dashboards.isEmpty)
-                            TbEmptyState(
-                              icon: TbIconKind.dashboardTile,
-                              title: l10n.noDashboards,
-                              actionLabel: l10n.refresh,
-                              onAction: () => _refreshAll(ref),
-                            )
-                          else ...[
-                            if (spotlight != null) ...[
-                              TbStaggeredEntry(
-                                index: 2,
-                                child: TbSectionCard(
-                                  title: l10n.homeDashboard,
-                                  trailing: TextButton(
-                                    style: TextButton.styleFrom(
-                                      minimumSize: const Size(
-                                        DesignTokens.minTouchTarget,
-                                        DesignTokens.minTouchTarget,
-                                      ),
-                                    ),
-                                    onPressed: () =>
-                                        context.push(AppRoutes.dashboards),
-                                    child: Text(l10n.seeAll),
+                  return RefreshIndicator(
+                    onRefresh: () => _refreshAll(ref),
+                    child: CustomScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverPadding(
+                          padding: scrollPadding,
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (hasTopAlarm) ...[
+                                  const TbCriticalAlarmBanner(),
+                                  const SizedBox(
+                                    height: DesignTokens.spacing12,
                                   ),
-                                  child: _HomeSpotlight(
-                                    dashboard: spotlight,
-                                    onOpen: () => context.push(
-                                      AppRoutes.dashboardDetailsPath(
-                                        spotlight.id,
-                                      ),
-                                    ),
-                                    onToggleStar: () => ref
-                                        .read(
-                                          dashboardsListProvider(null).notifier,
-                                        )
-                                        .toggleStar(spotlight.id),
+                                ],
+                                if (nodes.isNotEmpty) ...[
+                                  const TbSensorMapSection(),
+                                  const SizedBox(
+                                    height: DesignTokens.spacing16,
+                                  ),
+                                ],
+                                TbStaggeredEntry(
+                                  index: 0,
+                                  child: _HomeHero(
+                                    activeAlarms: activeAlarms,
+                                    onlineDevices: onlineDevices,
+                                    offlineDevices: offlineDevices,
+                                    isLoadingAlarms: alarmsAsync.isLoading,
+                                    isLoadingDevices: profilesAsync.isLoading,
+                                    devicesUnavailable: profilesAsync.hasError,
                                   ),
                                 ),
-                              ),
-                              const SizedBox(height: DesignTokens.spacing16),
-                            ],
-                            if (otherDashboards.isNotEmpty)
-                              TbSectionCard(
-                                title: l10n.starredAndRecent,
-                                child: Column(
-                                  children: [
-                                    for (
-                                      var i = 0;
-                                      i < otherDashboards.length;
-                                      i++
-                                    )
-                                      TbStaggeredEntry(
-                                        index: 3 + i,
-                                        child: _DashboardRow(
-                                          dashboard: otherDashboards[i],
-                                          onOpen: () => context.push(
-                                            AppRoutes.dashboardDetailsPath(
-                                              otherDashboards[i].id,
-                                            ),
-                                          ),
-                                          onToggleStar: () => ref
-                                              .read(
-                                                dashboardsListProvider(
-                                                  null,
-                                                ).notifier,
-                                              )
-                                              .toggleStar(
-                                                otherDashboards[i].id,
-                                              ),
-                                        ),
-                                      ),
-                                  ],
+                                const SizedBox(height: DesignTokens.spacing12),
+                                TbStaggeredEntry(
+                                  index: 1,
+                                  child: _HomeKpiStrip(
+                                    activeAlarms: activeAlarms,
+                                    onlineDevices: onlineDevices,
+                                    offlineDevices: offlineDevices,
+                                    isLoadingAlarms: alarmsAsync.isLoading,
+                                    isLoadingDevices: profilesAsync.isLoading,
+                                    devicesUnavailable: profilesAsync.hasError,
+                                  ),
                                 ),
-                              ),
-                          ],
-                        ],
-                      ),
+                                const SizedBox(height: DesignTokens.spacing16),
+                                TbStaggeredEntry(
+                                  index: 2,
+                                  child: _LiveWaterLevelSection(
+                                    nodes: waterNodes,
+                                    isLoading:
+                                        mapAsync.isLoading &&
+                                        mapSnapshot == null,
+                                  ),
+                                ),
+                                const SizedBox(height: DesignTokens.spacing16),
+                                TbStaggeredEntry(
+                                  index: 3,
+                                  child: _LiveBatterySection(
+                                    nodes: batteryNodes,
+                                    isLoading:
+                                        mapAsync.isLoading &&
+                                        mapSnapshot == null,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
+                  );
+                },
               ),
-            );
-          },
-        ),
       ),
     );
   }
@@ -621,7 +553,6 @@ class _HeroStat extends StatelessWidget {
 /// Square tonal icon tile (44dp) tied to a category or status.
 class _TonalIconTile extends StatelessWidget {
   const _TonalIconTile({
-    super.key,
     required this.icon,
     required this.background,
     required this.foreground,
@@ -744,182 +675,290 @@ class _KpiTile extends StatelessWidget {
   }
 }
 
-/// Home dashboard summary inside a [TbSectionCard]: title, star and metric pills.
-class _HomeSpotlight extends StatelessWidget {
-  const _HomeSpotlight({
-    required this.dashboard,
-    required this.onOpen,
-    required this.onToggleStar,
-  });
+/// Live fleet water-level telemetry across all water/flood sensors.
+class _LiveWaterLevelSection extends StatelessWidget {
+  const _LiveWaterLevelSection({required this.nodes, required this.isLoading});
 
-  final TbDashboardInfo dashboard;
-  final VoidCallback onOpen;
-  final VoidCallback onToggleStar;
+  final List<SensorMapNode> nodes;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final filtered = dashboard.metrics.entries
-        .where((e) => !_isMetadataMetricKey(e.key))
-        .take(4)
-        .toList(growable: false);
-    final metrics = filtered.isNotEmpty
-        ? filtered
-        : dashboard.metrics.entries.take(4).toList(growable: false);
+    final statusColors = TbStatusColors.of(context);
+    final alertCount = nodes
+        .where(
+          (n) =>
+              n.status == SensorNodeStatus.alarm ||
+              n.status == SensorNodeStatus.watch,
+        )
+        .length;
 
-    return Semantics(
-      button: true,
-      label: l10n.tr(
-        'Bảng điều khiển chính ${dashboard.title}',
-        'Home dashboard ${dashboard.title}',
-      ),
-      child: TbPressScale(
-        onTap: onOpen,
-        borderRadius: DesignTokens.borderRadiusLarge,
-        child: ColoredBox(
-          key: Key('home-spotlight-${dashboard.id}'),
-          color: Colors.transparent,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Hero(
-                    tag: 'dashboard-${dashboard.id}',
-                    child: _TonalIconTile(
-                      key: Key('home-spotlight-tile-${dashboard.id}'),
-                      icon: TbIconKind.dashboardTile,
-                      background: scheme.primaryContainer,
-                      foreground: scheme.onPrimaryContainer,
-                    ),
-                  ),
-                  const SizedBox(width: DesignTokens.spacing12),
-                  Expanded(
-                    child: Text(
-                      dashboard.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: scheme.onSurface,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  _StarButton(
-                    buttonKey: Key('home-spotlight-star-${dashboard.id}'),
-                    starred: dashboard.isStarred,
-                    onPressed: onToggleStar,
-                  ),
-                ],
+    return TbSectionCard(
+      key: const Key('home-live-water-level-section'),
+      title: l10n.tr('Mực nước cảm biến', 'Sensor Water Levels'),
+      trailing: nodes.isEmpty
+          ? null
+          : TbMetricPill(
+              icon: TbIconKind.waterSensor,
+              value: alertCount > 0
+                  ? '$alertCount/${nodes.length}'
+                  : '${nodes.length}',
+              accentColor: alertCount > 0
+                  ? statusColors.warning
+                  : scheme.primary,
+            ),
+      child: isLoading
+          ? const TbShimmerList(itemCount: 2)
+          : nodes.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: DesignTokens.spacing8,
               ),
-              if (metrics.isNotEmpty) ...[
-                const SizedBox(height: DesignTokens.spacing8),
-                Wrap(
-                  spacing: DesignTokens.spacing8,
-                  runSpacing: DesignTokens.spacing8,
-                  children: [
-                    for (final entry in metrics)
-                      TbMetricPill(
-                        icon: TbIcons.kindForTelemetryKey(entry.key),
-                        label: entry.key,
-                        value: entry.value,
-                      ),
-                  ],
-                ),
+              child: Text(
+                l10n.tr('Chưa có cảm biến mực nước', 'No water level sensors'),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            )
+          : Column(
+              children: [
+                for (final node in nodes)
+                  _LiveWaterSensorRow(
+                    key: Key('home-water-row-${node.device.id}'),
+                    node: node,
+                    onTap: () => context.push(
+                      AppRoutes.deviceDetailsPath(node.device.id),
+                    ),
+                  ),
               ],
-            ],
-          ),
-        ),
-      ),
+            ),
     );
   }
 }
 
-class _DashboardRow extends StatelessWidget {
-  const _DashboardRow({
-    required this.dashboard,
-    required this.onOpen,
-    required this.onToggleStar,
+class _LiveWaterSensorRow extends StatelessWidget {
+  const _LiveWaterSensorRow({
+    super.key,
+    required this.node,
+    required this.onTap,
   });
 
-  final TbDashboardInfo dashboard;
-  final VoidCallback onOpen;
-  final VoidCallback onToggleStar;
+  final SensorMapNode node;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final firstMetric =
-        dashboard.metrics.entries
-            .where((e) => !_isMetadataMetricKey(e.key))
-            .firstOrNull ??
-        dashboard.metrics.entries.firstOrNull;
+    final l10n = context.l10n;
+    final statusColors = TbStatusColors.of(context);
+    final water = node.snapshot.waterLevel!;
+    final regionLabel = node.regionInfo.shortLabel(isVi: l10n.isVi);
+    final rising = water.formattedRisingRate;
+    final metaParts = <String>[regionLabel, if (rising != null) rising];
+
+    final (
+      Color tileBg,
+      Color tileFg,
+      Color accent,
+      TbStatusBadge badge,
+    ) = switch (node.status) {
+      SensorNodeStatus.alarm => (
+        statusColors.criticalContainer,
+        statusColors.onCriticalContainer,
+        statusColors.critical,
+        TbStatusBadge(
+          label: l10n.tr('BÁO ĐỘNG', 'ALARM'),
+          icon: TbIconKind.severityCritical,
+          tone: TbStatusTone.critical,
+          compact: true,
+        ),
+      ),
+      SensorNodeStatus.watch => (
+        statusColors.warningContainer,
+        statusColors.onWarningContainer,
+        statusColors.warning,
+        TbStatusBadge(
+          label: l10n.tr('THEO DÕI', 'WATCH'),
+          icon: TbIconKind.severityWarning,
+          tone: TbStatusTone.warning,
+          compact: true,
+        ),
+      ),
+      SensorNodeStatus.offline => (
+        statusColors.offlineContainer,
+        statusColors.onOfflineContainer,
+        statusColors.offline,
+        TbStatusBadge.online(false, compact: true),
+      ),
+      SensorNodeStatus.active => (
+        statusColors.onlineContainer,
+        statusColors.onOnlineContainer,
+        statusColors.online,
+        TbStatusBadge.online(true, compact: true),
+      ),
+    };
 
     return TbListRow(
-      key: Key('home-card-${dashboard.id}'),
       leading: _TonalIconTile(
-        key: Key('home-tile-${dashboard.id}'),
-        icon: TbIconKind.dashboardTile,
-        background: dashboard.isStarred
-            ? scheme.tertiaryContainer
-            : scheme.secondaryContainer,
-        foreground: dashboard.isStarred
-            ? scheme.onTertiaryContainer
-            : scheme.onSecondaryContainer,
+        icon: TbIconKind.waterSensor,
+        background: tileBg,
+        foreground: tileFg,
       ),
-      title: dashboard.title,
-      meta: firstMetric == null
-          ? null
-          : '${firstMetric.key} ${firstMetric.value}',
-      trailing: _StarButton(
-        buttonKey: Key('home-star-${dashboard.id}'),
-        starred: dashboard.isStarred,
-        onPressed: onToggleStar,
+      title: node.device.name,
+      meta: metaParts.join(' · '),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TbMetricPill(
+            icon: TbIconKind.waterSensor,
+            value: water.formattedLevel,
+            accentColor: accent,
+          ),
+          const SizedBox(width: DesignTokens.spacing4),
+          badge,
+        ],
       ),
-      onTap: onOpen,
+      onTap: onTap,
     );
   }
 }
 
-class _StarButton extends StatelessWidget {
-  const _StarButton({
-    required this.buttonKey,
-    required this.starred,
-    required this.onPressed,
-  });
+/// Live fleet battery percentage telemetry across all sensors (sorted lowest % first).
+class _LiveBatterySection extends StatelessWidget {
+  const _LiveBatterySection({required this.nodes, required this.isLoading});
 
-  final Key buttonKey;
-  final bool starred;
-  final VoidCallback onPressed;
+  final List<SensorMapNode> nodes;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return IconButton(
-      key: buttonKey,
-      tooltip: starred
-          ? l10n.tr('Bỏ gắn sao', 'Unstar')
-          : l10n.tr('Gắn sao', 'Star'),
-      padding: DesignTokens.paddingZero,
-      constraints: const BoxConstraints(
-        minWidth: DesignTokens.minTouchTarget,
-        minHeight: DesignTokens.minTouchTarget,
+    final statusColors = TbStatusColors.of(context);
+    final avgPct = nodes.isEmpty
+        ? 0
+        : (nodes.fold<double>(
+                    0,
+                    (sum, n) => sum + n.snapshot.battery!.percent,
+                  ) /
+                  nodes.length)
+              .round();
+    final lowCount = nodes
+        .where((n) => n.snapshot.battery!.percent <= 30)
+        .length;
+
+    return TbSectionCard(
+      key: const Key('home-live-battery-section'),
+      title: l10n.tr('Pin cảm biến', 'Sensor Battery'),
+      trailing: nodes.isEmpty
+          ? null
+          : TbMetricPill(
+              icon: TbIconKind.battery,
+              value: '$avgPct%',
+              accentColor: lowCount > 0 ? statusColors.warning : scheme.primary,
+            ),
+      child: isLoading
+          ? const TbShimmerList(itemCount: 2)
+          : nodes.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: DesignTokens.spacing8,
+              ),
+              child: Text(
+                l10n.tr(
+                  'Chưa có dữ liệu pin cảm biến',
+                  'No sensor battery data',
+                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            )
+          : Column(
+              children: [
+                for (final node in nodes)
+                  _LiveBatterySensorRow(
+                    key: Key('home-battery-row-${node.device.id}'),
+                    node: node,
+                    onTap: () => context.push(
+                      AppRoutes.deviceDetailsPath(node.device.id),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
+class _LiveBatterySensorRow extends StatelessWidget {
+  const _LiveBatterySensorRow({
+    super.key,
+    required this.node,
+    required this.onTap,
+  });
+
+  final SensorMapNode node;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final statusColors = TbStatusColors.of(context);
+    final battery = node.snapshot.battery!;
+    final regionLabel = node.regionInfo.shortLabel(isVi: l10n.isVi);
+    final statusLabel = node.localizedStatus(isVi: l10n.isVi);
+    final voltage = battery.formattedVoltageSubtitle;
+    final metaParts = <String>[
+      regionLabel,
+      statusLabel,
+      if (voltage != null) voltage,
+    ];
+
+    final (Color tileBg, Color tileFg, Color accent) = !node.device.active
+        ? (
+            statusColors.offlineContainer,
+            statusColors.onOfflineContainer,
+            statusColors.offline,
+          )
+        : switch (battery.tone) {
+            SensorReadingTone.critical => (
+              statusColors.criticalContainer,
+              statusColors.onCriticalContainer,
+              statusColors.critical,
+            ),
+            SensorReadingTone.watch => (
+              statusColors.warningContainer,
+              statusColors.onWarningContainer,
+              statusColors.warning,
+            ),
+            SensorReadingTone.normal => (
+              statusColors.onlineContainer,
+              statusColors.onOnlineContainer,
+              statusColors.online,
+            ),
+            SensorReadingTone.offline => (
+              statusColors.offlineContainer,
+              statusColors.onOfflineContainer,
+              statusColors.offline,
+            ),
+          };
+
+    return TbListRow(
+      leading: _TonalIconTile(
+        icon: TbIconKind.battery,
+        background: tileBg,
+        foreground: tileFg,
       ),
-      icon: AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : DesignTokens.motionMedium,
-        transitionBuilder: (child, anim) =>
-            ScaleTransition(scale: anim, child: child),
-        child: Icon(
-          starred ? Icons.star_rounded : Icons.star_outline_rounded,
-          key: ValueKey<bool>(starred),
-          color: starred ? scheme.tertiary : scheme.onSurfaceVariant,
-        ),
+      title: node.device.name,
+      meta: metaParts.join(' · '),
+      trailing: TbMetricPill(
+        icon: TbIconKind.battery,
+        value: battery.formattedPercent,
+        accentColor: accent,
       ),
-      onPressed: onPressed,
+      onTap: onTap,
     );
   }
 }

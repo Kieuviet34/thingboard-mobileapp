@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
-import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
@@ -16,14 +15,15 @@ import 'package:thingsboard_democloud_app/core/api/controllers/notification_cont
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
-import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/notification_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
+import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
+import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
@@ -42,39 +42,9 @@ import '../../helpers/fake_app_preferences.dart';
 import '../../helpers/fake_secure_storage.dart';
 import '../../helpers/fake_ws_channel.dart';
 
-class _ControlledDashboardRepo implements DashboardRepository {
-  _ControlledDashboardRepo({
-    this.completer,
-    this.shouldThrow = false,
-    this.empty = false,
-    List<TbDashboardInfo>? seed,
-  }) : _items = List<TbDashboardInfo>.from(
-         seed ??
-             [
-               const TbDashboardInfo(
-                 id: 'dash-1',
-                 title: 'Smart Office Monitoring',
-                 isStarred: true,
-                 metrics: {
-                   'Temperature': '22.4 °C',
-                   'Humidity': '48 %',
-                   'CO2 Level': '412 ppm',
-                 },
-               ),
-               const TbDashboardInfo(
-                 id: 'dash-2',
-                 title: 'Energy Metering',
-                 isStarred: false,
-                 metrics: {'Voltage': '230.8 V', 'Power': '3.81 kW'},
-               ),
-             ],
-       );
-
-  Completer<PageData<TbDashboardInfo>>? completer;
-  bool shouldThrow;
-  bool empty;
-  final List<TbDashboardInfo> _items;
-  final List<(String, String)> actions = [];
+/// Spy DashboardRepository that counts any accidental `/api/dashboard*` calls from HomePage.
+class _SpyDashboardRepo implements DashboardRepository {
+  int callCount = 0;
 
   @override
   Future<PageData<TbDashboardInfo>> getDashboards(
@@ -83,54 +53,25 @@ class _ControlledDashboardRepo implements DashboardRepository {
     String? customerId,
     CancelToken? cancelToken,
   }) async {
-    if (completer != null) return completer!.future;
-    if (shouldThrow) {
-      throw const TbFailure(
-        type: TbFailureType.networkUnavailable,
-        message: 'Server unreachable',
-      );
-    }
-    if (empty) {
-      return const PageData<TbDashboardInfo>(
-        data: [],
-        totalPages: 0,
-        totalElements: 0,
-        hasNext: false,
-      );
-    }
-    return PageData<TbDashboardInfo>(
-      data: List<TbDashboardInfo>.unmodifiable(_items),
-      totalPages: 1,
-      totalElements: _items.length,
+    callCount++;
+    return const PageData(
+      data: [],
+      totalPages: 0,
+      totalElements: 0,
       hasNext: false,
     );
   }
 
   @override
   Future<TbHomeDashboardInfo?> getHomeDashboardInfo() async {
-    if (empty || shouldThrow) return null;
-    return const TbHomeDashboardInfo(dashboardId: 'dash-1');
+    callCount++;
+    return null;
   }
 
   @override
   Future<UserDashboardsInfo> getLastVisitedDashboards() async {
-    if (empty || shouldThrow) return const UserDashboardsInfo();
-    final starred = _items
-        .where((d) => d.isStarred)
-        .map(
-          (d) => TbUserDashboardEntry(id: d.id, title: d.title, starred: true),
-        )
-        .toList();
-    final last = _items
-        .map(
-          (d) => TbUserDashboardEntry(
-            id: d.id,
-            title: d.title,
-            starred: d.isStarred,
-          ),
-        )
-        .toList();
-    return UserDashboardsInfo(last: last, starred: starred);
+    callCount++;
+    return const UserDashboardsInfo();
   }
 
   @override
@@ -138,23 +79,109 @@ class _ControlledDashboardRepo implements DashboardRepository {
     String dashboardId,
     String action,
   ) async {
-    actions.add((dashboardId, action));
-    final idx = _items.indexWhere((d) => d.id == dashboardId);
-    if (idx != -1) {
-      if (action == 'STAR') {
-        _items[idx] = _items[idx].copyWith(isStarred: true);
-      } else if (action == 'UNSTAR') {
-        _items[idx] = _items[idx].copyWith(isStarred: false);
-      }
-    }
-    return getLastVisitedDashboards();
+    callCount++;
+    return const UserDashboardsInfo();
   }
 
   @override
   Future<TbDashboard> getDashboardById(String dashboardId) async {
-    final info = _items.firstWhere((d) => d.id == dashboardId);
-    return TbDashboard(info: info);
+    callCount++;
+    return TbDashboard(
+      info: TbDashboardInfo(id: dashboardId, title: 'Debug'),
+    );
   }
+}
+
+class _ControlledDeviceRepo implements DeviceRepository {
+  _ControlledDeviceRepo(
+    List<MockDevice> devices, {
+    this.devicesCompleter,
+    this.profilesCompleter,
+    this.shouldThrow = false,
+  }) : _inner = DemoDeviceRepository(devices);
+
+  final DemoDeviceRepository _inner;
+  Completer<PageData<TbDeviceInfo>>? devicesCompleter;
+  Completer<PageData<TbDeviceProfileSummary>>? profilesCompleter;
+  bool shouldThrow;
+
+  @override
+  Future<PageData<TbDeviceInfo>> getDevices(
+    PageQuery query,
+    TbDeviceQuery filter, {
+    CancelToken? cancelToken,
+  }) async {
+    if (devicesCompleter != null) return devicesCompleter!.future;
+    if (shouldThrow) {
+      throw const TbFailure(
+        type: TbFailureType.networkUnavailable,
+        message: 'Server unreachable',
+      );
+    }
+    return _inner.getDevices(query, filter, cancelToken: cancelToken);
+  }
+
+  @override
+  Future<PageData<TbDeviceProfileSummary>> getDeviceProfiles(
+    PageQuery query, {
+    CancelToken? cancelToken,
+    bool withCounts = true,
+  }) async {
+    if (profilesCompleter != null) return profilesCompleter!.future;
+    if (shouldThrow) {
+      throw const TbFailure(
+        type: TbFailureType.networkUnavailable,
+        message: 'Server unreachable',
+      );
+    }
+    return _inner.getDeviceProfiles(
+      query,
+      cancelToken: cancelToken,
+      withCounts: withCounts,
+    );
+  }
+
+  @override
+  Future<Map<String, ({int active, int inactive})>> countDevicesByProfileName({
+    CancelToken? cancelToken,
+  }) => _inner.countDevicesByProfileName(cancelToken: cancelToken);
+
+  @override
+  Future<TbDeviceInfo> getDeviceInfo(String deviceId) =>
+      _inner.getDeviceInfo(deviceId);
+
+  @override
+  Future<TbDeviceCredentials> getDeviceCredentials(String deviceId) =>
+      _inner.getDeviceCredentials(deviceId);
+
+  @override
+  Future<TbClaimResult> claimDevice(String deviceName, {String? secretKey}) =>
+      _inner.claimDevice(deviceName, secretKey: secretKey);
+
+  @override
+  Future<TbDeviceInfo> updateDeviceFirmware(
+    String deviceId, {
+    String? firmwareId,
+  }) => _inner.updateDeviceFirmware(deviceId, firmwareId: firmwareId);
+
+  @override
+  Future<TbDeviceInfo> updateDeviceDetails(
+    String deviceId, {
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+    String? firmwareId,
+    bool updateFirmware = false,
+  }) => _inner.updateDeviceDetails(
+    deviceId,
+    name: name,
+    label: label,
+    deviceProfileId: deviceProfileId,
+    deviceProfileName: deviceProfileName,
+    firmwareId: firmwareId,
+    updateFirmware: updateFirmware,
+  );
 }
 
 class _DemoServerConfigController extends ServerConfigController {
@@ -174,7 +201,8 @@ void usePhoneSurface(WidgetTester tester) {
 
 void main() {
   Widget buildApp({
-    required DashboardRepository dashboardRepo,
+    DashboardRepository? dashboardRepo,
+    DeviceRepository? deviceRepo,
     ThemeData? theme,
     double textScale = 1.0,
     bool disableAnimations = false,
@@ -260,7 +288,9 @@ void main() {
           (_) => FakeWebSocketChannel(),
         ),
         serverConfigProvider.overrideWith(_DemoServerConfigController.new),
-        dashboardRepositoryProvider.overrideWithValue(dashboardRepo),
+        dashboardRepositoryProvider.overrideWithValue(
+          dashboardRepo ?? _SpyDashboardRepo(),
+        ),
         if (deviceCountsFail)
           deviceProfileCountsProvider.overrideWith(
             (ref) => Future.error(StateError('scan failed')),
@@ -269,7 +299,7 @@ void main() {
           DemoAlarmRepository(mockAlarms),
         ),
         deviceRepositoryProvider.overrideWithValue(
-          DemoDeviceRepository(mockDevices),
+          deviceRepo ?? DemoDeviceRepository(mockDevices),
         ),
         telemetryRepositoryProvider.overrideWithValue(
           DemoTelemetryRepository(mockDevices),
@@ -297,73 +327,160 @@ void main() {
   }
 
   group('HomePage widget tests', () {
-    testWidgets('shows TbShimmer loading state while dashboards load', (
-      tester,
-    ) async {
-      final completer = Completer<PageData<TbDashboardInfo>>();
-      final repo = _ControlledDashboardRepo(completer: completer);
+    testWidgets(
+      'shows TbShimmer loading state while initial sensors and profiles load',
+      (tester) async {
+        final devicesCompleter = Completer<PageData<TbDeviceInfo>>();
+        final profilesCompleter = Completer<PageData<TbDeviceProfileSummary>>();
+        final repo = _ControlledDeviceRepo(
+          const [],
+          devicesCompleter: devicesCompleter,
+          profilesCompleter: profilesCompleter,
+        );
 
-      await tester.pumpWidget(
-        buildApp(dashboardRepo: repo, disableAnimations: true),
-      );
-      await tester.pump();
+        await tester.pumpWidget(
+          buildApp(deviceRepo: repo, disableAnimations: true),
+        );
+        await tester.pump();
 
-      expect(find.byType(TbShimmerList), findsOneWidget);
+        expect(find.byType(TbShimmerList), findsOneWidget);
 
-      completer.complete(
-        const PageData<TbDashboardInfo>(
-          data: [],
-          totalPages: 0,
-          totalElements: 0,
-          hasNext: false,
-        ),
-      );
-      await tester.pumpAndSettle();
-    });
+        devicesCompleter.complete(
+          const PageData<TbDeviceInfo>(
+            data: [],
+            totalPages: 0,
+            totalElements: 0,
+            hasNext: false,
+          ),
+        );
+        profilesCompleter.complete(
+          const PageData<TbDeviceProfileSummary>(
+            data: [],
+            totalPages: 0,
+            totalElements: 0,
+            hasNext: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+      },
+    );
 
     testWidgets(
-      'renders DEMO badge, KPI strip, Home spotlight, metrics, and navigates on taps',
+      'makes zero /api/dashboard calls and replaces Home dashboard/Starred & recent with live Water Levels and Battery sections',
       (tester) async {
         usePhoneSurface(tester);
-        final repo = _ControlledDashboardRepo();
+        final dashboardSpy = _SpyDashboardRepo();
         final visited = <String>[];
 
         await tester.pumpWidget(
           buildApp(
-            dashboardRepo: repo,
+            dashboardRepo: dashboardSpy,
             disableAnimations: true,
             navigatedLocations: visited,
           ),
         );
         await tester.pumpAndSettle();
 
+        // 1. Zero dashboard API calls and no legacy dashboard sections or button.
+        expect(dashboardSpy.callCount, 0);
+        expect(find.byTooltip('All dashboards'), findsNothing);
+        expect(find.text('Home dashboard'), findsNothing);
+        expect(find.text('Starred & recent'), findsNothing);
+
+        // 2. DEMO badge, icons, metrics, and 4 section cards (Action required + Overview + Water Levels + Battery).
         expect(find.byType(TbStatusBadge), findsWidgets);
         expect(find.text('DEMO'), findsOneWidget);
         expect(find.byType(TbIcon), findsWidgets);
         expect(find.byType(TbMetricPill), findsWidgets);
-        expect(find.text('Smart Office Monitoring'), findsWidgets);
-        expect(find.text('Energy Metering'), findsWidgets);
-
-        // Star toggle on Energy Metering calls STAR action.
-        final starBtn = find.byKey(const Key('home-star-dash-2'));
-        expect(starBtn, findsOneWidget);
-        await tester.ensureVisible(starBtn);
-        await tester.pumpAndSettle();
-        final starSize = tester.getSize(starBtn);
+        expect(find.byType(TbSectionCard), findsNWidgets(4));
         expect(
-          starSize.width,
-          greaterThanOrEqualTo(DesignTokens.minTouchTarget),
+          find.byKey(const Key('sensor-priority-section')),
+          findsOneWidget,
         );
         expect(
-          starSize.height,
-          greaterThanOrEqualTo(DesignTokens.minTouchTarget),
+          find.byKey(const Key('home-live-water-level-section')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('home-live-battery-section')),
+          findsOneWidget,
+        );
+        for (final title in [
+          'Overview',
+          'Sensor Water Levels',
+          'Sensor Battery',
+        ]) {
+          expect(
+            find.descendant(
+              of: find.byType(TbSectionCard),
+              matching: find.text(title),
+            ),
+            findsOneWidget,
+            reason: title,
+          );
+        }
+
+        // 3. Water level rows show ALARM (dev-7), WATCH (dev-8), and OFFLINE (dev-6) with regions.
+        final waterSection = find.byKey(
+          const Key('home-live-water-level-section'),
+        );
+        expect(
+          find.descendant(
+            of: waterSection,
+            matching: find.byKey(const Key('home-water-row-dev-7')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: waterSection,
+            matching: find.byKey(const Key('home-water-row-dev-8')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('home-water-row-dev-8')),
+            matching: find.text('WATCH'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('home-water-row-dev-8')),
+            matching: find.textContaining('Hanoi City'),
+          ),
+          findsOneWidget,
         );
 
-        await tester.tap(starBtn);
-        await tester.pumpAndSettle();
-        expect(repo.actions, contains(('dash-2', 'STAR')));
+        // 4. Battery section sorts lowest % first (dev-5 14% above dev-8 24%).
+        final batterySection = find.byKey(
+          const Key('home-live-battery-section'),
+        );
+        expect(
+          find.descendant(
+            of: batterySection,
+            matching: find.byKey(const Key('home-battery-row-dev-5')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: batterySection,
+            matching: find.byKey(const Key('home-battery-row-dev-8')),
+          ),
+          findsOneWidget,
+        );
+        final lowBatteryY = tester
+            .getTopLeft(find.byKey(const Key('home-battery-row-dev-5')))
+            .dy;
+        final watchBatteryY = tester
+            .getTopLeft(find.byKey(const Key('home-battery-row-dev-8')))
+            .dy;
+        expect(lowBatteryY, lessThan(watchBatteryY));
+        expect(find.byType(TbListRow), findsWidgets);
 
-        // Tap Alarms KPI tile -> navigates to /alarms.
+        // 5. Tap Alarms KPI tile -> navigates to /alarms.
         final alarmsKpi = find.byKey(const Key('home-kpi-alarms'));
         await tester.ensureVisible(alarmsKpi);
         await tester.pumpAndSettle();
@@ -374,67 +491,40 @@ void main() {
       },
     );
 
-    testWidgets('groups content in TbSectionCard sections with TbListRow rows', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        buildApp(
-          dashboardRepo: _ControlledDashboardRepo(),
-          disableAnimations: true,
-        ),
-      );
-      await tester.pumpAndSettle();
+    testWidgets(
+      'tapping live water level and battery sensor rows navigates to DeviceDetailsPage',
+      (tester) async {
+        usePhoneSurface(tester);
+        await tester.pumpWidget(buildApp(disableAnimations: true));
+        await tester.pumpAndSettle();
 
-      // Action required (sensor map priority) + Overview + Home dashboard + Starred & recent
-      expect(find.byType(TbSectionCard), findsNWidgets(4));
-      expect(find.byKey(const Key('sensor-priority-section')), findsOneWidget);
-      for (final title in ['Overview', 'Home dashboard', 'Starred & recent']) {
-        expect(
-          find.descendant(
-            of: find.byType(TbSectionCard),
-            matching: find.text(title),
-          ),
-          findsOneWidget,
-          reason: title,
-        );
-      }
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('home-kpi-alarms')),
-          matching: find.byType(TbMetricPill),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('home-card-dash-2')),
-          matching: find.byType(TbListRow),
-        ),
-        findsNothing,
-      );
-      expect(find.byKey(const Key('home-card-dash-2')), findsOneWidget);
-      expect(find.byType(TbListRow), findsOneWidget);
-    });
-
-    testWidgets('navigates to Devices KPI and Dashboard detail', (
-      tester,
-    ) async {
-      final repo = _ControlledDashboardRepo();
-      await tester.pumpWidget(
-        buildApp(dashboardRepo: repo, disableAnimations: true),
-      );
-      await tester.pumpAndSettle();
-
-      final spotlight = find.byKey(const Key('home-spotlight-dash-1'));
-      await tester.ensureVisible(spotlight);
-      await tester.pumpAndSettle();
-      await tester.tap(spotlight);
-      await tester.pumpAndSettle();
-      expect(find.text('DASHBOARD_DETAIL:dash-1'), findsOneWidget);
-    });
+        final watchWaterRow = find.byKey(const Key('home-water-row-dev-8'));
+        await tester.ensureVisible(watchWaterRow);
+        await tester.pumpAndSettle();
+        await tester.tap(watchWaterRow);
+        await tester.pumpAndSettle();
+        expect(find.text('DEVICE_DETAIL:dev-8'), findsOneWidget);
+      },
+    );
 
     testWidgets(
-      'renders Sensor Map Command Center, Critical Alarm Banner, and grants Alarm Notification Authority',
+      'tapping low battery sensor row navigates to DeviceDetailsPage',
+      (tester) async {
+        usePhoneSurface(tester);
+        await tester.pumpWidget(buildApp(disableAnimations: true));
+        await tester.pumpAndSettle();
+
+        final lowBatteryRow = find.byKey(const Key('home-battery-row-dev-5'));
+        await tester.ensureVisible(lowBatteryRow);
+        await tester.pumpAndSettle();
+        await tester.tap(lowBatteryRow);
+        await tester.pumpAndSettle();
+        expect(find.text('DEVICE_DETAIL:dev-5'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'renders Sensor Map Command Center with Watch counter, Critical Alarm Banner, and grants Alarm Notification Authority',
       (tester) async {
         usePhoneSurface(tester);
         final gateway = MemoryAlarmNotificationGateway(
@@ -444,7 +534,6 @@ void main() {
 
         await tester.pumpWidget(
           buildApp(
-            dashboardRepo: _ControlledDashboardRepo(),
             disableAnimations: true,
             navigatedLocations: visited,
             notificationGateway: gateway,
@@ -456,17 +545,23 @@ void main() {
         expect(find.byKey(const Key('critical-alarm-banner')), findsOneWidget);
         expect(find.byKey(const Key('critical-alarm-ack-btn')), findsOneWidget);
 
-        // 2. Sensor Map Command Center shows 4 status counters, map canvas, pins, and priority list.
+        // 2. Sensor Map Command Center shows 4 status counters including Watch >= 1, map canvas, pins, and priority list.
         expect(
           find.byKey(const Key('sensor-map-command-center')),
           findsOneWidget,
         );
         expect(find.byKey(const Key('sensor-counter-active')), findsOneWidget);
         expect(find.byKey(const Key('sensor-counter-alarm')), findsOneWidget);
-        expect(find.byKey(const Key('sensor-counter-watch')), findsOneWidget);
+        final watchCounter = find.byKey(const Key('sensor-counter-watch'));
+        expect(watchCounter, findsOneWidget);
+        expect(
+          find.descendant(of: watchCounter, matching: find.text('1')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('sensor-counter-offline')), findsOneWidget);
         expect(find.byKey(const Key('sensor-map-canvas')), findsOneWidget);
         expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-pin-dev-8')), findsOneWidget);
 
         // 3. Granting Alarm Notification Authority via app-bar icon sheet requests OS permission
         // and dispatches system-tray notifications for unacknowledged alarms!
@@ -502,12 +597,7 @@ void main() {
       tester,
     ) async {
       usePhoneSurface(tester);
-      await tester.pumpWidget(
-        buildApp(
-          dashboardRepo: _ControlledDashboardRepo(),
-          disableAnimations: true,
-        ),
-      );
+      await tester.pumpWidget(buildApp(disableAnimations: true));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('critical-alarm-banner')), findsOneWidget);
       final hero = find.byKey(const Key('home-hero'));
@@ -533,21 +623,28 @@ void main() {
       expect(alarmCount(), before);
     });
 
-    testWidgets('shows empty state when no dashboards exist', (tester) async {
-      final repo = _ControlledDashboardRepo(empty: true);
-      await tester.pumpWidget(
-        buildApp(dashboardRepo: repo, disableAnimations: true),
-      );
-      await tester.pumpAndSettle();
+    testWidgets(
+      'shows empty water and battery telemetry states when fleet is empty',
+      (tester) async {
+        final repo = _ControlledDeviceRepo(const []);
+        await tester.pumpWidget(
+          buildApp(deviceRepo: repo, disableAnimations: true),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byType(TbEmptyState), findsOneWidget);
-      expect(find.text('No dashboards'), findsOneWidget);
-    });
+        expect(find.text('No water level sensors'), findsOneWidget);
+        expect(find.text('No sensor battery data'), findsOneWidget);
+      },
+    );
 
     testWidgets('shows error state and retries cleanly', (tester) async {
-      final repo = _ControlledDashboardRepo(shouldThrow: true);
+      final container = ProviderContainer();
+      final mockDevices = container.read(devicesProvider);
+      container.dispose();
+      final repo = _ControlledDeviceRepo(mockDevices, shouldThrow: true);
+
       await tester.pumpWidget(
-        buildApp(dashboardRepo: repo, disableAnimations: true),
+        buildApp(deviceRepo: repo, disableAnimations: true),
       );
       await tester.pumpAndSettle();
 
@@ -558,18 +655,21 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Smart Office Monitoring'), findsWidgets);
+      expect(
+        find.byKey(const Key('home-live-water-level-section')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('home-live-battery-section')),
+        findsOneWidget,
+      );
     });
 
     testWidgets(
       'devices KPI shows a dash, not 0/0, when the profile counts fail',
       (tester) async {
         await tester.pumpWidget(
-          buildApp(
-            dashboardRepo: _ControlledDashboardRepo(),
-            disableAnimations: true,
-            deviceCountsFail: true,
-          ),
+          buildApp(disableAnimations: true, deviceCountsFail: true),
         );
         await tester.pumpAndSettle();
 
@@ -581,12 +681,7 @@ void main() {
     testWidgets('hero shows animated numbers, ratio bar and tonal KPI tiles', (
       tester,
     ) async {
-      await tester.pumpWidget(
-        buildApp(
-          dashboardRepo: _ControlledDashboardRepo(),
-          disableAnimations: true,
-        ),
-      );
+      await tester.pumpWidget(buildApp(disableAnimations: true));
       await tester.pumpAndSettle();
 
       final hero = find.byKey(const Key('home-hero'));
@@ -629,47 +724,11 @@ void main() {
       );
     });
 
-    testWidgets('leading tiles are tonal and follow starred state', (
-      tester,
-    ) async {
-      usePhoneSurface(tester);
-      final scheme = tbLightTheme().colorScheme;
-      await tester.pumpWidget(
-        buildApp(
-          dashboardRepo: _ControlledDashboardRepo(),
-          disableAnimations: true,
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      Color? tileColor(String key) {
-        final box = tester.widget<DecoratedBox>(
-          find.descendant(
-            of: find.byKey(Key(key)),
-            matching: find.byType(DecoratedBox),
-          ),
-        );
-        return (box.decoration as BoxDecoration).color;
-      }
-
-      expect(tileColor('home-spotlight-tile-dash-1'), scheme.primaryContainer);
-      expect(tileColor('home-tile-dash-2'), scheme.secondaryContainer);
-
-      final starBtn = find.byKey(const Key('home-star-dash-2'));
-      await tester.ensureVisible(starBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(starBtn);
-      await tester.pumpAndSettle();
-      expect(tileColor('home-tile-dash-2'), scheme.tertiaryContainer);
-    });
-
     testWidgets(
       'renders cleanly in Dark theme at 2.0x text scale with disableAnimations',
       (tester) async {
-        final repo = _ControlledDashboardRepo();
         await tester.pumpWidget(
           buildApp(
-            dashboardRepo: repo,
             theme: tbDarkTheme(),
             textScale: 2.0,
             disableAnimations: true,
@@ -678,7 +737,14 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
-        expect(find.text('Smart Office Monitoring'), findsWidgets);
+        expect(
+          find.byKey(const Key('home-live-water-level-section')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('home-live-battery-section')),
+          findsOneWidget,
+        );
       },
     );
   });

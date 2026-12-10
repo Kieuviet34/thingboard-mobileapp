@@ -280,11 +280,83 @@ void main() {
         );
       },
     );
+    test(
+      'detects watch mode from report_type watch (even when watch_enter_pct_of_threshold == 100), rise-rate watch threshold, and watch_mode flags',
+      () {
+        final now = DateTime.utc(2026, 11, 20, 10).millisecondsSinceEpoch;
+
+        // Case 1: Firmware default watch_enter_pct_of_threshold == 100 + report_type == 'watch'
+        final fwWatch = SensorTelemetryInterpreter.interpret(
+          latest: {
+            'water_level_cm': TbTsPoint(
+              ts: now,
+              rawValue: 148,
+              numericValue: 148,
+            ),
+            'rate_of_rise_cm_per_min': TbTsPoint(
+              ts: now,
+              rawValue: 0.8,
+              numericValue: 0.8,
+            ),
+            'report_type': TbTsPoint(ts: now, rawValue: 'watch'),
+          },
+          attributes: const {
+            'install_height_cm': 200,
+            'threshold_pct': 90,
+            'watch_enter_pct_of_threshold': 100,
+          },
+          isVi: false,
+        );
+        expect(fwWatch.waterLevel, isNotNull);
+        expect(fwWatch.waterLevel!.tone, SensorReadingTone.watch);
+        expect(fwWatch.overallTone, SensorReadingTone.watch);
+
+        // Case 2: Dynamic rise-rate watch threshold (threshold_rate: 2.0, watch_rise_enter_pct: 60 -> 1.2 cm/min)
+        final riseWatch = SensorTelemetryInterpreter.interpret(
+          latest: {
+            'water_level_cm': TbTsPoint(
+              ts: now,
+              rawValue: 90,
+              numericValue: 90,
+            ),
+            'rate_of_rise_cm_per_min': TbTsPoint(
+              ts: now,
+              rawValue: 1.4,
+              numericValue: 1.4,
+            ),
+          },
+          attributes: const {
+            'install_height_cm': 200,
+            'threshold_pct': 90,
+            'watch_enter_pct_of_threshold': 80,
+            'threshold_rate': 2.0,
+            'watch_rise_enter_pct': 60,
+          },
+          isVi: false,
+        );
+        expect(riseWatch.waterLevel!.tone, SensorReadingTone.watch);
+        expect(riseWatch.overallTone, SensorReadingTone.watch);
+
+        // Case 3: Non-water sensor entering explicit watch_mode: true
+        final flagWatch = SensorTelemetryInterpreter.interpret(
+          latest: {
+            'temperature': TbTsPoint(
+              ts: now,
+              rawValue: 26.5,
+              numericValue: 26.5,
+            ),
+            'watch_mode': TbTsPoint(ts: now, rawValue: true),
+          },
+          isVi: false,
+        );
+        expect(flagWatch.overallTone, SensorReadingTone.watch);
+      },
+    );
   });
 
   group('SensorMapController (Demo mode)', () {
     test(
-      'aggregates mapped sensors, status counters, and saves coordinates',
+      'aggregates mapped sensors, watch & alarm counters, regions, and saves coordinates',
       () async {
         final container = ProviderContainer(
           overrides: [
@@ -298,11 +370,18 @@ void main() {
         final snapshot = await container.read(
           sensorMapControllerProvider.future,
         );
-        expect(snapshot.nodes.length, greaterThanOrEqualTo(6));
+        expect(snapshot.nodes.length, greaterThanOrEqualTo(7));
         expect(snapshot.mappedNodes, isNotEmpty);
         expect(snapshot.alarmCount, greaterThanOrEqualTo(1));
+        expect(snapshot.watchCount, greaterThanOrEqualTo(1));
         expect(snapshot.offlineCount, greaterThanOrEqualTo(1));
         expect(snapshot.actionRequiredNodes, isNotEmpty);
+
+        final watchNode = snapshot.nodes.firstWhere(
+          (n) => n.device.id == 'dev-8',
+        );
+        expect(watchNode.status, SensorNodeStatus.watch);
+        expect(watchNode.regionInfo.key, 'VN-HN');
 
         // Save coordinates for previously unmapped dev-3
         await container

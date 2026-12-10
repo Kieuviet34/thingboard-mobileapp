@@ -19,8 +19,10 @@ import 'package:thingsboard_democloud_app/core/api/controllers/device_live_statu
 import 'package:thingsboard_democloud_app/core/api/controllers/key_labels_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/ota_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/rpc_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/models/history_plan.dart';
 import 'package:thingsboard_democloud_app/core/models/models.dart';
 import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
@@ -479,10 +481,29 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
       return Material(color: scheme.surface, child: bodyContent);
     }
 
+    final canAccessDebugDashboards = ref.watch(
+      canAccessAdminDebugDashboardsProvider,
+    );
+
     return Scaffold(
       appBar: TbAppBar(
         title: Text(titleText),
         actions: [
+          if (canAccessDebugDashboards)
+            IconButton(
+              key: const Key('device-details-admin-debug-dashboards-button'),
+              tooltip: l10n.tr(
+                'Bảng điều khiển (Debug Admin)',
+                'Dashboards (Admin Debug)',
+              ),
+              constraints: const BoxConstraints(
+                minWidth: DesignTokens.minTouchTarget,
+                minHeight: DesignTokens.minTouchTarget,
+              ),
+              icon: const TbIcon(TbIconKind.dashboardTile),
+              onPressed: () =>
+                  GoRouter.maybeOf(context)?.push(AppRoutes.dashboards),
+            ),
           if (currentDevice != null)
             IconButton(
               key: const Key('device-details-edit-button'),
@@ -511,8 +532,38 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
   }
 }
 
-/// Highlighted header: tonal gradient, status tile, name, status badge, live dot
-/// and an animated metric count.
+DeviceRegionInfo _resolveDeviceDetailsRegion(
+  WidgetRef ref,
+  TbDeviceInfo device,
+  EntityId entityId,
+) {
+  final node = ref.watch(
+    deviceNodesByIdProvider.select((map) => map[device.id]),
+  );
+  if (node != null && node.regionInfo.isAssigned) {
+    return node.regionInfo;
+  }
+  final serverAttrs =
+      ref
+          .watch(
+            entityAttributesProvider((
+              id: entityId,
+              scope: TbAttributeScope.serverScope,
+            )),
+          )
+          .valueOrNull ??
+      const <TbAttributeEntry>[];
+  if (serverAttrs.isEmpty) {
+    return resolveRegionForDevice(device, node: node);
+  }
+  final attrMap = <String, Object?>{
+    for (final e in serverAttrs) e.key: e.value,
+  };
+  return resolveRegionForDevice(device, node: node, attributes: attrMap);
+}
+
+/// Highlighted header: tonal gradient, status tile, name, region, status badge,
+/// live dot and an animated metric count.
 class _DeviceHeaderCard extends ConsumerWidget {
   const _DeviceHeaderCard({
     required this.device,
@@ -534,6 +585,10 @@ class _DeviceHeaderCard extends ConsumerWidget {
     final status = TbStatusColors.of(context);
     final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
     final latest = ref.watch(entityLatestTelemetryProvider(entityId));
+    final region = _resolveDeviceDetailsRegion(ref, device, entityId);
+    final sensorStatus = ref.watch(
+      deviceNodesByIdProvider.select((map) => map[device.id]?.status),
+    );
     final metricCount = <String>{
       ...device.telemetry.keys,
       ...?latest.valueOrNull?.keys,
@@ -571,6 +626,7 @@ class _DeviceHeaderCard extends ConsumerWidget {
         : (device.active
               ? l10n.tr('Trực tiếp', 'Live')
               : l10n.tr('Ngoại tuyến', 'Offline'));
+    final regionLabel = region.shortLabel(isVi: l10n.isVi);
 
     return Container(
       key: const Key('device-header-card'),
@@ -643,6 +699,22 @@ class _DeviceHeaderCard extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(width: DesignTokens.spacing12),
+                          Icon(
+                            Icons.place_outlined,
+                            size: DesignTokens.iconXs,
+                            color: onColor,
+                          ),
+                          const SizedBox(width: DesignTokens.spacing2),
+                          Text(
+                            regionLabel,
+                            key: const Key('device-header-region-label'),
+                            maxLines: 1,
+                            style: textTheme.labelMedium?.copyWith(
+                              color: onColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: DesignTokens.spacing12),
                           TbAnimatedNumber(
                             key: const Key('device-header-metric-count'),
                             value: metricCount,
@@ -671,7 +743,15 @@ class _DeviceHeaderCard extends ConsumerWidget {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerEnd,
-                  child: TbStatusBadge.online(device.active, compact: true),
+                  child:
+                      (device.active && sensorStatus == SensorNodeStatus.watch)
+                      ? TbStatusBadge(
+                          label: l10n.tr('THEO DÕI', 'WATCH'),
+                          icon: TbIconKind.severityWarning,
+                          tone: TbStatusTone.warning,
+                          compact: true,
+                        )
+                      : TbStatusBadge.online(device.active, compact: true),
                 ),
               ),
               if (embedded) ...[
@@ -3263,7 +3343,11 @@ class _DeviceInfoSection extends ConsumerWidget {
     _ => TbIconKind.sensorNode,
   };
 
-  void _navigateToEntity(BuildContext context, EntityId target) {
+  void _navigateToEntity(
+    BuildContext context,
+    EntityId target, {
+    required bool canAccessDebugDashboards,
+  }) {
     final router = GoRouter.maybeOf(context);
     if (router == null) return;
     switch (target.entityType) {
@@ -3274,7 +3358,9 @@ class _DeviceInfoSection extends ConsumerWidget {
       case EntityType.customer:
         router.push(AppRoutes.customerDetailsPath(target.id));
       case EntityType.dashboard:
-        router.push(AppRoutes.dashboardDetailsPath(target.id));
+        if (canAccessDebugDashboards) {
+          router.push(AppRoutes.dashboardDetailsPath(target.id));
+        }
       default:
         break;
     }
@@ -3285,6 +3371,10 @@ class _DeviceInfoSection extends ConsumerWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final canAccessDebugDashboards = ref.watch(
+      canAccessAdminDebugDashboardsProvider,
+    );
+    final region = _resolveDeviceDetailsRegion(ref, device, entityId);
     final outgoingAsync = ref.watch(
       entityRelationsProvider((entity: entityId, outgoing: true)),
     );
@@ -3355,6 +3445,11 @@ class _DeviceInfoSection extends ConsumerWidget {
                 label: l10n.tr('Nhãn', 'Label'),
                 value: device.label,
                 valueKey: const Key('info-label-value'),
+              ),
+              TbKvRow(
+                label: l10n.tr('Vùng / Khu vực', 'Region'),
+                value: region.groupLabel(isVi: l10n.isVi),
+                valueKey: const Key('info-region-value'),
               ),
               if (device.additionalInfo['gateway'] case true || 'true')
                 TbKvRow(
@@ -3465,7 +3560,12 @@ class _DeviceInfoSection extends ConsumerWidget {
                   child: Column(
                     children: [
                       for (final item in combinedRelations)
-                        _relationTile(context, scheme, item),
+                        _relationTile(
+                          context,
+                          scheme,
+                          item,
+                          canAccessDebugDashboards: canAccessDebugDashboards,
+                        ),
                     ],
                   ),
                 ),
@@ -3554,11 +3654,17 @@ class _DeviceInfoSection extends ConsumerWidget {
   Widget _relationTile(
     BuildContext context,
     ColorScheme scheme,
-    ({TbEntityRelationInfo rel, bool outgoing}) item,
-  ) {
+    ({TbEntityRelationInfo rel, bool outgoing}) item, {
+    required bool canAccessDebugDashboards,
+  }) {
     final rel = item.rel;
     final target = item.outgoing ? rel.to : rel.from;
     final name = item.outgoing ? rel.toName : rel.fromName;
+    final canOpen = switch (target.entityType) {
+      EntityType.device || EntityType.asset || EntityType.customer => true,
+      EntityType.dashboard => canAccessDebugDashboards,
+      _ => false,
+    };
     return ListTile(
       key: Key('relation-${target.id}'),
       contentPadding: EdgeInsets.zero,
@@ -3574,8 +3680,14 @@ class _DeviceInfoSection extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _navigateToEntity(context, target),
+      trailing: canOpen ? const Icon(Icons.chevron_right) : null,
+      onTap: canOpen
+          ? () => _navigateToEntity(
+              context,
+              target,
+              canAccessDebugDashboards: canAccessDebugDashboards,
+            )
+          : null,
     );
   }
 }

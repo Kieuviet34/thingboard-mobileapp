@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart'
+    show adminDebugModeProvider;
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/view/login_page.dart';
 import 'package:thingsboard_democloud_app/core/auth/oauth/oauth_callback_page.dart';
@@ -91,14 +94,23 @@ abstract final class AppRoutes {
   };
 
   static bool isPublic(String path) => publicPaths.contains(path);
+
+  /// Whether [path] targets `/home/dashboards` or `/dashboard/:id` (admin debug only).
+  static bool isDashboardRoute(String path) =>
+      path == dashboards ||
+      path == '/dashboard' ||
+      path.startsWith('/dashboard/');
 }
 
 /// Pure auth redirect matrix used by [routerProvider] (and unit tests).
 ///
 /// Returns `null` when [uri] may stay, otherwise the location to redirect to.
+/// `/home/dashboards` and `/dashboard/:id` require an authenticated Admin
+/// (`SYS_ADMIN` or `TENANT_ADMIN`) with [isDebugMode] enabled.
 String? tbAuthRedirect({
   required AsyncValue<AuthState> auth,
   required Uri uri,
+  bool isDebugMode = kDebugMode,
 }) {
   final path = uri.path.isEmpty ? '/' : uri.path;
   final isBootPath = path == '/' || path == AppRoutes.splash;
@@ -124,7 +136,11 @@ String? tbAuthRedirect({
   }
 
   return switch (state) {
-    AuthAuthenticated() => _authenticatedRedirect(path, uri),
+    AuthAuthenticated(:final session) => _authenticatedRedirect(
+      path,
+      uri,
+      allowDashboardRoutes: session.authority.isAdmin && isDebugMode,
+    ),
     AuthMfaVerificationRequired() =>
       path == AppRoutes.twoFactor ? null : AppRoutes.twoFactor,
     AuthMfaConfigurationRequired() =>
@@ -146,7 +162,14 @@ String? _unauthenticatedRedirect(String path, Uri uri) {
   return Uri(path: AppRoutes.login, queryParameters: {'from': from}).toString();
 }
 
-String? _authenticatedRedirect(String path, Uri uri) {
+String? _authenticatedRedirect(
+  String path,
+  Uri uri, {
+  required bool allowDashboardRoutes,
+}) {
+  if (!allowDashboardRoutes && AppRoutes.isDashboardRoute(path)) {
+    return AppRoutes.home;
+  }
   final leavingAuthArea =
       path == '/' ||
       path == AppRoutes.splash ||
@@ -156,11 +179,15 @@ String? _authenticatedRedirect(String path, Uri uri) {
       path == AppRoutes.mfaSetup ||
       path == AppRoutes.oauthCallback;
   if (!leavingAuthArea) return null;
-  return _safeFrom(uri.queryParameters['from']) ?? AppRoutes.home;
+  return _safeFrom(
+        uri.queryParameters['from'],
+        allowDashboardRoutes: allowDashboardRoutes,
+      ) ??
+      AppRoutes.home;
 }
 
 /// Accepts only in-app absolute paths that are not part of the auth flow.
-String? _safeFrom(String? from) {
+String? _safeFrom(String? from, {required bool allowDashboardRoutes}) {
   if (from == null || from.isEmpty) return null;
   if (!from.startsWith('/') || from.startsWith('//')) return null;
   final parsed = Uri.tryParse(from);
@@ -172,13 +199,19 @@ String? _safeFrom(String? from) {
       path == AppRoutes.oauthCallback) {
     return null;
   }
+  if (!allowDashboardRoutes && AppRoutes.isDashboardRoute(path)) {
+    return null;
+  }
   return from;
 }
 
-/// Bridges [authSessionProvider] changes into [GoRouter.refreshListenable].
+/// Bridges [authSessionProvider] and [adminDebugModeProvider] changes into [GoRouter.refreshListenable].
 class RouterRefreshNotifier extends ChangeNotifier {
   RouterRefreshNotifier(Ref ref) {
     ref.listen<AsyncValue<AuthState>>(authSessionProvider, (previous, next) {
+      if (!_disposed) notifyListeners();
+    });
+    ref.listen<bool>(adminDebugModeProvider, (previous, next) {
       if (!_disposed) notifyListeners();
     });
   }
@@ -220,8 +253,11 @@ final routerProvider = Provider<GoRouter>((ref) {
     navigatorKey: globalNavigatorKey,
     initialLocation: AppRoutes.splash,
     refreshListenable: refresh,
-    redirect: (context, state) =>
-        tbAuthRedirect(auth: ref.read(authSessionProvider), uri: state.uri),
+    redirect: (context, state) => tbAuthRedirect(
+      auth: ref.read(authSessionProvider),
+      uri: state.uri,
+      isDebugMode: ref.read(adminDebugModeProvider),
+    ),
     routes: [
       GoRoute(
         path: '/',
@@ -346,6 +382,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                           deviceType: q['deviceType'] ?? q['title'],
                           active: active,
                           searchMode: q['search'] == 'true',
+                          initialRegion: q['region'],
                         ),
                       );
                     },

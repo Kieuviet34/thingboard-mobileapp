@@ -737,6 +737,35 @@ final devicesProvider = Provider<List<MockDevice>>((ref) {
         'water_level_pct': '92',
       },
     ),
+    MockDevice(
+      id: 'dev-8',
+      name: 'SmartFlood-RedRiver-03',
+      label: 'Red River Bridge',
+      type: 'SmartFlood',
+      active: true,
+      createdTime: DateTime(2026, 11, 5),
+      customerName: 'City Water Works',
+      firmwareId: 'ota-fw-5',
+      telemetry: {
+        'battery_mv': '3110',
+        'battery_pct': '24',
+        'current_fw_title': 'Test',
+        'current_fw_version': '1.9',
+        'error_1_count': '0',
+        'error_2_count': '0',
+        'error_3_count': '0',
+        'error_4_count': '0',
+        'has_outlier': '0',
+        'rate_of_rise_cm_per_min': '0.8',
+        'report_type': 'watch',
+        'rssi_dbm': '-67',
+        'temperature_c': '28.1',
+        'valid_count': '5',
+        'water_distance_cm': '52',
+        'water_level_cm': '148',
+        'water_level_pct': '74',
+      },
+    ),
   ];
 });
 
@@ -1400,6 +1429,16 @@ demoDeviceAttributes = {
       ),
     ],
   },
+  'dev-3': {
+    TbAttributeScope.serverScope: const [
+      TbAttributeEntry(
+        key: 'region',
+        value: 'TP. Hồ Chí Minh',
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+    ],
+  },
   'dev-4': {
     TbAttributeScope.serverScope: const [
       TbAttributeEntry(
@@ -1463,6 +1502,30 @@ demoDeviceAttributes = {
       TbAttributeEntry(
         key: 'address',
         value: 'Tran Duy Hung - Pham Hung',
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+    ],
+    TbAttributeScope.sharedScope: _smartFloodSharedAttributes,
+    TbAttributeScope.clientScope: _smartFloodClientAttributes,
+  },
+  'dev-8': {
+    TbAttributeScope.serverScope: const [
+      TbAttributeEntry(
+        key: 'latitude',
+        value: 21.0245,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'longitude',
+        value: 105.8412,
+        lastUpdateTs: 1731840000000,
+        scope: TbAttributeScope.serverScope,
+      ),
+      TbAttributeEntry(
+        key: 'address',
+        value: 'Chuong Duong - Song Hong',
         lastUpdateTs: 1731840000000,
         scope: TbAttributeScope.serverScope,
       ),

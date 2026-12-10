@@ -40,6 +40,10 @@ abstract interface class TbAppPreferences {
   /// Optional custom dark-theme raster tile URL template (`{z}/{x}/{y}`).
   Future<String?> getMapCustomDarkTileUrl();
   Future<void> setMapCustomDarkTileUrl(String url);
+
+  /// Optional admin device-debug mode toggle enabling `/dashboard` API routes.
+  Future<bool?> getAdminDebugMode();
+  Future<void> setAdminDebugMode(bool enabled);
 }
 
 abstract final class TbPrefKeys {
@@ -52,6 +56,7 @@ abstract final class TbPrefKeys {
   static const mapTileProvider = 'tb_map_tile_provider';
   static const mapCustomTileUrl = 'tb_map_custom_tile_url';
   static const mapCustomDarkTileUrl = 'tb_map_custom_dark_tile_url';
+  static const adminDebugMode = 'tb_admin_debug_mode';
 }
 
 /// Production [TbAppPreferences] backed by `shared_preferences`.
@@ -148,6 +153,14 @@ final class SharedPreferencesImpl implements TbAppPreferences {
   @override
   Future<void> setMapCustomDarkTileUrl(String url) =>
       _prefs.setString(TbPrefKeys.mapCustomDarkTileUrl, url);
+
+  @override
+  Future<bool?> getAdminDebugMode() =>
+      _prefs.getBool(TbPrefKeys.adminDebugMode);
+
+  @override
+  Future<void> setAdminDebugMode(bool enabled) =>
+      _prefs.setBool(TbPrefKeys.adminDebugMode, enabled);
 }
 
 /// Parses the stored key-label JSON. Missing, corrupt or non-string data reads

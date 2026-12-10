@@ -34,6 +34,7 @@ class SensorMapNode {
     this.geoPoint,
     this.activeAlarm,
     this.provinceUnit,
+    this.regionInfo = const DeviceRegionInfo.unassigned(),
   });
 
   final TbDeviceInfo device;
@@ -42,6 +43,7 @@ class SensorMapNode {
   final SensorGeoPoint? geoPoint;
   final TbAlarmInfo? activeAlarm;
   final VietnamAdminUnit? provinceUnit;
+  final DeviceRegionInfo regionInfo;
 
   bool get hasCoordinates => geoPoint != null;
 
@@ -96,6 +98,7 @@ class SensorMapNode {
       geoPoint?.address,
       badgeValue,
       ...statusTerms,
+      ...regionInfo.searchableTerms,
       if (provinceUnit != null) ...provinceUnit!.searchableTerms,
     ]);
   }
@@ -231,8 +234,25 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     'location',
     'province',
     'city',
+    'region',
+    'area',
+    'zone',
     'watchThreshold',
     'dangerThreshold',
+    'install_height_cm',
+    'active_install_height_cm',
+    'threshold_pct',
+    'active_threshold_pct',
+    'threshold_rate',
+    'active_threshold_rate',
+    'watch_enter_pct_of_threshold',
+    'active_watch_enter_pct_of_threshold',
+    'watch_exit_pct_of_threshold',
+    'active_watch_exit_pct_of_threshold',
+    'watch_enter_pct_threshold_rate',
+    'active_watch_enter_pct_threshold_rate',
+    'watch_rise_enter_pct',
+    'active_watch_rise_enter_pct',
     'firmwareVersion',
   ];
 
@@ -244,21 +264,35 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     'lng',
     'waterLevel',
     'water_level',
+    'water_level_cm',
+    'water_level_pct',
+    'water_distance_cm',
     'level',
     'risingRate',
     'rateOfRise',
+    'rate_of_rise_cm_per_min',
+    'rate_of_rise_cm_h',
+    'report_type',
+    'mode',
+    'state',
+    'sensor_state',
+    'watch_mode',
     'flowRate',
     'flow_rate',
     'rainfall',
     'temperature',
+    'temperature_c',
     'humidity',
     'power',
     'voltage',
     'speed',
     'battery',
     'batteryLevel',
+    'battery_pct',
+    'battery_mv',
     'vbat',
     'rssi',
+    'rssi_dbm',
     'current_fw_version',
     'fw_state',
   ];
@@ -760,6 +794,8 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     for (final device in page.data) {
       final entityId = EntityId(entityType: EntityType.device, id: device.id);
       List<TbAttributeEntry> serverAttrs = const [];
+      List<TbAttributeEntry> sharedAttrs = const [];
+      List<TbAttributeEntry> clientAttrs = const [];
       Map<String, TbTsPoint> latestTs = const {};
       try {
         serverAttrs = await telemetryRepo.getAttributes(
@@ -768,11 +804,23 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
         );
       } catch (_) {}
       try {
+        sharedAttrs = await telemetryRepo.getAttributes(
+          entityId,
+          TbAttributeScope.sharedScope,
+        );
+      } catch (_) {}
+      try {
+        clientAttrs = await telemetryRepo.getAttributes(
+          entityId,
+          TbAttributeScope.clientScope,
+        );
+      } catch (_) {}
+      try {
         latestTs = await telemetryRepo.getLatestTimeseries(entityId);
       } catch (_) {}
 
       final attrMap = <String, _TimestampedValue>{
-        for (final a in serverAttrs)
+        for (final a in [...clientAttrs, ...sharedAttrs, ...serverAttrs])
           a.key: _TimestampedValue(value: a.value, ts: a.lastUpdateTs),
       };
       if (latestTs.isEmpty && device.telemetry.isNotEmpty) {
@@ -853,12 +901,14 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       status = SensorNodeStatus.active;
     }
 
-    final explicitProvince =
-        effectiveAttributes['province']?.toString() ??
-        effectiveAttributes['city']?.toString();
     final geoPoint = snapshot.geoPoint;
+    final regionInfo = resolveRegionForDevice(
+      record.device,
+      attributes: effectiveAttributes,
+      geoPoint: geoPoint,
+    );
     final provinceUnit =
-        findVietnamAdminUnit(explicitProvince) ??
+        regionInfo.provinceUnit ??
         findVietnamAdminUnit(geoPoint?.address) ??
         (geoPoint != null
             ? nearestVietnamAdminUnit(geoPoint.latitude, geoPoint.longitude)
@@ -871,11 +921,99 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       geoPoint: geoPoint,
       activeAlarm: matchedAlarm,
       provinceUnit: provinceUnit,
+      regionInfo: regionInfo,
     );
   }
+}
+
+/// Resolves a [DeviceRegionInfo] for [device], combining enriched [SensorMapNode]
+/// metadata, optional [attributes] / [geoPoint], and fallback `device.additionalInfo`,
+/// `device.telemetry`, `device.label`, and `device.name`.
+DeviceRegionInfo resolveRegionForDevice(
+  TbDeviceInfo device, {
+  SensorMapNode? node,
+  Map<String, Object?> attributes = const {},
+  SensorGeoPoint? geoPoint,
+}) {
+  if (node != null && !node.regionInfo.isUnassigned) {
+    return node.regionInfo;
+  }
+
+  String? firstNonEmpty(Iterable<Object?> candidates) {
+    for (final c in candidates) {
+      final s = c?.toString().trim();
+      if (s != null && s.isNotEmpty) return s;
+    }
+    return null;
+  }
+
+  double? parseCoord(Object? raw) {
+    if (raw is num) return raw.toDouble();
+    if (raw is String) return double.tryParse(raw.trim());
+    return null;
+  }
+
+  final explicitRegion = firstNonEmpty(<Object?>[
+    attributes['region'],
+    attributes['area'],
+    attributes['zone'],
+    attributes['province'],
+    attributes['city'],
+    device.additionalInfo['region'],
+    device.additionalInfo['area'],
+    device.additionalInfo['zone'],
+    device.additionalInfo['province'],
+    device.additionalInfo['city'],
+    device.telemetry['region'],
+    device.telemetry['province'],
+    device.telemetry['city'],
+  ]);
+
+  final lat =
+      geoPoint?.latitude ??
+      node?.geoPoint?.latitude ??
+      parseCoord(attributes['latitude'] ?? attributes['lat']) ??
+      parseCoord(device.telemetry['latitude'] ?? device.telemetry['lat']);
+  final lon =
+      geoPoint?.longitude ??
+      node?.geoPoint?.longitude ??
+      parseCoord(
+        attributes['longitude'] ?? attributes['lon'] ?? attributes['lng'],
+      ) ??
+      parseCoord(
+        device.telemetry['longitude'] ??
+            device.telemetry['lon'] ??
+            device.telemetry['lng'],
+      );
+  final address = firstNonEmpty(<Object?>[
+    geoPoint?.address,
+    node?.geoPoint?.address,
+    attributes['address'],
+    attributes['location'],
+    device.additionalInfo['address'],
+  ]);
+
+  return resolveDeviceRegion(
+    explicitRegion: explicitRegion,
+    latitude: lat,
+    longitude: lon,
+    address: address,
+    label: device.label,
+    name: device.name,
+  );
 }
 
 final sensorMapControllerProvider =
     AsyncNotifierProvider.autoDispose<SensorMapController, SensorMapSnapshot>(
       SensorMapController.new,
     );
+
+/// Fast lookup table from `device.id` to [SensorMapNode] (with region + live watch/alarm status).
+final deviceNodesByIdProvider =
+    Provider.autoDispose<Map<String, SensorMapNode>>((ref) {
+      final nodes =
+          ref.watch(sensorMapControllerProvider).valueOrNull?.nodes ?? const [];
+      return <String, SensorMapNode>{
+        for (final node in nodes) node.device.id: node,
+      };
+    });

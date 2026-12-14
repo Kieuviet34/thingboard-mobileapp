@@ -145,14 +145,16 @@ final class RestDeviceRepository implements DeviceRepository {
     CancelToken? cancelToken,
   }) => _countDevicesByProfileName(cancelToken);
 
+  static const int maxProfileCountPages = 20;
+
   Future<Map<String, ({int active, int inactive})>> _countDevicesByProfileName(
     CancelToken? cancelToken,
   ) async {
     final counts = <String, ({int active, int inactive})>{};
     try {
-      // Pages of 100 (ThingsBoard EntityDataQuery cap) until the server says
-      // there is no next page; the bound guards against an unbounded stream.
-      for (var page = 0; page < 10000; page++) {
+      // shortcut: caps device scan at 20 pages (2,000 devices), switch to a server-side aggregation endpoint when tenants exceed 2,000 devices.
+      for (var page = 0; page < maxProfileCountPages; page++) {
+        if (cancelToken?.isCancelled ?? false) break;
         final response = await _client.post<Map<String, dynamic>>(
           '/api/entitiesQuery/find',
           data: <String, dynamic>{
@@ -180,6 +182,7 @@ final class RestDeviceRepository implements DeviceRepository {
         );
         final raw = response.data ?? const <String, dynamic>{};
         final rows = raw['data'] as List<dynamic>? ?? const <dynamic>[];
+        if (rows.isEmpty) break;
         for (final row in rows.whereType<Map<String, dynamic>>()) {
           final latest = row['latest'] as Map<String, dynamic>? ?? const {};
           final fields =

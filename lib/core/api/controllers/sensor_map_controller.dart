@@ -549,6 +549,35 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     await refresh();
   }
 
+  static const int _maxEntityQueryPages = 20;
+
+  /// Compact live WebSocket key set (19 keys vs 96) covering real-time status,
+  /// coordinates, flood water level/rate/mode, battery, and signal updates.
+  static const List<String> _liveWsServerAttrKeys = [
+    'active',
+    'latitude',
+    'longitude',
+  ];
+
+  static const List<String> _liveWsTimeseriesKeys = [
+    'latitude',
+    'longitude',
+    'waterLevel',
+    'water_level_cm',
+    'water_level_pct',
+    'risingRate',
+    'rate_of_rise_cm_per_min',
+    'report_type',
+    'watch_mode',
+    'temperature',
+    'battery_pct',
+    'battery_mv',
+    'batteryLevel',
+    'vbat',
+    'rssi',
+    'rssi_dbm',
+  ];
+
   static List<Map<String, dynamic>> _buildLatestValueKeySpecs() {
     return <Map<String, dynamic>>[
       for (final k in _serverAttributeKeys)
@@ -561,9 +590,17 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     ];
   }
 
+  static List<Map<String, dynamic>> _buildLiveWsKeySpecs() {
+    return <Map<String, dynamic>>[
+      for (final k in _liveWsServerAttrKeys)
+        {'type': 'SERVER_ATTRIBUTE', 'key': k},
+      for (final k in _liveWsTimeseriesKeys) {'type': 'TIME_SERIES', 'key': k},
+    ];
+  }
+
   void _startLiveWebSocketSubscriptions(int gen) {
     final ws = ref.read(telemetryWsServiceProvider);
-    final latestSpecs = _buildLatestValueKeySpecs();
+    final latestSpecs = _buildLiveWsKeySpecs();
 
     final entityStream = ws.subscribe(
       type: WsCommandType.entityData,
@@ -707,44 +744,51 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     required TbApiClient client,
     required CancelToken cancelToken,
   }) async {
-    final response = await client.post<Map<String, dynamic>>(
-      '/api/entitiesQuery/find',
-      data: <String, dynamic>{
-        'entityFilter': const <String, dynamic>{
-          'type': 'entityType',
-          'entityType': 'DEVICE',
-        },
-        'entityFields': const <Map<String, dynamic>>[
-          {'type': 'ENTITY_FIELD', 'key': 'name'},
-          {'type': 'ENTITY_FIELD', 'key': 'type'},
-          {'type': 'ENTITY_FIELD', 'key': 'label'},
-          {'type': 'ENTITY_FIELD', 'key': 'createdTime'},
-        ],
-        'latestValues': _buildLatestValueKeySpecs(),
-        // ThingsBoard caps EntityDataQuery pageSize at 100.
-        'pageLink': const <String, dynamic>{
-          'pageSize': 100,
-          'page': 0,
-          'sortOrder': <String, dynamic>{
-            'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
-            'direction': 'ASC',
+    final records = <_LiveSensorRecord>[];
+    final latestSpecs = _buildLatestValueKeySpecs();
+    // shortcut: caps map bootstrap at 20 pages (2,000 devices), add viewport/cluster queries if tenants exceed 2,000 devices.
+    for (var page = 0; page < _maxEntityQueryPages; page++) {
+      if (cancelToken.isCancelled) break;
+      final response = await client.post<Map<String, dynamic>>(
+        '/api/entitiesQuery/find',
+        data: <String, dynamic>{
+          'entityFilter': const <String, dynamic>{
+            'type': 'entityType',
+            'entityType': 'DEVICE',
+          },
+          'entityFields': const <Map<String, dynamic>>[
+            {'type': 'ENTITY_FIELD', 'key': 'name'},
+            {'type': 'ENTITY_FIELD', 'key': 'type'},
+            {'type': 'ENTITY_FIELD', 'key': 'label'},
+            {'type': 'ENTITY_FIELD', 'key': 'createdTime'},
+          ],
+          'latestValues': latestSpecs,
+          // ThingsBoard caps EntityDataQuery pageSize at 100.
+          'pageLink': <String, dynamic>{
+            'pageSize': 100,
+            'page': page,
+            'sortOrder': const <String, dynamic>{
+              'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
+              'direction': 'ASC',
+            },
           },
         },
-      },
-      cancelToken: cancelToken,
-    );
+        cancelToken: cancelToken,
+      );
 
-    final raw = response.data ?? const <String, dynamic>{};
-    final rows = raw['data'] as List<dynamic>? ?? const <dynamic>[];
-    final records = <_LiveSensorRecord>[];
+      final raw = response.data ?? const <String, dynamic>{};
+      final rows = raw['data'] as List<dynamic>? ?? const <dynamic>[];
+      if (rows.isEmpty) break;
 
-    for (final row in rows.whereType<Map<String, dynamic>>()) {
-      final entityObj = EntityId.maybeFromJson(row['entityId']);
-      if (entityObj == null || entityObj.id.isEmpty) continue;
-      final parsed = _parseEntityRow(entityObj.id, row);
-      if (parsed != null) {
-        records.add(parsed);
+      for (final row in rows.whereType<Map<String, dynamic>>()) {
+        final entityObj = EntityId.maybeFromJson(row['entityId']);
+        if (entityObj == null || entityObj.id.isEmpty) continue;
+        final parsed = _parseEntityRow(entityObj.id, row);
+        if (parsed != null) {
+          records.add(parsed);
+        }
       }
+      if (raw['hasNext'] != true) break;
     }
 
     return records;
@@ -858,11 +902,18 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     required TelemetryRepository telemetryRepo,
     required CancelToken cancelToken,
   }) async {
-    final page = await deviceRepo.getDevices(
-      const PageQuery(pageSize: 100),
-      const TbDeviceQuery(),
-      cancelToken: cancelToken,
-    );
+    final devices = <TbDeviceInfo>[];
+    for (var pageIndex = 0; pageIndex < _maxEntityQueryPages; pageIndex++) {
+      if (cancelToken.isCancelled) break;
+      final page = await deviceRepo.getDevices(
+        PageQuery(page: pageIndex, pageSize: 100),
+        const TbDeviceQuery(),
+        cancelToken: cancelToken,
+      );
+      if (page.data.isEmpty) break;
+      devices.addAll(page.data);
+      if (!page.hasNext) break;
+    }
 
     Future<_LiveSensorRecord> fetchDeviceRecord(TbDeviceInfo device) async {
       final entityId = EntityId(entityType: EntityType.device, id: device.id);
@@ -914,7 +965,6 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     }
 
     const batchSize = 6;
-    final devices = page.data;
     final records = <_LiveSensorRecord>[];
     for (var i = 0; i < devices.length; i += batchSize) {
       if (cancelToken.isCancelled) break;

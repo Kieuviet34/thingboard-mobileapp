@@ -1,6 +1,7 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/device_live_status.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
@@ -56,17 +57,40 @@ final liveDeviceProfilesProvider =
       ref,
     ) {
       final base = ref.watch(deviceProfilesListProvider);
-      final snapshot = ref.watch(deviceLiveStatusProvider).valueOrNull;
       final Map<String, ({int active, int inactive})> counts;
-      if (snapshot != null && snapshot.complete && !snapshot.isEmpty) {
-        counts = snapshot.countsByType();
+
+      // Reuse SensorMapController's live device list when mounted (e.g. Home)
+      // instead of opening a duplicate ENTITY_DATA WebSocket subscription.
+      if (ref.exists(sensorMapControllerProvider)) {
+        final mapSnapshot = ref.watch(sensorMapControllerProvider).valueOrNull;
+        if (mapSnapshot != null && mapSnapshot.nodes.isNotEmpty) {
+          final derived = <String, ({int active, int inactive})>{};
+          for (final node in mapSnapshot.nodes) {
+            final type = node.device.deviceProfileName;
+            final c = derived[type] ?? (active: 0, inactive: 0);
+            derived[type] = node.device.active
+                ? (active: c.active + 1, inactive: c.inactive)
+                : (active: c.active, inactive: c.inactive + 1);
+          }
+          counts = derived;
+        } else {
+          final rest = ref.watch(deviceProfileCountsProvider);
+          if (rest.hasError) return AsyncError(rest.error!, rest.stackTrace!);
+          if (!rest.hasValue) return const AsyncLoading();
+          counts = rest.requireValue;
+        }
       } else {
-        // Without live counts the profile list waits for the REST counts, so a
-        // pending or failed scan never shows as zero online and zero offline.
-        final rest = ref.watch(deviceProfileCountsProvider);
-        if (rest.hasError) return AsyncError(rest.error!, rest.stackTrace!);
-        if (!rest.hasValue) return const AsyncLoading();
-        counts = rest.requireValue;
+        final snapshot = ref.watch(deviceLiveStatusProvider).valueOrNull;
+        if (snapshot != null && snapshot.complete && !snapshot.isEmpty) {
+          counts = snapshot.countsByType();
+        } else {
+          // Without live counts the profile list waits for the REST counts, so a
+          // pending or failed scan never shows as zero online and zero offline.
+          final rest = ref.watch(deviceProfileCountsProvider);
+          if (rest.hasError) return AsyncError(rest.error!, rest.stackTrace!);
+          if (!rest.hasValue) return const AsyncLoading();
+          counts = rest.requireValue;
+        }
       }
       return base.whenData(
         (page) => page.copyWith(

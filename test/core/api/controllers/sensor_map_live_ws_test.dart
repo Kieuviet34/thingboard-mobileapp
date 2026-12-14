@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/device_live_status_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 
 import '../../../helpers/fake_app_preferences.dart';
@@ -408,6 +412,170 @@ void main() {
         expect(
           container.read(telemetryWsServiceProvider).currentState,
           WsConnectionState.disconnected,
+        );
+      },
+    );
+
+    test(
+      'paginates >100 devices without truncation, trims WS latestCmd keys, and avoids duplicate ENTITY_DATA subscription with liveDeviceProfilesProvider',
+      () async {
+        const validJwt =
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.'
+            'eyJzdWIiOiJ0ZW5hbnRAdGhpbmdzYm9hcmQub3JnIiwiZXhwIjo0MTAyNDQ0ODAwfQ.'
+            'sig';
+        final channels = <FakeWebSocketChannel>[];
+
+        List<Map<String, dynamic>> buildRows(int start, int count) => [
+          for (var i = start; i < start + count; i++)
+            {
+              'entityId': {'entityType': 'DEVICE', 'id': 'dev-$i'},
+              'latest': {
+                'ENTITY_FIELD': {
+                  'name': {'ts': 1000, 'value': 'Sensor $i'},
+                  'type': {'ts': 1000, 'value': 'SmartFlood'},
+                },
+                'SERVER_ATTRIBUTE': {
+                  'active': {'ts': 1000, 'value': i.isEven},
+                },
+              },
+            },
+        ];
+
+        final dioAdapter = MockDioAdapter()
+          ..on(
+            'GET',
+            '/api/v2/alarms',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 0,
+              'totalElements': 0,
+              'hasNext': false,
+            }),
+          )
+          ..on(
+            'GET',
+            '/api/deviceProfileInfos',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': [
+                {
+                  'id': {'entityType': 'DEVICE_PROFILE', 'id': 'dp-1'},
+                  'name': 'SmartFlood',
+                },
+              ],
+              'totalPages': 1,
+              'totalElements': 1,
+              'hasNext': false,
+            }),
+          )
+          ..on('POST', '/api/entitiesQuery/find', (opts) {
+            final body = opts.data is String
+                ? jsonDecode(opts.data as String) as Map<String, dynamic>
+                : opts.data as Map<String, dynamic>;
+            final page = (body['pageLink'] as Map)['page'] as int;
+            return MockDioAdapter.jsonResponse({
+              'data': page == 0 ? buildRows(0, 100) : buildRows(100, 25),
+              'totalPages': 2,
+              'totalElements': 125,
+              'hasNext': page == 0,
+            });
+          });
+
+        final container = ProviderContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(
+              FakeSecureStorage(
+                initial: {
+                  TbStorageKeys.accessToken: validJwt,
+                  TbStorageKeys.refreshToken: 'refresh-1',
+                },
+              ),
+            ),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(dioAdapter),
+            wsChannelFactoryProvider.overrideWithValue((_) {
+              final ch = FakeWebSocketChannel();
+              channels.add(ch);
+              return ch;
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final mapSub = container.listen(sensorMapControllerProvider, (_, _) {});
+        final profilesSub = container.listen(
+          liveDeviceProfilesProvider,
+          (_, _) {},
+        );
+        addTearDown(mapSub.close);
+        addTearDown(profilesSub.close);
+
+        final snapshot = await container.read(
+          sensorMapControllerProvider.future,
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        // All 125 devices loaded (no 100-device truncation).
+        expect(snapshot.nodes, hasLength(125));
+
+        // Only ONE ENTITY_DATA subscription opened (liveDeviceProfilesProvider reuses SensorMapController).
+        final entityCmds = channels
+            .expand((c) => c.decodedSentFrames)
+            .expand((f) => (f['cmds'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .where((c) => c['type'] == 'ENTITY_DATA')
+            .toList();
+        expect(entityCmds, hasLength(1));
+
+        // Trimmed live WS key set (far below the old 96 keys).
+        final wsKeys =
+            ((entityCmds.single['latestCmd'] as Map<String, dynamic>)['keys']
+                as List<dynamic>);
+        expect(wsKeys.length, lessThanOrEqualTo(25));
+
+        // Profile counts derived from all 125 devices (63 active, 62 inactive).
+        final profiles = container.read(liveDeviceProfilesProvider).value;
+        expect(profiles?.items.single.activeCount, 63);
+        expect(profiles?.items.single.inactiveCount, 62);
+      },
+    );
+
+    test(
+      'RestDeviceRepository.countDevicesByProfileName bounds page scan to maxProfileCountPages (never 10,000 POSTs)',
+      () async {
+        final adapter = MockDioAdapter();
+        var postCount = 0;
+        adapter.on('POST', '/api/entitiesQuery/find', (_) {
+          postCount++;
+          return MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'entityId': {'entityType': 'DEVICE', 'id': 'd-$postCount'},
+                'latest': {
+                  'ENTITY_FIELD': {
+                    'type': {'value': 'SmartFlood'},
+                  },
+                  'SERVER_ATTRIBUTE': {
+                    'active': {'value': true},
+                  },
+                },
+              },
+            ],
+            'hasNext': true,
+          });
+        });
+
+        final client = TbApiClient(
+          baseUrl: 'https://demo.tb.io',
+          storage: FakeSecureStorage(),
+          httpClientAdapter: adapter,
+        );
+        final repo = RestDeviceRepository(client: client);
+        final counts = await repo.countDevicesByProfileName();
+
+        expect(postCount, RestDeviceRepository.maxProfileCountPages);
+        expect(
+          counts['SmartFlood']?.active,
+          RestDeviceRepository.maxProfileCountPages,
         );
       },
     );

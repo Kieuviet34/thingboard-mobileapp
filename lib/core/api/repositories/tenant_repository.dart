@@ -26,7 +26,10 @@ abstract interface class TenantRepository {
     PageQuery query, {
     CancelToken? cancelToken,
   });
-  Future<List<TbTenantInfo>> getTenantsByIds(List<String> tenantIds);
+  Future<List<TbTenantInfo>> getTenantsByIds(
+    List<String> tenantIds, {
+    CancelToken? cancelToken,
+  });
 
   // Tenant Profiles (`tenant-profile-controller`)
   Future<TbTenantProfileInfo?> getDefaultTenantProfileInfo();
@@ -40,7 +43,10 @@ abstract interface class TenantRepository {
     PageQuery query, {
     CancelToken? cancelToken,
   });
-  Future<List<TbTenantProfileInfo>> getTenantProfilesByIds(List<String> ids);
+  Future<List<TbTenantProfileInfo>> getTenantProfilesByIds(
+    List<String> ids, {
+    CancelToken? cancelToken,
+  });
   Future<TbTenantProfileInfo> saveTenantProfile(TbTenantProfileInfo profile);
   Future<TbTenantProfileInfo> setDefaultTenantProfile(String tenantProfileId);
   Future<void> deleteTenantProfile(String tenantProfileId);
@@ -134,9 +140,13 @@ final class RestTenantRepository implements TenantRepository {
   }
 
   @override
-  Future<TbTenantInfo> getTenantById(String tenantId) async {
+  Future<TbTenantInfo> getTenantById(
+    String tenantId, {
+    CancelToken? cancelToken,
+  }) async {
     final response = await _client.get<Map<String, dynamic>>(
       '/api/tenant/${tenantId.trim()}',
+      cancelToken: cancelToken,
     );
     return TbTenantInfo.fromJson(response.data ?? const <String, dynamic>{});
   }
@@ -192,8 +202,13 @@ final class RestTenantRepository implements TenantRepository {
     );
   }
 
+  static const int _batchConcurrency = 6;
+
   @override
-  Future<List<TbTenantInfo>> getTenantsByIds(List<String> tenantIds) async {
+  Future<List<TbTenantInfo>> getTenantsByIds(
+    List<String> tenantIds, {
+    CancelToken? cancelToken,
+  }) async {
     final clean = tenantIds
         .map((id) => id.trim())
         .where((id) => id.isNotEmpty)
@@ -203,6 +218,7 @@ final class RestTenantRepository implements TenantRepository {
       final response = await _client.get<List<dynamic>>(
         '/api/tenants/list',
         queryParameters: <String, dynamic>{'tenantIds': clean.join(',')},
+        cancelToken: cancelToken,
       );
       return (response.data ?? const <dynamic>[])
           .whereType<Map<String, dynamic>>()
@@ -210,7 +226,20 @@ final class RestTenantRepository implements TenantRepository {
           .toList(growable: false);
     } on TbFailure catch (e) {
       if (e.type != TbFailureType.notFound) rethrow;
-      return Future.wait(clean.map(getTenantById));
+      final out = <TbTenantInfo>[];
+      for (var i = 0; i < clean.length; i += _batchConcurrency) {
+        if (cancelToken?.isCancelled ?? false) break;
+        final end = (i + _batchConcurrency > clean.length)
+            ? clean.length
+            : i + _batchConcurrency;
+        final batch = await Future.wait(
+          clean
+              .sublist(i, end)
+              .map((id) => getTenantById(id, cancelToken: cancelToken)),
+        );
+        out.addAll(batch);
+      }
+      return out;
     }
   }
 
@@ -230,10 +259,12 @@ final class RestTenantRepository implements TenantRepository {
 
   @override
   Future<TbTenantProfileInfo> getTenantProfileInfo(
-    String tenantProfileId,
-  ) async {
+    String tenantProfileId, {
+    CancelToken? cancelToken,
+  }) async {
     final response = await _client.get<Map<String, dynamic>>(
       '/api/tenantProfileInfo/${tenantProfileId.trim()}',
+      cancelToken: cancelToken,
     );
     return TbTenantProfileInfo.fromJson(
       response.data ?? const <String, dynamic>{},
@@ -291,8 +322,9 @@ final class RestTenantRepository implements TenantRepository {
 
   @override
   Future<List<TbTenantProfileInfo>> getTenantProfilesByIds(
-    List<String> ids,
-  ) async {
+    List<String> ids, {
+    CancelToken? cancelToken,
+  }) async {
     final clean = ids
         .map((id) => id.trim())
         .where((id) => id.isNotEmpty)
@@ -302,6 +334,7 @@ final class RestTenantRepository implements TenantRepository {
       final response = await _client.get<List<dynamic>>(
         '/api/tenantProfiles/list',
         queryParameters: <String, dynamic>{'ids': clean.join(',')},
+        cancelToken: cancelToken,
       );
       return (response.data ?? const <dynamic>[])
           .whereType<Map<String, dynamic>>()
@@ -309,7 +342,20 @@ final class RestTenantRepository implements TenantRepository {
           .toList(growable: false);
     } on TbFailure catch (e) {
       if (e.type != TbFailureType.notFound) rethrow;
-      return Future.wait(clean.map(getTenantProfileInfo));
+      final out = <TbTenantProfileInfo>[];
+      for (var i = 0; i < clean.length; i += _batchConcurrency) {
+        if (cancelToken?.isCancelled ?? false) break;
+        final end = (i + _batchConcurrency > clean.length)
+            ? clean.length
+            : i + _batchConcurrency;
+        final batch = await Future.wait(
+          clean
+              .sublist(i, end)
+              .map((id) => getTenantProfileInfo(id, cancelToken: cancelToken)),
+        );
+        out.addAll(batch);
+      }
+      return out;
     }
   }
 
@@ -937,7 +983,10 @@ final class DemoTenantRepository implements TenantRepository {
   }) => getTenantInfos(query, cancelToken: cancelToken);
 
   @override
-  Future<List<TbTenantInfo>> getTenantsByIds(List<String> tenantIds) async {
+  Future<List<TbTenantInfo>> getTenantsByIds(
+    List<String> tenantIds, {
+    CancelToken? cancelToken,
+  }) async {
     return _tenants.where((t) => tenantIds.contains(t.id)).toList();
   }
 
@@ -986,8 +1035,9 @@ final class DemoTenantRepository implements TenantRepository {
 
   @override
   Future<List<TbTenantProfileInfo>> getTenantProfilesByIds(
-    List<String> ids,
-  ) async {
+    List<String> ids, {
+    CancelToken? cancelToken,
+  }) async {
     return _profiles.where((p) => ids.contains(p.id)).toList();
   }
 

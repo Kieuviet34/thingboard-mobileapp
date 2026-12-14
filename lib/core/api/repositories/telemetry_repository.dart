@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
@@ -38,15 +39,19 @@ abstract interface class TelemetryRepository {
 }
 
 final class RestTelemetryRepository implements TelemetryRepository {
-  RestTelemetryRepository({required TbApiClient client}) : _client = client;
+  RestTelemetryRepository({
+    required TbApiClient client,
+    this.maxCachedKeyEntities = 100,
+  }) : _client = client;
 
   final TbApiClient _client;
+  final int maxCachedKeyEntities;
 
   /// Remembers that `/values/timeseries/history` answered HTTP 404 on this
   /// server so subsequent retries and range switches skip the dead probe.
   bool _historyEndpointUnsupported = false;
 
-  /// Short-lived cache of discovered timeseries keys per entity so history
+  /// Short-lived LRU cache of discovered timeseries keys per entity so history
   /// fetches reuse keys already returned by `getLatestTimeseries` or a prior
   /// discovery instead of spending an extra `/keys/timeseries` RTT.
   static const Duration _keysCacheTtl = Duration(minutes: 2);
@@ -55,15 +60,23 @@ final class RestTelemetryRepository implements TelemetryRepository {
   final Map<String, Future<List<String>>> _inFlightKeyDiscovery = {};
   final Map<String, Future<List<String>>> _inFlightLatestKeys = {};
 
+  @visibleForTesting
+  int get cachedKeysCount => _cachedKeysById.length;
+
+  @visibleForTesting
+  bool hasCachedKeysFor(EntityId id) =>
+      _cachedKeysById.containsKey(_entityCacheKey(id));
+
   String _entityCacheKey(EntityId id) => '${id.entityType.wireValue}:${id.id}';
 
   List<String>? _readCachedKeys(EntityId entityId) {
-    final entry = _cachedKeysById[_entityCacheKey(entityId)];
+    final cacheKey = _entityCacheKey(entityId);
+    final entry = _cachedKeysById.remove(cacheKey);
     if (entry == null) return null;
     if (DateTime.now().difference(entry.cachedAt) > _keysCacheTtl) {
-      _cachedKeysById.remove(_entityCacheKey(entityId));
       return null;
     }
+    _cachedKeysById[cacheKey] = entry;
     return entry.keys;
   }
 
@@ -74,19 +87,26 @@ final class RestTelemetryRepository implements TelemetryRepository {
         .toSet()
         .toList(growable: false);
     if (cleaned.isEmpty) return;
-    _cachedKeysById[_entityCacheKey(entityId)] = (
+    final cacheKey = _entityCacheKey(entityId);
+    _cachedKeysById.remove(cacheKey);
+    _cachedKeysById[cacheKey] = (
       keys: List<String>.unmodifiable(cleaned),
       cachedAt: DateTime.now(),
     );
+    while (_cachedKeysById.length > maxCachedKeyEntities) {
+      _cachedKeysById.remove(_cachedKeysById.keys.first);
+    }
   }
 
   @override
   Future<List<TbAttributeEntry>> getAttributes(
     EntityId entityId,
-    TbAttributeScope scope,
-  ) async {
+    TbAttributeScope scope, {
+    CancelToken? cancelToken,
+  }) async {
     final response = await _client.get<List<dynamic>>(
       '/api/plugins/telemetry/${entityId.entityType.wireValue}/${entityId.id}/values/attributes/${scope.wireValue}',
+      cancelToken: cancelToken,
     );
     final list = response.data ?? const [];
     return list
@@ -131,6 +151,7 @@ final class RestTelemetryRepository implements TelemetryRepository {
   Future<Map<String, TbTsPoint>> getLatestTimeseries(
     EntityId entityId, {
     List<String>? keys,
+    CancelToken? cancelToken,
   }) async {
     final isUnfiltered = keys == null || keys.isEmpty;
     final cacheKey = _entityCacheKey(entityId);
@@ -146,6 +167,7 @@ final class RestTelemetryRepository implements TelemetryRepository {
           if (!isUnfiltered) 'keys': keys.join(','),
           'useStrictDataTypes': true,
         },
+        cancelToken: cancelToken,
       );
       final parsed = _parseSeriesMap(
         response.data ?? const <String, dynamic>{},

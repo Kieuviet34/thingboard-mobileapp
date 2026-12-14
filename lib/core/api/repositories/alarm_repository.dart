@@ -81,45 +81,81 @@ final class RestAlarmRepository implements AlarmRepository {
     final v1Path = originator != null
         ? '/api/alarm/${originator.entityType.wireValue}/${originator.id}'
         : '/api/alarms';
-    final v1Params = <String, dynamic>{
-      ...query.toQueryParameters(),
-      'fetchOriginator': true,
-      if (filter.textSearch != null && filter.textSearch!.trim().isNotEmpty)
-        'textSearch': filter.textSearch!.trim(),
-      if (filter.statusList.length == 1)
-        'searchStatus': filter.statusList.first.wireValue,
-      if (filter.assigneeId != null) 'assigneeId': filter.assigneeId,
-      if (filter.startTime != null) 'startTime': filter.startTime,
-      if (filter.endTime != null) 'endTime': filter.endTime,
-    };
+    final needsClientFilter =
+        filter.severityList.isNotEmpty ||
+        filter.statusList.length > 1 ||
+        filter.typeList.isNotEmpty;
 
-    final fallbackResp = await _client.get<Map<String, dynamic>>(
-      v1Path,
-      queryParameters: v1Params,
-      cancelToken: cancelToken,
-    );
-    final rawPage = PageData<TbAlarmInfo>.fromJson(
-      fallbackResp.data ?? const <String, dynamic>{},
-      TbAlarmInfo.fromJson,
-    );
-    if (filter.severityList.isEmpty && filter.statusList.length <= 1) {
-      return rawPage;
-    }
-    final filteredData = rawPage.data
+    List<TbAlarmInfo> applyClientFilter(List<TbAlarmInfo> items) => items
         .where((a) {
           if (filter.severityList.isNotEmpty &&
               !filter.severityList.contains(a.severity)) {
+            return false;
+          }
+          if (filter.typeList.isNotEmpty && !filter.typeList.contains(a.type)) {
             return false;
           }
           if (!filter.matchesStatus(a)) return false;
           return true;
         })
         .toList(growable: false);
+
+    // Bounded scan when client-side filters empty a v1 page so callers never
+    // receive an empty page with misleading `hasNext: true` / `totalElements`.
+    const maxV1ScanPages = 5;
+    var currentPage = query.page;
+    PageData<TbAlarmInfo>? lastRawPage;
+    var filteredData = const <TbAlarmInfo>[];
+
+    for (var scanned = 0; scanned < maxV1ScanPages; scanned++) {
+      if (cancelToken?.isCancelled ?? false) break;
+      final v1Params = <String, dynamic>{
+        ...PageQuery(
+          page: currentPage,
+          pageSize: query.pageSize,
+          sortProperty: query.sortProperty,
+          sortOrder: query.sortOrder,
+          textSearch: query.textSearch,
+        ).toQueryParameters(),
+        'fetchOriginator': true,
+        if (filter.textSearch != null && filter.textSearch!.trim().isNotEmpty)
+          'textSearch': filter.textSearch!.trim(),
+        if (filter.statusList.length == 1)
+          'searchStatus': filter.statusList.first.wireValue,
+        if (filter.assigneeId != null) 'assigneeId': filter.assigneeId,
+        if (filter.startTime != null) 'startTime': filter.startTime,
+        if (filter.endTime != null) 'endTime': filter.endTime,
+      };
+
+      final fallbackResp = await _client.get<Map<String, dynamic>>(
+        v1Path,
+        queryParameters: v1Params,
+        cancelToken: cancelToken,
+      );
+      final rawPage = PageData<TbAlarmInfo>.fromJson(
+        fallbackResp.data ?? const <String, dynamic>{},
+        TbAlarmInfo.fromJson,
+      );
+      if (!needsClientFilter) {
+        return rawPage;
+      }
+      lastRawPage = rawPage;
+      filteredData = applyClientFilter(rawPage.data);
+      if (filteredData.isNotEmpty || !rawPage.hasNext) break;
+      currentPage++;
+    }
+
+    final rawHasNext = lastRawPage?.hasNext ?? false;
+    final hasMore = filteredData.isNotEmpty && rawHasNext;
     return PageData<TbAlarmInfo>(
       data: filteredData,
-      totalPages: rawPage.totalPages,
-      totalElements: filteredData.length,
-      hasNext: rawPage.hasNext,
+      totalPages: filteredData.isEmpty
+          ? 0
+          : (hasMore ? (lastRawPage?.totalPages ?? currentPage + 1) : currentPage + 1),
+      totalElements: filteredData.isEmpty
+          ? 0
+          : (hasMore ? (lastRawPage?.totalElements ?? filteredData.length) : filteredData.length),
+      hasNext: hasMore,
     );
   }
 

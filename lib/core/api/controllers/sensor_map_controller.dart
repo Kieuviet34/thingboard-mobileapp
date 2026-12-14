@@ -919,6 +919,13 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       final entityId = EntityId(entityType: EntityType.device, id: device.id);
       Future<List<TbAttributeEntry>> safeAttrs(TbAttributeScope scope) async {
         try {
+          if (telemetryRepo is RestTelemetryRepository) {
+            return await telemetryRepo.getAttributes(
+              entityId,
+              scope,
+              cancelToken: cancelToken,
+            );
+          }
           return await telemetryRepo.getAttributes(entityId, scope);
         } catch (_) {
           return const <TbAttributeEntry>[];
@@ -927,6 +934,12 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
 
       Future<Map<String, TbTsPoint>> safeLatest() async {
         try {
+          if (telemetryRepo is RestTelemetryRepository) {
+            return await telemetryRepo.getLatestTimeseries(
+              entityId,
+              cancelToken: cancelToken,
+            );
+          }
           return await telemetryRepo.getLatestTimeseries(entityId);
         } catch (_) {
           return const <String, TbTsPoint>{};

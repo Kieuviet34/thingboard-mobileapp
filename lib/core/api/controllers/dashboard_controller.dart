@@ -8,6 +8,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/paged_list_notifi
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
@@ -285,10 +286,13 @@ final dashboardTargetNameProvider = Provider.autoDispose
 /// supporting static candidate entities and dynamic `deviceType`/`entityName` aliases.
 final dashboardMapPinsProvider = FutureProvider.autoDispose
     .family<List<DashboardMapPin>, String>((ref, dashboardId) async {
+      final cancelToken = CancelToken();
+      ref.onDispose(() => cancelToken.cancel('Dashboard map pins disposed'));
+
       final dashboard = await ref.watch(
         dashboardDetailsProvider(dashboardId).future,
       );
-      if (!dashboard.hasMapWidget) {
+      if (!dashboard.hasMapWidget || cancelToken.isCancelled) {
         return const <DashboardMapPin>[];
       }
 
@@ -309,7 +313,9 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
       }
 
       final aliasFilter = dashboard.extractDynamicDeviceAliasFilter();
-      if (mode == SessionMode.live && aliasFilter != null) {
+      if (mode == SessionMode.live &&
+          aliasFilter != null &&
+          !cancelToken.isCancelled) {
         try {
           final page = await ref
               .watch(deviceRepositoryProvider)
@@ -319,6 +325,7 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
                   deviceType: aliasFilter.deviceType,
                   textSearch: aliasFilter.nameSearch,
                 ),
+                cancelToken: cancelToken,
               );
           for (final device in page.data) {
             if (seenIds.add(device.id)) {
@@ -334,32 +341,56 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
         }
       }
 
-      if (targets.isEmpty) {
+      if (targets.isEmpty || cancelToken.isCancelled) {
         return const <DashboardMapPin>[];
       }
 
       const latKeys = <String>{'latitude', 'lat', 'ypos', 'y_pos'};
       const lonKeys = <String>{'longitude', 'lon', 'lng', 'xpos', 'x_pos'};
 
-      final pins = <DashboardMapPin>[];
-      for (final target in targets) {
+      Future<DashboardMapPin?> fetchPin(
+        ({EntityId id, String label, bool isActive}) target,
+      ) async {
+        if (cancelToken.isCancelled) return null;
         try {
-          final latest = await telemetryRepo.getLatestTimeseries(target.id);
-          final serverAttrs = await telemetryRepo.getAttributes(
-            target.id,
-            TbAttributeScope.serverScope,
-          );
-          final sharedAttrs = await telemetryRepo.getAttributes(
-            target.id,
-            TbAttributeScope.sharedScope,
-          );
-          List<TbAttributeEntry> clientAttrs = const [];
-          try {
-            clientAttrs = await telemetryRepo.getAttributes(
-              target.id,
-              TbAttributeScope.clientScope,
-            );
-          } catch (_) {}
+          Future<Map<String, TbTsPoint>> fetchLatest() =>
+              telemetryRepo is RestTelemetryRepository
+              ? telemetryRepo.getLatestTimeseries(
+                  target.id,
+                  cancelToken: cancelToken,
+                )
+              : telemetryRepo.getLatestTimeseries(target.id);
+
+          Future<List<TbAttributeEntry>> fetchAttrs(
+            TbAttributeScope scope, {
+            bool optional = false,
+          }) async {
+            try {
+              return telemetryRepo is RestTelemetryRepository
+                  ? await telemetryRepo.getAttributes(
+                      target.id,
+                      scope,
+                      cancelToken: cancelToken,
+                    )
+                  : await telemetryRepo.getAttributes(target.id, scope);
+            } catch (_) {
+              if (optional) return const <TbAttributeEntry>[];
+              rethrow;
+            }
+          }
+
+          final results = await Future.wait<Object>([
+            fetchLatest(),
+            fetchAttrs(TbAttributeScope.serverScope),
+            fetchAttrs(TbAttributeScope.sharedScope),
+            fetchAttrs(TbAttributeScope.clientScope, optional: true),
+          ]);
+          if (cancelToken.isCancelled) return null;
+
+          final latest = results[0] as Map<String, TbTsPoint>;
+          final serverAttrs = results[1] as List<TbAttributeEntry>;
+          final sharedAttrs = results[2] as List<TbAttributeEntry>;
+          final clientAttrs = results[3] as List<TbAttributeEntry>;
 
           var maxAttrCoordTs = 0;
           final mergedAttributes = <String, Object?>{};
@@ -397,7 +428,7 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
             attributes: geoAttributes,
             latestTelemetry: latest,
           );
-          if (geoPoint == null) continue;
+          if (geoPoint == null) return null;
 
           final interpreted = SensorTelemetryInterpreter.interpret(
             latest: latest,
@@ -407,22 +438,34 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
               interpreted.waterLevel?.formattedLevel ??
               interpreted.kpiItems.firstOrNull?.value;
 
-          pins.add(
-            DashboardMapPin(
-              entityId: target.id,
-              label: target.label,
-              geoPoint: geoPoint,
-              primaryMetric: primaryMetric,
-              isActive: target.isActive,
-              tone: interpreted.overallTone,
-            ),
+          return DashboardMapPin(
+            entityId: target.id,
+            label: target.label,
+            geoPoint: geoPoint,
+            primaryMetric: primaryMetric,
+            isActive: target.isActive,
+            tone: interpreted.overallTone,
           );
         } on TbFailure catch (e) {
-          if (e.type == TbFailureType.notFound) {
-            continue;
+          if (e.type == TbFailureType.notFound || e.isCancelled) {
+            return null;
           }
+          return null;
         } catch (_) {
-          continue;
+          return null;
+        }
+      }
+
+      const batchSize = 6;
+      final pins = <DashboardMapPin>[];
+      for (var i = 0; i < targets.length; i += batchSize) {
+        if (cancelToken.isCancelled) break;
+        final end = (i + batchSize > targets.length)
+            ? targets.length
+            : i + batchSize;
+        final batch = await Future.wait(targets.sublist(i, end).map(fetchPin));
+        for (final pin in batch) {
+          if (pin != null) pins.add(pin);
         }
       }
 

@@ -170,9 +170,9 @@ class TbAlarmInfo {
   });
 
   factory TbAlarmInfo.fromJson(Map<String, dynamic> json) {
-    final idObj =
-        EntityId.maybeFromJson(json['id']) ??
-        EntityId.maybeFromJson(json['entityId']);
+    final id =
+        EntityId.maybeExtractId(json['id']) ??
+        EntityId.extractId(json['entityId']);
     final assignee = json['assignee'] as Map<String, dynamic>?;
     final assigneeIdObj = EntityId.maybeFromJson(json['assigneeId']);
     final first = assignee?['firstName'] as String? ?? '';
@@ -204,7 +204,7 @@ class TbAlarmInfo {
         clearTsVal > 0;
 
     return TbAlarmInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: id,
       type: (json['type'] as String?) ?? alarmFieldStr('type') ?? '',
       severity: AlarmSeverity.fromWire(
         (json['severity'] as String?) ?? alarmFieldStr('severity'),
@@ -335,16 +335,15 @@ class TbAlarmComment {
   });
 
   factory TbAlarmComment.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final alarmIdObj = EntityId.maybeFromJson(json['alarmId']);
     final userIdObj = EntityId.maybeFromJson(json['userId']);
     final commentObj = json['comment'];
     final commentText = commentObj is Map<String, dynamic>
-        ? (commentObj['text'] as String? ?? '')
-        : (commentObj as String? ?? '');
+        ? (commentObj['text'] is String ? commentObj['text'] as String : '')
+        : (commentObj is String ? commentObj : '');
 
     return TbAlarmComment(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       alarmId: alarmIdObj?.id ?? '',
       userId: userIdObj?.id,
       type: AlarmCommentType.fromWire(json['type'] as String?),
@@ -401,9 +400,8 @@ class TbUserEmailInfo {
   });
 
   factory TbUserEmailInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     return TbUserEmailInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       email: json['email'] as String? ?? '',
       firstName: json['firstName'] as String?,
       lastName: json['lastName'] as String?,

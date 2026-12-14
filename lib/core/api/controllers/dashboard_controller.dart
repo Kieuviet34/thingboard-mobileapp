@@ -338,8 +338,8 @@ final dashboardMapPinsProvider = FutureProvider.autoDispose
         return const <DashboardMapPin>[];
       }
 
-      const latKeys = <String>{'latitude', 'lat', 'xpos'};
-      const lonKeys = <String>{'longitude', 'lon', 'lng', 'ypos'};
+      const latKeys = <String>{'latitude', 'lat', 'ypos', 'y_pos'};
+      const lonKeys = <String>{'longitude', 'lon', 'lng', 'xpos', 'x_pos'};
 
       final pins = <DashboardMapPin>[];
       for (final target in targets) {

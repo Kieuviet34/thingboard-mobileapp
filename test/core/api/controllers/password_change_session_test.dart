@@ -233,4 +233,85 @@ void main() {
       await sub.cancel();
     },
   );
+
+  test(
+    'in-flight changePassword does not write JwtPair back to storage after logout',
+    () async {
+      final adapter = MockDioAdapter();
+      final storage = FakeSecureStorage();
+      final oldJwt = _jwt('old');
+      final leakedJwt = _jwt('leaked-after-logout');
+      final changeStarted = Completer<void>();
+      final changeGate = Completer<void>();
+
+      adapter
+        ..on(
+          'GET',
+          '/api/noauth/userPasswordPolicy',
+          (_) => MockDioAdapter.jsonResponse({'minimumLength': 6}),
+        )
+        ..on(
+          'POST',
+          '/api/noauth/oauth2Clients',
+          (_) => MockDioAdapter.jsonResponse([]),
+        )
+        ..on(
+          'GET',
+          '/api/system/info',
+          (_) => MockDioAdapter.jsonResponse({'version': '4.4.1PE'}),
+        )
+        ..on(
+          'GET',
+          '/api/auth/user',
+          (_) => MockDioAdapter.jsonResponse({
+            'id': {'entityType': 'USER', 'id': 'u-1'},
+            'email': 'tenant@tb.io',
+            'authority': 'TENANT_ADMIN',
+          }),
+        )
+        ..on('POST', '/api/auth/changePassword', (_) async {
+          if (!changeStarted.isCompleted) changeStarted.complete();
+          await changeGate.future;
+          return MockDioAdapter.jsonResponse({
+            'token': leakedJwt,
+            'refreshToken': 'leaked-refresh',
+          });
+        });
+
+      final container = createTestContainer(
+        overrides: [
+          tbStorageProvider.overrideWithValue(storage),
+          tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+          tbHttpClientAdapterProvider.overrideWithValue(adapter),
+          wsChannelFactoryProvider.overrideWithValue(
+            (_) => FakeWebSocketChannel(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(authProvider.future);
+      await container
+          .read(authProvider.notifier)
+          .completeOAuth2(accessToken: oldJwt, refreshToken: 'old-refresh');
+      await container.read(userProfileControllerProvider.future);
+
+      final pendingChange = container
+          .read(userProfileControllerProvider.notifier)
+          .changePassword(currentPassword: 'old', newPassword: 'newPassword1!')
+          .catchError((_) {});
+
+      await changeStarted.future;
+      await container.read(authProvider.notifier).logout();
+      changeGate.complete();
+      await pendingChange;
+
+      expect(
+        container.read(authProvider).valueOrNull,
+        isA<AuthUnauthenticated>(),
+      );
+      expect(await storage.read(TbStorageKeys.accessToken), isNull);
+      expect(await storage.read(TbStorageKeys.refreshToken), isNull);
+    },
+  );
 }

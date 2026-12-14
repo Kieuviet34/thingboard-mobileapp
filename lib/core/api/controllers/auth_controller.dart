@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_auth_interceptor.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_network_inspector.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/auth_repository.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/user_models.dart';
+import 'package:thingsboard_democloud_app/core/notifications/alarm_notification_service.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
@@ -68,9 +72,11 @@ class AuthController extends AsyncNotifier<AuthState> {
         user: user,
         mode: SessionMode.live,
       );
-    } catch (_) {
-      if (gen == client.sessionGeneration) {
-        await storage.deleteAll();
+    } catch (error) {
+      if (gen == client.sessionGeneration &&
+          TbAuthSessionCoordinator.isAuthRejection(error)) {
+        await storage.clearAuthCredentials();
+        client.coordinator.clearTokenCache();
       }
       return const AuthUnauthenticated();
     }
@@ -228,7 +234,6 @@ class AuthController extends AsyncNotifier<AuthState> {
   /// Signs out, increments `sessionGeneration`, closes WS, and clears stored secrets.
   Future<void> logout() async {
     final mode = ref.read(serverConfigProvider).mode;
-    final client = ref.read(tbApiClientProvider);
     final repo = ref.read(authRepositoryProvider);
 
     if (mode == SessionMode.live) {
@@ -239,10 +244,7 @@ class AuthController extends AsyncNotifier<AuthState> {
       }
     }
 
-    client.resetSessionScope('User logout');
-    await ref.read(telemetryWsServiceProvider).resetSession();
-    await ref.read(tbStorageProvider).deleteAll();
-    state = const AsyncData<AuthState>(AuthUnauthenticated());
+    await _clearLocalSession('User logout');
   }
 
   /// Re-reads the rotated JWT pair from storage (after `changePassword`),
@@ -252,8 +254,10 @@ class AuthController extends AsyncNotifier<AuthState> {
     if (current is! AuthAuthenticated || current.mode != SessionMode.live) {
       return;
     }
+    final client = ref.read(tbApiClientProvider);
+    client.coordinator.clearTokenCache();
     final storage = ref.read(tbStorageProvider);
-    final gen = ref.read(tbApiClientProvider).sessionGeneration;
+    final gen = client.sessionGeneration;
     // Logout / host switch / invalidation during the awaits discards the result.
     bool stale() =>
         gen != ref.read(tbApiClientProvider).sessionGeneration ||
@@ -280,7 +284,20 @@ class AuthController extends AsyncNotifier<AuthState> {
 
   /// Invoked when background token refresh fails or host/mode resets.
   Future<void> handleSessionInvalidated() async {
+    await _clearLocalSession('Session invalidated');
+  }
+
+  Future<void> _clearLocalSession(String reason) async {
+    final client = ref.read(tbApiClientProvider);
+    final nextGen = client.resetSessionScope(reason);
+    ref.read(serverConfigProvider.notifier).bumpSessionGeneration(nextGen);
+    ref.read(alarmMutationOverlayProvider.notifier).clearAll();
+    ref.read(tbNetworkLogProvider.notifier).clear();
     await ref.read(telemetryWsServiceProvider).resetSession();
+    await ref.read(tbStorageProvider).clearAuthCredentials();
+    await ref
+        .read(alarmNotificationGatewayProvider)
+        .cancelAllAlarmNotifications();
     state = const AsyncData<AuthState>(AuthUnauthenticated());
   }
 
@@ -320,18 +337,37 @@ class AuthController extends AsyncNotifier<AuthState> {
     }
 
     await storage.write(TbStorageKeys.accessToken, loginResp.token);
-    if (loginResp.refreshToken != null && loginResp.refreshToken!.isNotEmpty) {
-      await storage.write(TbStorageKeys.refreshToken, loginResp.refreshToken!);
-    }
-
     if (gen != client.sessionGeneration) {
-      await storage.deleteAll();
+      if (await storage.read(TbStorageKeys.accessToken) == loginResp.token) {
+        await storage.delete(TbStorageKeys.accessToken);
+      }
       return;
     }
+    if (loginResp.refreshToken != null && loginResp.refreshToken!.isNotEmpty) {
+      await storage.write(TbStorageKeys.refreshToken, loginResp.refreshToken!);
+      if (gen != client.sessionGeneration) {
+        if (await storage.read(TbStorageKeys.accessToken) == loginResp.token) {
+          await storage.delete(TbStorageKeys.accessToken);
+        }
+        if (await storage.read(TbStorageKeys.refreshToken) ==
+            loginResp.refreshToken) {
+          await storage.delete(TbStorageKeys.refreshToken);
+        }
+        return;
+      }
+    }
+    client.coordinator.clearTokenCache();
 
     final user = await repo.getCurrentUser();
     if (gen != client.sessionGeneration) {
-      await storage.deleteAll();
+      if (await storage.read(TbStorageKeys.accessToken) == loginResp.token) {
+        await storage.delete(TbStorageKeys.accessToken);
+      }
+      if (loginResp.refreshToken != null &&
+          await storage.read(TbStorageKeys.refreshToken) ==
+              loginResp.refreshToken) {
+        await storage.delete(TbStorageKeys.refreshToken);
+      }
       return;
     }
 

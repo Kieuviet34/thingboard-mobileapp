@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_network_redactor.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 
 /// Recorded HTTP/REST or WebSocket network transaction for data audit.
 @immutable
@@ -61,7 +62,12 @@ class TbNetworkLogEntry {
 /// In-memory ring buffer of the most recent network entries (last 50).
 class TbNetworkLogNotifier extends Notifier<List<TbNetworkLogEntry>> {
   @override
-  List<TbNetworkLogEntry> build() => const [];
+  List<TbNetworkLogEntry> build() {
+    ref.watch(
+      serverConfigProvider.select((s) => (s.mode, s.sessionGeneration)),
+    );
+    return const [];
+  }
 
   void record(TbNetworkLogEntry entry) {
     state = [entry, ...state.take(49)];
@@ -96,6 +102,8 @@ abstract final class TbNetworkLog {
     String? errorMessage,
     bool isError = false,
   }) {
+    final sink = _onLog;
+    if (sink == null) return;
     try {
       // Single choke point: nothing sensitive is ever stored or displayed.
       final entry = TbNetworkLogEntry(
@@ -108,14 +116,20 @@ abstract final class TbNetworkLog {
         requestHeaders: TbNetworkRedactor.redactHeaders(
           requestHeaders ?? const {},
         ),
-        requestBody: TbNetworkRedactor.redactBody(requestBody),
-        responseBody: TbNetworkRedactor.redactBody(responseBody),
+        requestBody: TbNetworkRedactor.redactBody(
+          requestBody,
+          maxListItems: 25,
+        ),
+        responseBody: TbNetworkRedactor.redactBody(
+          responseBody,
+          maxListItems: 25,
+        ),
         errorMessage: errorMessage == null
             ? null
             : TbNetworkRedactor.redactText(errorMessage),
         isError: isError,
       );
-      _onLog?.call(entry);
+      sink(entry);
     } catch (_) {
       // Non-fatal: sink disconnected or widget tree unmounted
     }
@@ -126,7 +140,12 @@ abstract final class TbNetworkLog {
 class TbNetworkLogInterceptor extends Interceptor {
   TbNetworkLogInterceptor();
 
-  final _startTimes = <RequestOptions, int>{};
+  // Weak association prevents RequestOptions (and raw auth headers) from being
+  // pinned in heap if an error or cancellation bypasses onResponse/onError.
+  final _startTimes = Expando<int>('tb_network_log_start_time');
+
+  @visibleForTesting
+  int? startTimeFor(RequestOptions options) => _startTimes[options];
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
@@ -136,7 +155,8 @@ class TbNetworkLogInterceptor extends Interceptor {
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
-    final start = _startTimes.remove(response.requestOptions);
+    final start = _startTimes[response.requestOptions];
+    _startTimes[response.requestOptions] = null;
     final duration = start != null
         ? DateTime.now().millisecondsSinceEpoch - start
         : null;
@@ -165,7 +185,8 @@ class TbNetworkLogInterceptor extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    final start = _startTimes.remove(err.requestOptions);
+    final start = _startTimes[err.requestOptions];
+    _startTimes[err.requestOptions] = null;
     final duration = start != null
         ? DateTime.now().millisecondsSinceEpoch - start
         : null;

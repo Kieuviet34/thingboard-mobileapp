@@ -64,7 +64,6 @@ class TbOtaPackageInfo {
   });
 
   factory TbOtaPackageInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final tenantObj = EntityId.maybeFromJson(json['tenantId']);
     final profileObj = EntityId.maybeFromJson(json['deviceProfileId']);
     final title = (json['title'] as String? ?? '').trim();
@@ -72,7 +71,7 @@ class TbOtaPackageInfo {
     final rawTag = (json['tag'] as String?)?.trim() ?? '';
 
     return TbOtaPackageInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       type: OtaPackageType.fromWire(json['type'] as String?),
       title: title,
       version: version,

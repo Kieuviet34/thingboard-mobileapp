@@ -14,6 +14,7 @@ import 'package:thingsboard_democloud_app/core/auth/login/widgets/header/login_h
 import 'package:thingsboard_democloud_app/core/auth/login/widgets/o_auth_buttons.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/widgets/text_divider.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/widgets/text_field.dart';
+import 'package:thingsboard_democloud_app/core/auth/oauth/oauth_callback_page.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/utils/ui/visibility_widget.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
@@ -385,6 +386,24 @@ Future<void> onLoginPressed(
   }
 }
 
+/// Resolves [rawUrl] against [baseUrl] and allows only `https:` URIs with a host.
+Uri? resolveSafeOAuthUrl({required String baseUrl, required String rawUrl}) {
+  final trimmed = rawUrl.trim();
+  if (trimmed.isEmpty) return null;
+  try {
+    final base = Uri.tryParse(baseUrl.trim());
+    final resolved = base?.resolve(trimmed) ?? Uri.tryParse(trimmed);
+    if (resolved == null ||
+        resolved.scheme != 'https' ||
+        resolved.host.isEmpty) {
+      return null;
+    }
+    return resolved;
+  } on FormatException {
+    return null;
+  }
+}
+
 Future<void> onOauth2ButtonPressed(
   OAuth2ClientInfo client,
   BuildContext context,
@@ -397,18 +416,19 @@ Future<void> onOauth2ButtonPressed(
     return;
   }
   final baseUrl = ref.read(serverConfigProvider).baseUrl;
-  final rawUrl = client.url ?? '';
-  if (rawUrl.isNotEmpty) {
-    final resolved = rawUrl.startsWith('http')
-        ? Uri.tryParse(rawUrl)
-        : Uri.tryParse(baseUrl)?.resolve(rawUrl);
-    if (resolved != null) {
-      final launched = await launchUrl(
-        resolved,
-        mode: LaunchMode.externalApplication,
-      );
-      if (launched) return;
-    }
+  final resolved = resolveSafeOAuthUrl(
+    baseUrl: baseUrl,
+    rawUrl: client.url ?? '',
+  );
+  if (resolved != null) {
+    final pendingOAuth = ref.read(pendingOAuthFlowProvider.notifier);
+    pendingOAuth.start();
+    final launched = await launchUrl(
+      resolved,
+      mode: LaunchMode.externalApplication,
+    );
+    if (launched) return;
+    pendingOAuth.clear();
   }
   if (context.mounted) {
     final l10n = context.l10n;

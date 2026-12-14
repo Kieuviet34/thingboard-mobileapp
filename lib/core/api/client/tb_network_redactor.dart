@@ -17,6 +17,11 @@ abstract final class TbNetworkRedactor {
     'verificationcode',
     'emailcode',
     'smscode',
+    'backupcode',
+    'authcode',
+    'code',
+    'key',
+    'privatekey',
     'credentialsid', // device ACCESS_TOKEN lives here
     'credentialsvalue',
   };
@@ -35,12 +40,19 @@ abstract final class TbNetworkRedactor {
   static final RegExp _headerHints = RegExp(r'auth|token|cookie|secret|key');
   static final RegExp _kvInText = RegExp(
     r'(\b[\w\-]*(?:password|token|secret|apikey)[\w\-]*'
-    r'|\b(?:verificationCode|emailCode|smsCode|passcode|otp|pin|credentialsId|credentialsValue))'
-    r'=([^&\s"]+)',
+    r'|\b(?:verificationCode|emailCode|smsCode|backupCode|authCode|privateKey|passcode|otp|pin|code|key|credentialsId|credentialsValue))'
+    r'=([^&\s"#]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _bearerInText = RegExp(
+    r'\b(Bearer)\s+[^\s",;}\]]+',
     caseSensitive: false,
   );
   static final RegExp _jsonPairInText = RegExp(
     r'"([^"\\]+)"\s*:\s*"((?:[^"\\]|\\.)*)"',
+  );
+  static final RegExp _jsonNumberPairInText = RegExp(
+    r'"([^"\\]+)"\s*:\s*(-?\d+(?:\.\d+)?)',
   );
   static final RegExp _jsonTruncatedInText = RegExp(
     r'"([^"\\]+)"\s*:\s*"[^"]*$',
@@ -54,7 +66,11 @@ abstract final class TbNetworkRedactor {
   }
 
   /// Deep copy of a JSON-like body with sensitive values masked.
-  static dynamic redactBody(dynamic body) {
+  ///
+  /// When [maxListItems] is provided, long arrays (e.g. 1,000+ telemetry points)
+  /// are capped to a preview slice so network inspector logging stays O(1) on
+  /// the UI isolate while preserving secret redaction on every retained item.
+  static dynamic redactBody(dynamic body, {int? maxListItems}) {
     if (body is Map) {
       return <dynamic, dynamic>{
         for (final entry in body.entries)
@@ -63,17 +79,29 @@ abstract final class TbNetworkRedactor {
                   entry.key is String &&
                   isSensitiveKey(entry.key as String)
               ? mask
-              : redactBody(entry.value),
+              : redactBody(entry.value, maxListItems: maxListItems),
       };
     }
     if (body is List) {
-      return <dynamic>[for (final value in body) redactBody(value)];
+      if (maxListItems != null && body.length > maxListItems) {
+        final remaining = body.length - maxListItems;
+        return <dynamic>[
+          for (var i = 0; i < maxListItems; i++)
+            redactBody(body[i], maxListItems: maxListItems),
+          '... ($remaining more items)',
+        ];
+      }
+      return <dynamic>[
+        for (final value in body) redactBody(value, maxListItems: maxListItems),
+      ];
     }
     if (body is String) {
       final trimmed = body.trimLeft();
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
         try {
-          return jsonEncode(redactBody(jsonDecode(body)));
+          return jsonEncode(
+            redactBody(jsonDecode(body), maxListItems: maxListItems),
+          );
         } catch (_) {
           return redactText(body);
         }
@@ -97,7 +125,10 @@ abstract final class TbNetworkRedactor {
     final query = uri.queryParametersAll;
     final hasSensitiveQuery = query.keys.any(isSensitiveKey);
     final hasUserInfo = uri.userInfo.isNotEmpty; // https://user:PASS@host
-    if (!hasQrSecret && !hasSensitiveQuery && !hasUserInfo) return url;
+    final hasFragment = uri.hasFragment && uri.fragment.isNotEmpty;
+    if (!hasQrSecret && !hasSensitiveQuery && !hasUserInfo && !hasFragment) {
+      return url;
+    }
 
     return uri
         .replace(
@@ -117,6 +148,7 @@ abstract final class TbNetworkRedactor {
                         : entry.value,
                 }
               : null,
+          fragment: hasFragment ? mask : null,
         )
         .toString();
   }
@@ -124,9 +156,14 @@ abstract final class TbNetworkRedactor {
   /// Masks `key=value` secrets, `"key": "value"` JSON fragments (also cut off
   /// mid-value) and QR paths inside free text such as error messages.
   static String redactText(String text) => text
+      .replaceAllMapped(_bearerInText, (m) => '${m[1]} $mask')
       .replaceAllMapped(_kvInText, (m) => '${m[1]}=$mask')
       .replaceAllMapped(
         _jsonPairInText,
+        (m) => isSensitiveKey(m[1]!) ? '"${m[1]}": "$mask"' : m[0]!,
+      )
+      .replaceAllMapped(
+        _jsonNumberPairInText,
         (m) => isSensitiveKey(m[1]!) ? '"${m[1]}": "$mask"' : m[0]!,
       )
       .replaceAllMapped(

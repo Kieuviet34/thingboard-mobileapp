@@ -108,12 +108,14 @@ class SignalSummary {
     required this.qualityLabel,
     required this.tone,
     this.rawDbm,
+    this.unit = 'dBm',
   });
 
   final String key;
   final String qualityLabel;
   final SensorReadingTone tone;
   final int? rawDbm;
+  final String unit;
 }
 
 /// Concise firmware version + OTA state summary (never rendered as a chart).
@@ -226,11 +228,12 @@ class SimplifiedTelemetrySnapshot {
 }
 
 String _formatCleanNumber(double value, {int maxDecimals = 1}) {
-  if (maxDecimals <= 0 || (value - value.roundToDouble()).abs() < 0.05) {
+  if (maxDecimals <= 0) {
     return value.round().toString();
   }
   final fixed = value.toStringAsFixed(maxDecimals);
-  return fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+  final trimmed = fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+  return trimmed == '-0' ? '0' : trimmed;
 }
 
 /// Domain interpreter converting noisy ThingsBoard telemetry/attributes into
@@ -391,7 +394,9 @@ abstract final class SensorTelemetryInterpreter {
           value: signal.qualityLabel,
           iconKind: TbIconKind.signalRssi,
           tone: signal.tone,
-          subtitle: signal.rawDbm != null ? '${signal.rawDbm} dBm' : null,
+          subtitle: signal.rawDbm != null
+              ? '${signal.rawDbm} ${signal.unit}'
+              : null,
         ),
       );
     }
@@ -497,7 +502,8 @@ abstract final class SensorTelemetryInterpreter {
         norm.contains('millivolt') ||
         text.contains('mv')) {
       final volts = numericValue / 1000.0;
-      if (volts >= 1.8 && volts <= 4.5) {
+      if (volts < 1.8) return 0;
+      if (volts <= 4.5) {
         final pct = ((volts - 3.0) / 1.2) * 100.0;
         return pct.round().clamp(0, 100);
       }
@@ -507,7 +513,8 @@ abstract final class SensorTelemetryInterpreter {
     if (norm.contains('volt') ||
         norm.contains('vbat') ||
         (text.contains('v') && !text.contains('%') && numericValue <= 16.0)) {
-      if (numericValue >= 1.8 && numericValue <= 4.5) {
+      if (numericValue < 1.8) return 0;
+      if (numericValue <= 4.5) {
         final pct = ((numericValue - 3.0) / 1.2) * 100.0;
         return pct.round().clamp(0, 100);
       }
@@ -554,6 +561,13 @@ abstract final class SensorTelemetryInterpreter {
     final val = levelPt.numericValue ?? _parseDouble(levelPt.rawValue)!;
     final rawStr = levelPt.displayValue;
     final unit = _extractUnit(rawStr, fallback: 'cm');
+    final unitLower = unit.toLowerCase();
+    // SmartFlood `install_height_cm` is always in cm; scale into the reading's unit.
+    final cmToUnit = switch (unitLower) {
+      'm' => 0.01,
+      'mm' => 10.0,
+      _ => 1.0,
+    };
 
     final explicitWatch = _findAttrDouble(attributes, const {
       'watchthreshold',
@@ -586,7 +600,7 @@ abstract final class SensorTelemetryInterpreter {
         installHeight > 0 &&
         thresholdPct != null &&
         thresholdPct > 0) {
-      smartFloodDanger = installHeight * (thresholdPct / 100.0);
+      smartFloodDanger = installHeight * (thresholdPct / 100.0) * cmToUnit;
       final ratio =
           (watchEnterPctOfThreshold != null &&
               watchEnterPctOfThreshold > 0 &&
@@ -596,8 +610,8 @@ abstract final class SensorTelemetryInterpreter {
       smartFloodWatch = smartFloodDanger * ratio;
     }
 
-    final defaultWatch = unit == 'm' ? 0.2 : 20.0;
-    final defaultDanger = unit == 'm' ? 0.4 : 40.0;
+    final defaultWatch = unitLower == 'm' ? 0.2 : 20.0;
+    final defaultDanger = unitLower == 'm' ? 0.4 : 40.0;
 
     final danger = explicitDanger ?? smartFloodDanger ?? defaultDanger;
     final watch = explicitWatch ?? smartFloodWatch ?? defaultWatch;
@@ -605,14 +619,26 @@ abstract final class SensorTelemetryInterpreter {
     double? risingRate;
     String? rateUnit;
     var isPerMinRate = false;
+    var rateLengthUnit = unitLower;
     for (final entry in latest.entries) {
       final norm = _normalizeKey(entry.key);
       if (_isRisingRateKey(norm)) {
         risingRate =
             entry.value.numericValue ?? _parseDouble(entry.value.rawValue);
-        if (norm.contains('permin')) {
-          isPerMinRate = true;
-          rateUnit = isVi ? '$unit/phút' : '$unit/min';
+        final rawRateLower = entry.value.displayValue.toLowerCase();
+        isPerMinRate =
+            norm.contains('permin') ||
+            rawRateLower.contains('/min') ||
+            rawRateLower.contains('phút');
+        if (norm.contains('cm') || rawRateLower.contains('cm')) {
+          rateLengthUnit = 'cm';
+        } else if (rawRateLower.contains('mm')) {
+          rateLengthUnit = 'mm';
+        } else if (rawRateLower.contains('m/') || rawRateLower.contains(' m')) {
+          rateLengthUnit = 'm';
+        }
+        if (isPerMinRate) {
+          rateUnit = isVi ? '$rateLengthUnit/phút' : '$rateLengthUnit/min';
         }
         break;
       }
@@ -623,12 +649,17 @@ abstract final class SensorTelemetryInterpreter {
           .where((p) => p.numericValue != null)
           .toList(growable: false);
       if (pts.length >= 2) {
-        final first = pts.first;
-        final last = pts.last;
-        final elapsedHours = (last.ts - first.ts) / 3600000.0;
+        // ThingsBoard timeseries defaults to orderBy=DESC; find true earliest/latest by ts.
+        var earliest = pts.first;
+        var latestPt = pts.first;
+        for (final p in pts) {
+          if (p.ts < earliest.ts) earliest = p;
+          if (p.ts > latestPt.ts) latestPt = p;
+        }
+        final elapsedHours = (latestPt.ts - earliest.ts) / 3600000.0;
         if (elapsedHours >= 0.05) {
           risingRate =
-              (last.numericValue! - first.numericValue!) / elapsedHours;
+              (latestPt.numericValue! - earliest.numericValue!) / elapsedHours;
         }
       }
     }
@@ -660,28 +691,37 @@ abstract final class SensorTelemetryInterpreter {
         'activewatchenterpctthresholdrate',
       });
 
-      final ratePerMin = isPerMinRate ? risingRate : (risingRate / 60.0);
-      final dangerRisePerMin =
+      // Normalize observed rise rate into cm/min to match SmartFlood `threshold_rate`.
+      final rateToCm = switch (rateLengthUnit) {
+        'm' => 100.0,
+        'mm' => 0.1,
+        _ => 1.0,
+      };
+      final rateCmPerMin =
+          (isPerMinRate ? risingRate : (risingRate / 60.0)) * rateToCm;
+      const defaultDangerRiseCmPerMin = 2.0;
+      const defaultWatchRiseCmPerMin = 0.5;
+      final dangerRiseCmPerMin =
           (thresholdRatePerMin != null && thresholdRatePerMin > 0)
           ? thresholdRatePerMin
-          : (isPerMinRate ? 2.0 : 15.0 / 60.0);
+          : defaultDangerRiseCmPerMin;
       final watchRatio =
           (watchRisePct != null && watchRisePct > 0 && watchRisePct <= 100)
           ? (watchRisePct / 100.0)
           : 0.75;
-      final watchRisePerMin =
+      final watchRiseCmPerMin =
           (thresholdRatePerMin != null && thresholdRatePerMin > 0)
-          ? (dangerRisePerMin * watchRatio)
-          : (isPerMinRate ? 0.5 : 5.0 / 60.0);
+          ? (dangerRiseCmPerMin * watchRatio)
+          : defaultWatchRiseCmPerMin;
 
-      if (ratePerMin >= dangerRisePerMin) {
+      if (rateCmPerMin >= dangerRiseCmPerMin) {
         final riseTone =
-            (watchRisePerMin >= dangerRisePerMin &&
+            (watchRiseCmPerMin >= dangerRiseCmPerMin &&
                 explicitModeTone == SensorReadingTone.watch)
             ? SensorReadingTone.watch
             : SensorReadingTone.critical;
         tone = _maxTone([tone, riseTone]);
-      } else if (ratePerMin >= watchRisePerMin) {
+      } else if (rateCmPerMin >= watchRiseCmPerMin) {
         tone = _maxTone([tone, SensorReadingTone.watch]);
       }
     }
@@ -723,8 +763,7 @@ abstract final class SensorTelemetryInterpreter {
   }) {
     SensorReadingTone? result;
 
-    void inspectKeyVal(String rawKey, String rawVal) {
-      final norm = _normalizeKey(rawKey);
+    void inspectKeyVal(String norm, String rawVal) {
       final val = rawVal.trim().toLowerCase();
       if (val.isEmpty) return;
 
@@ -749,13 +788,29 @@ abstract final class SensorTelemetryInterpreter {
       }
     }
 
-    for (final entry in attributes.entries) {
-      if (entry.value != null) {
-        inspectKeyVal(entry.key, entry.value.toString());
+    // Live telemetry overrides static attributes so stale report_type/state
+    // attributes cannot permanently pin tone to critical.
+    var hasLiveMode = false;
+    var hasLiveWatchFlag = false;
+    for (final entry in latest.entries) {
+      final norm = _normalizeKey(entry.key);
+      if (_explicitModeKeys.contains(norm)) {
+        hasLiveMode = true;
+        inspectKeyVal(norm, entry.value.displayValue);
+      } else if (_watchFlagKeys.contains(norm)) {
+        hasLiveWatchFlag = true;
+        inspectKeyVal(norm, entry.value.displayValue);
       }
     }
-    for (final entry in latest.entries) {
-      inspectKeyVal(entry.key, entry.value.displayValue);
+
+    for (final entry in attributes.entries) {
+      if (entry.value == null) continue;
+      final norm = _normalizeKey(entry.key);
+      if (_explicitModeKeys.contains(norm) && !hasLiveMode) {
+        inspectKeyVal(norm, entry.value.toString());
+      } else if (_watchFlagKeys.contains(norm) && !hasLiveWatchFlag) {
+        inspectKeyVal(norm, entry.value.toString());
+      }
     }
     return result;
   }
@@ -866,6 +921,68 @@ abstract final class SensorTelemetryInterpreter {
           key: entry.key,
           qualityLabel: rawText,
           tone: SensorReadingTone.normal,
+        );
+      }
+
+      // LoRa SNR (dB): higher/positive is better; displays dB, not dBm.
+      if (norm == 'snr') {
+        final snrDb = val.round();
+        if (val >= 5) {
+          return SignalSummary(
+            key: entry.key,
+            qualityLabel: labelGood(),
+            tone: SensorReadingTone.normal,
+            rawDbm: snrDb,
+            unit: 'dB',
+          );
+        }
+        if (val >= 0) {
+          return SignalSummary(
+            key: entry.key,
+            qualityLabel: labelFair(),
+            tone: SensorReadingTone.watch,
+            rawDbm: snrDb,
+            unit: 'dB',
+          );
+        }
+        return SignalSummary(
+          key: entry.key,
+          qualityLabel: labelWeak(),
+          tone: SensorReadingTone.critical,
+          rawDbm: snrDb,
+          unit: 'dB',
+        );
+      }
+
+      // 3GPP CSQ (0..31); 99 means unknown / not detectable.
+      if (norm == 'csq') {
+        final csq = val.round();
+        if (csq == 99 || csq < 0 || csq > 31) {
+          return SignalSummary(
+            key: entry.key,
+            qualityLabel: labelOffline(),
+            tone: SensorReadingTone.offline,
+          );
+        }
+        final pct = (csq / 31.0) * 100.0;
+        if (pct >= 70) {
+          return SignalSummary(
+            key: entry.key,
+            qualityLabel: labelGood(),
+            tone: SensorReadingTone.normal,
+          );
+        }
+        if (pct >= 40) {
+          return SignalSummary(
+            key: entry.key,
+            qualityLabel: labelFair(),
+            tone: SensorReadingTone.watch,
+          );
+        }
+        return SignalSummary(
+          key: entry.key,
+          qualityLabel: labelWeak(),
+          tone: SensorReadingTone.critical,
         );
       }
 
@@ -1097,16 +1214,21 @@ abstract final class SensorTelemetryInterpreter {
         : '$formattedNum ${meta.unit}';
 
     var tone = SensorReadingTone.normal;
-    if (normKey.contains('temp') && numVal >= 45) {
-      tone = SensorReadingTone.critical;
-    } else if (normKey.contains('temp') &&
-        normKey != 'temperaturec' &&
-        numVal >= 35) {
-      tone = SensorReadingTone.critical;
-    } else if (normKey.contains('temp') &&
-        normKey != 'temperaturec' &&
-        numVal >= 30) {
-      tone = SensorReadingTone.watch;
+    if (normKey.contains('temp')) {
+      final unitLower = meta.unit.toLowerCase();
+      final isFahrenheit =
+          unitLower.contains('f') ||
+          normKey == 'temperaturef' ||
+          normKey == 'tempf' ||
+          normKey.endsWith('fahrenheit');
+      final tempC = isFahrenheit ? (numVal - 32.0) * 5.0 / 9.0 : numVal;
+      if (tempC >= 45) {
+        tone = SensorReadingTone.critical;
+      } else if (normKey != 'temperaturec' && tempC >= 35) {
+        tone = SensorReadingTone.critical;
+      } else if (normKey != 'temperaturec' && tempC >= 30) {
+        tone = SensorReadingTone.watch;
+      }
     } else if ((normKey.startsWith('error') || normKey == 'hasoutlier') &&
         numVal > 0) {
       tone = SensorReadingTone.watch;

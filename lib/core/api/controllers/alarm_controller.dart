@@ -118,6 +118,9 @@ class AlarmsNotifier
 
   @override
   Future<PagedListState<TbAlarmInfo>> build(TbAlarmFilter arg) async {
+    ref.watch(
+      serverConfigProvider.select((s) => (s.mode, s.sessionGeneration)),
+    );
     ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
     ref.listen<Map<String, TbAlarmInfo>>(alarmMutationOverlayProvider, (
       _,
@@ -228,6 +231,8 @@ class AlarmsNotifier
     required TbAlarmInfo Function(TbAlarmInfo) optimisticTransform,
     required Future<TbAlarmInfo> Function() remoteCall,
   }) async {
+    final client = ref.read(tbApiClientProvider);
+    final gen = client.sessionGeneration;
     final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
     final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
 
@@ -251,11 +256,13 @@ class AlarmsNotifier
 
     try {
       final rawConfirmed = await remoteCall();
+      if (gen != client.sessionGeneration) return;
       final confirmed = _mergeConfirmedAlarm(existingItem, rawConfirmed);
       overlayNotifier.put(confirmed);
       mapNotifier.applyAlarmMutation(confirmed);
       ref.invalidate(alarmDetailsProvider(alarmId));
     } catch (_) {
+      if (gen != client.sessionGeneration) rethrow;
       overlayNotifier.remove(alarmId);
       ref.invalidate(alarmsListProvider);
       rethrow;
@@ -374,6 +381,8 @@ class AlarmDetailsNotifier
     TbAlarmInfo Function(TbAlarmInfo) optimistic,
     Future<TbAlarmInfo> Function() remote,
   ) async {
+    final client = ref.read(tbApiClientProvider);
+    final gen = client.sessionGeneration;
     final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
     final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
     final prev = state.valueOrNull;
@@ -387,6 +396,7 @@ class AlarmDetailsNotifier
     }
     try {
       final rawConfirmed = await remote();
+      if (gen != client.sessionGeneration) return;
       final confirmed = _mergeConfirmedAlarm(prev, rawConfirmed);
       if (!state.isLoading && state.hasValue) {
         state = AsyncData(confirmed);
@@ -395,6 +405,7 @@ class AlarmDetailsNotifier
       mapNotifier.applyAlarmMutation(confirmed);
       ref.invalidate(alarmCommentsProvider(arg));
     } catch (_) {
+      if (gen != client.sessionGeneration) rethrow;
       overlayNotifier.remove(arg);
       ref.invalidateSelf();
       ref.invalidate(alarmsListProvider);

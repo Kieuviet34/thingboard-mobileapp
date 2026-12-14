@@ -3,7 +3,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 
-/// Platform-channel boundary for OS alarm notification permissions & delivery.
+/// Platform-channel boundary for OS device alarm permissions, delivery & stop.
 abstract interface class AlarmNotificationGateway {
   /// Initializes the underlying notification plugin if not yet initialized.
   Future<void> ensureInitialized();
@@ -14,24 +14,122 @@ abstract interface class AlarmNotificationGateway {
   /// Prompts the user for OS notification authority (Android 13+ & iOS/macOS).
   Future<bool> requestNotificationAuthority();
 
-  /// Displays a high-priority system-tray alarm notification.
+  /// Starts a high-priority OS device alarm alert (alarm audio stream & ringtone).
   Future<void> showAlarmNotification(TbAlarmInfo alarm);
+
+  /// Stops / cancels an active OS device alarm alert for [alarmId].
+  Future<void> cancelAlarmNotification(String alarmId);
+
+  /// Stops / cancels all active OS device alarm alerts.
+  Future<void> cancelAllAlarmNotifications();
 }
 
-/// Production [AlarmNotificationGateway] backed by `flutter_local_notifications`.
+/// Production [AlarmNotificationGateway] backed by `flutter_local_notifications`
+/// configured as a native Android/iOS device alarm.
 final class FlutterLocalAlarmNotificationGateway
     implements AlarmNotificationGateway {
   FlutterLocalAlarmNotificationGateway({
     FlutterLocalNotificationsPlugin? plugin,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
-  static const String alarmChannelId = 'tb_critical_alarms';
-  static const String alarmChannelName = 'ThingsBoard Critical Alarms';
+  /// Dedicated Android v2 channel so existing installs receive `USAGE_ALARM`
+  /// and system default alarm ringtone attributes (Android caches channel config).
+  static const String alarmChannelId = 'tb_device_alarms_v2';
+  static const String alarmChannelName = 'ThingsBoard Device Alarms';
   static const String alarmChannelDescription =
-      'Real-time IoT sensor critical and warning alarm alerts';
+      'Real-time water threshold & critical IoT device alarm ringtones';
+
+  /// Android system default alarm ringtone URI (`Settings.System.DEFAULT_ALARM_ALERT_URI`).
+  static const String systemAlarmSoundUri =
+      'content://settings/system/alarm_alert';
+
+  /// Android `Notification.FLAG_INSISTENT` (4) loops ringtone & vibration until stopped.
+  static const int androidFlagInsistent = 4;
+
+  static const String stopAlarmActionId = 'stop_alarm';
+
+  static final Int64List _alarmVibrationPattern = Int64List.fromList(<int>[
+    0,
+    800,
+    400,
+    800,
+    400,
+    800,
+  ]);
+  static final Int32List _insistentFlags = Int32List.fromList(<int>[
+    androidFlagInsistent,
+  ]);
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
+
+  /// Deterministic notification ID derived from [alarmId].
+  static int notificationIdFor(String alarmId) => alarmId.hashCode & 0x7fffffff;
+
+  /// Builds native device-alarm notification details for Android & Apple OSes.
+  @visibleForTesting
+  static NotificationDetails buildDeviceAlarmDetails() {
+    final androidDetails = AndroidNotificationDetails(
+      alarmChannelId,
+      alarmChannelName,
+      channelDescription: alarmChannelDescription,
+      importance: Importance.max,
+      priority: Priority.max,
+      category: AndroidNotificationCategory.alarm,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+      playSound: true,
+      sound: const UriAndroidNotificationSound(systemAlarmSoundUri),
+      enableVibration: true,
+      vibrationPattern: _alarmVibrationPattern,
+      additionalFlags: _insistentFlags,
+      fullScreenIntent: true,
+      ongoing: true,
+      autoCancel: false,
+      channelBypassDnd: true,
+      visibility: NotificationVisibility.public,
+      ticker: 'ThingsBoard Device Alarm',
+      actions: const <AndroidNotificationAction>[
+        AndroidNotificationAction(
+          stopAlarmActionId,
+          'Stop Alarm',
+          cancelNotification: true,
+        ),
+      ],
+    );
+    const darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBanner: true,
+      presentList: true,
+      presentBadge: true,
+      presentSound: true,
+      interruptionLevel: InterruptionLevel.timeSensitive,
+    );
+    return NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+      macOS: darwinDetails,
+    );
+  }
+
+  /// Formats the human-readable notification body, highlighting water level vs
+  /// threshold when present in [alarm.details].
+  @visibleForTesting
+  static String formatAlarmBody(TbAlarmInfo alarm) {
+    final waterText = alarm.details['waterLevelText']?.toString().trim();
+    final thresholdText = alarm.details['thresholdText']?.toString().trim();
+    final sensor = alarm.displayOriginator.isNotEmpty
+        ? alarm.displayOriginator
+        : 'Sensor';
+    if (waterText != null &&
+        waterText.isNotEmpty &&
+        thresholdText != null &&
+        thresholdText.isNotEmpty) {
+      return '$sensor: $waterText (threshold $thresholdText)';
+    }
+    return alarm.displayOriginator.isNotEmpty
+        ? '${alarm.displayOriginator} requires attention'
+        : 'Active sensor alarm detected';
+  }
 
   @override
   Future<void> ensureInitialized() async {
@@ -54,7 +152,14 @@ final class FlutterLocalAlarmNotificationGateway
         macOS: darwinSettings,
         linux: linuxSettings,
       );
-      await _plugin.initialize(settings: settings);
+      await _plugin.initialize(
+        settings: settings,
+        onDidReceiveNotificationResponse: (response) {
+          if (response.actionId == stopAlarmActionId && response.id != null) {
+            _plugin.cancel(id: response.id!);
+          }
+        },
+      );
       _initialized = true;
     } catch (_) {
       // Gracefully tolerate headless test / unsupported desktop environments.
@@ -138,30 +243,10 @@ final class FlutterLocalAlarmNotificationGateway
     if (!_initialized) return;
 
     try {
-      const androidDetails = AndroidNotificationDetails(
-        alarmChannelId,
-        alarmChannelName,
-        channelDescription: alarmChannelDescription,
-        importance: Importance.max,
-        priority: Priority.high,
-        ticker: 'ThingsBoard Alarm',
-      );
-      const darwinDetails = DarwinNotificationDetails(
-        presentAlert: true,
-        presentBadge: true,
-        presentSound: true,
-      );
-      const details = NotificationDetails(
-        android: androidDetails,
-        iOS: darwinDetails,
-        macOS: darwinDetails,
-      );
-
-      final notificationId = alarm.id.hashCode & 0x7fffffff;
+      final details = buildDeviceAlarmDetails();
+      final notificationId = notificationIdFor(alarm.id);
       final title = '${alarm.severity.label.toUpperCase()}: ${alarm.type}';
-      final body = alarm.originatorName.isNotEmpty
-          ? '${alarm.originatorName} requires attention'
-          : 'Active sensor alarm detected';
+      final body = formatAlarmBody(alarm);
 
       await _plugin.show(
         id: notificationId,
@@ -174,6 +259,26 @@ final class FlutterLocalAlarmNotificationGateway
       // Never crash telemetry/alarm streams if OS notification dispatch fails.
     }
   }
+
+  @override
+  Future<void> cancelAlarmNotification(String alarmId) async {
+    if (!_initialized || kIsWeb) return;
+    try {
+      await _plugin.cancel(id: notificationIdFor(alarmId));
+    } catch (_) {
+      // Gracefully ignore platform cancellation failures.
+    }
+  }
+
+  @override
+  Future<void> cancelAllAlarmNotifications() async {
+    if (!_initialized || kIsWeb) return;
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {
+      // Gracefully ignore platform cancellation failures.
+    }
+  }
 }
 
 /// Deterministic in-memory gateway for unit/widget tests (zero platform channels).
@@ -183,6 +288,8 @@ class MemoryAlarmNotificationGateway implements AlarmNotificationGateway {
   bool osPermissionGranted;
   int requestCount = 0;
   final List<TbAlarmInfo> dispatchedAlarms = <TbAlarmInfo>[];
+  final List<String> cancelledAlarmIds = <String>[];
+  final Set<String> activeNotificationIds = <String>{};
 
   @override
   Future<void> ensureInitialized() async {}
@@ -201,6 +308,19 @@ class MemoryAlarmNotificationGateway implements AlarmNotificationGateway {
   Future<void> showAlarmNotification(TbAlarmInfo alarm) async {
     if (!osPermissionGranted) return;
     dispatchedAlarms.add(alarm);
+    activeNotificationIds.add(alarm.id);
+  }
+
+  @override
+  Future<void> cancelAlarmNotification(String alarmId) async {
+    cancelledAlarmIds.add(alarmId);
+    activeNotificationIds.remove(alarmId);
+  }
+
+  @override
+  Future<void> cancelAllAlarmNotifications() async {
+    cancelledAlarmIds.addAll(activeNotificationIds);
+    activeNotificationIds.clear();
   }
 }
 

@@ -2,10 +2,14 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_network_inspector.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/models.dart';
+import 'package:thingsboard_democloud_app/core/notifications/alarm_notification_service.dart';
 
 import '../../../helpers/fake_app_preferences.dart';
 import '../../../helpers/fake_secure_storage.dart';
@@ -246,6 +250,290 @@ void main() {
         expect(
           container.read(authProvider).valueOrNull,
           isA<AuthUnauthenticated>(),
+        );
+      },
+    );
+
+    test(
+      'offline/503 boot preserves stored tokens and mapTileApiKey; explicit 401 clears only auth tokens',
+      () async {
+        final token = _jwtFor();
+        await storage.write(TbStorageKeys.accessToken, token);
+        await storage.write(TbStorageKeys.refreshToken, 'keep-refresh');
+        await storage.write(TbStorageKeys.mapTileApiKey, 'mapbox-key-123');
+
+        adapter.enqueue(
+          'GET',
+          '/api/auth/user',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 503,
+            'message': 'Service Unavailable',
+          }, statusCode: 503),
+        );
+
+        final boot503 = await container.read(authProvider.future);
+        expect(boot503, isA<AuthUnauthenticated>());
+        expect(await storage.read(TbStorageKeys.accessToken), token);
+        expect(await storage.read(TbStorageKeys.refreshToken), 'keep-refresh');
+        expect(
+          await storage.read(TbStorageKeys.mapTileApiKey),
+          'mapbox-key-123',
+        );
+
+        // Now simulate explicit 403 rejection on boot: auth keys cleared, mapTileApiKey kept.
+        adapter.enqueue(
+          'GET',
+          '/api/auth/user',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 403,
+            'message': 'Forbidden',
+          }, statusCode: 403),
+        );
+        container.invalidate(authProvider);
+        final boot403 = await container.read(authProvider.future);
+        expect(boot403, isA<AuthUnauthenticated>());
+        expect(await storage.read(TbStorageKeys.accessToken), isNull);
+        expect(await storage.read(TbStorageKeys.refreshToken), isNull);
+        expect(
+          await storage.read(TbStorageKeys.mapTileApiKey),
+          'mapbox-key-123',
+        );
+      },
+    );
+
+    test(
+      'logout, switchServerUrl, and demo mode preserve mapTileApiKey',
+      () async {
+        await storage.write(TbStorageKeys.mapTileApiKey, 'mapbox-key-keep');
+        await container.read(authProvider.future);
+
+        await container
+            .read(authProvider.notifier)
+            .completeOAuth2(
+              accessToken: _jwtFor(),
+              refreshToken: 'oauth-refresh',
+            );
+        await container.read(authProvider.notifier).logout();
+        expect(await storage.read(TbStorageKeys.accessToken), isNull);
+        expect(
+          await storage.read(TbStorageKeys.mapTileApiKey),
+          'mapbox-key-keep',
+        );
+
+        await container
+            .read(authProvider.notifier)
+            .completeOAuth2(
+              accessToken: _jwtFor(),
+              refreshToken: 'oauth-refresh-2',
+            );
+        await container
+            .read(serverConfigProvider.notifier)
+            .switchServerUrl('https://other.tb.io');
+        expect(await storage.read(TbStorageKeys.accessToken), isNull);
+        expect(
+          await storage.read(TbStorageKeys.mapTileApiKey),
+          'mapbox-key-keep',
+        );
+
+        await container.read(authProvider.notifier).loginDemo();
+        expect(
+          await storage.read(TbStorageKeys.mapTileApiKey),
+          'mapbox-key-keep',
+        );
+      },
+    );
+
+    test(
+      'User A -> logout -> User B on same host isolates alarms, logs, OS notifications, telemetry repo, and tokens',
+      () async {
+        final alarmGateway = MemoryAlarmNotificationGateway(
+          osPermissionGranted: true,
+        );
+        final isolatedContainer = createTestContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(storage),
+            tbAppPreferencesProvider.overrideWithValue(prefs),
+            tbHttpClientAdapterProvider.overrideWithValue(adapter),
+            alarmNotificationGatewayProvider.overrideWithValue(alarmGateway),
+            wsChannelFactoryProvider.overrideWithValue((_) {
+              final ch = FakeWebSocketChannel();
+              wsChannels.add(ch);
+              return ch;
+            }),
+          ],
+        );
+        addTearDown(isolatedContainer.dispose);
+
+        await isolatedContainer.read(authProvider.future);
+        await isolatedContainer
+            .read(authProvider.notifier)
+            .completeOAuth2(
+              accessToken: _jwtFor(),
+              refreshToken: 'user-a-refresh',
+            );
+
+        final genBeforeLogout = isolatedContainer
+            .read(serverConfigProvider)
+            .sessionGeneration;
+        final userATelemetryRepo = isolatedContainer.read(
+          telemetryRepositoryProvider,
+        );
+
+        final userAAlarm = TbAlarmInfo(
+          id: 'alarm-user-a',
+          type: 'High Water',
+          originator: const EntityId(entityType: EntityType.device, id: 'dev-a'),
+          originatorName: 'Sensor A',
+          severity: AlarmSeverity.critical,
+          status: 'ACTIVE_UNACK',
+          acknowledged: false,
+          cleared: false,
+          startTs: 1000,
+          createdTime: 1000,
+        );
+        isolatedContainer
+            .read(alarmMutationOverlayProvider.notifier)
+            .put(userAAlarm);
+        isolatedContainer
+            .read(tbNetworkLogProvider.notifier)
+            .record(
+              TbNetworkLogEntry(
+                id: 'log-a',
+                timestamp: DateTime.now(),
+                method: 'GET',
+                url: 'https://demo.tb.io/api/alarms',
+                statusCode: 200,
+              ),
+            );
+        await alarmGateway.showAlarmNotification(userAAlarm);
+
+        expect(
+          isolatedContainer.read(alarmMutationOverlayProvider),
+          isNotEmpty,
+        );
+        expect(isolatedContainer.read(tbNetworkLogProvider), isNotEmpty);
+        expect(alarmGateway.activeNotificationIds, contains('alarm-user-a'));
+
+        // User A logs out on the same host.
+        await isolatedContainer.read(authProvider.notifier).logout();
+
+        expect(
+          isolatedContainer.read(serverConfigProvider).sessionGeneration,
+          greaterThan(genBeforeLogout),
+        );
+        expect(isolatedContainer.read(alarmMutationOverlayProvider), isEmpty);
+        expect(isolatedContainer.read(tbNetworkLogProvider), isEmpty);
+        expect(alarmGateway.activeNotificationIds, isEmpty);
+        expect(await storage.read(TbStorageKeys.accessToken), isNull);
+        expect(await storage.read(TbStorageKeys.refreshToken), isNull);
+        expect(
+          identical(
+            isolatedContainer.read(telemetryRepositoryProvider),
+            userATelemetryRepo,
+          ),
+          isFalse,
+        );
+
+        // User B logs in on the same host: zero User A state leaks.
+        final userBToken = _jwtFor();
+        await isolatedContainer
+            .read(authProvider.notifier)
+            .completeOAuth2(
+              accessToken: userBToken,
+              refreshToken: 'user-b-refresh',
+            );
+        expect(
+          isolatedContainer.read(authProvider).valueOrNull,
+          isA<AuthAuthenticated>(),
+        );
+        expect(isolatedContainer.read(alarmMutationOverlayProvider), isEmpty);
+        expect(isolatedContainer.read(tbNetworkLogProvider), isEmpty);
+        expect(alarmGateway.activeNotificationIds, isEmpty);
+        expect(await storage.read(TbStorageKeys.accessToken), userBToken);
+        expect(await storage.read(TbStorageKeys.refreshToken), 'user-b-refresh');
+      },
+    );
+
+    test(
+      'handleSessionInvalidated clears tokens, bumps sessionGeneration, and resets session state identically to logout',
+      () async {
+        final alarmGateway = MemoryAlarmNotificationGateway(
+          osPermissionGranted: true,
+        );
+        final isolatedContainer = createTestContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(storage),
+            tbAppPreferencesProvider.overrideWithValue(prefs),
+            tbHttpClientAdapterProvider.overrideWithValue(adapter),
+            alarmNotificationGatewayProvider.overrideWithValue(alarmGateway),
+            wsChannelFactoryProvider.overrideWithValue((_) {
+              final ch = FakeWebSocketChannel();
+              wsChannels.add(ch);
+              return ch;
+            }),
+          ],
+        );
+        addTearDown(isolatedContainer.dispose);
+
+        await isolatedContainer.read(authProvider.future);
+        await isolatedContainer
+            .read(authProvider.notifier)
+            .completeOAuth2(
+              accessToken: _jwtFor(),
+              refreshToken: 'refresh-to-wipe',
+            );
+        final genBefore = isolatedContainer
+            .read(serverConfigProvider)
+            .sessionGeneration;
+        final repoBefore = isolatedContainer.read(telemetryRepositoryProvider);
+
+        final alarm = TbAlarmInfo(
+          id: 'alarm-inval',
+          type: 'Flood',
+          originator: const EntityId(entityType: EntityType.device, id: 'dev-1'),
+          severity: AlarmSeverity.critical,
+          status: 'ACTIVE_UNACK',
+          acknowledged: false,
+          cleared: false,
+          startTs: 1000,
+          createdTime: 1000,
+        );
+        isolatedContainer.read(alarmMutationOverlayProvider.notifier).put(alarm);
+        isolatedContainer
+            .read(tbNetworkLogProvider.notifier)
+            .record(
+              TbNetworkLogEntry(
+                id: 'log-inval',
+                timestamp: DateTime.now(),
+                method: 'GET',
+                url: 'https://demo.tb.io/api/devices',
+              ),
+            );
+        await alarmGateway.showAlarmNotification(alarm);
+
+        await isolatedContainer
+            .read(authProvider.notifier)
+            .handleSessionInvalidated();
+
+        expect(
+          isolatedContainer.read(authProvider).valueOrNull,
+          isA<AuthUnauthenticated>(),
+        );
+        expect(
+          isolatedContainer.read(serverConfigProvider).sessionGeneration,
+          greaterThan(genBefore),
+        );
+        expect(await storage.read(TbStorageKeys.accessToken), isNull);
+        expect(await storage.read(TbStorageKeys.refreshToken), isNull);
+        expect(isolatedContainer.read(alarmMutationOverlayProvider), isEmpty);
+        expect(isolatedContainer.read(tbNetworkLogProvider), isEmpty);
+        expect(alarmGateway.activeNotificationIds, isEmpty);
+        expect(
+          identical(
+            isolatedContainer.read(telemetryRepositoryProvider),
+            repoBefore,
+          ),
+          isFalse,
         );
       },
     );

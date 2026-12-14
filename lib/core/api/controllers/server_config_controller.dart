@@ -287,6 +287,16 @@ class ServerConfigController extends Notifier<ServerConfigState> {
     }
   }
 
+  /// Syncs [ServerConfigState.sessionGeneration] with [TbApiClient.sessionGeneration]
+  /// (bumping if needed) so all session-scoped repositories and providers rebuild.
+  void bumpSessionGeneration([int? generation]) {
+    final target = generation ?? ref.read(tbApiClientProvider).sessionGeneration;
+    final next = target > state.sessionGeneration
+        ? target
+        : state.sessionGeneration + 1;
+    state = state.copyWith(sessionGeneration: next, clearServerVersion: true);
+  }
+
   /// Atomically switches target host URL, clearing tokens, WS, and cached host state.
   Future<void> switchServerUrl(String newUrl) async {
     final normalized = _normalize(newUrl);
@@ -298,7 +308,7 @@ class ServerConfigController extends Notifier<ServerConfigState> {
     final newGen = client.resetSessionScope('Server URL switched');
     client.switchBaseUrl(normalized);
     await ws.resetSession();
-    await storage.deleteAll();
+    await storage.clearAuthCredentials();
     await prefs.setServerBaseUrl(normalized);
     await prefs.setSessionMode(SessionMode.live);
 
@@ -330,7 +340,7 @@ class ServerConfigController extends Notifier<ServerConfigState> {
     final gen = client.resetSessionScope('SessionMode changed to ${mode.name}');
     await ws.resetSession();
     if (mode == SessionMode.demo) {
-      await storage.deleteAll();
+      await storage.clearAuthCredentials();
     }
     await prefs.setSessionMode(mode);
 

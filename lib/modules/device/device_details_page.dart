@@ -327,6 +327,30 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final deviceAsync = ref.watch(deviceDetailsProvider(widget.deviceId));
+    // Kick off latest telemetry and attributes immediately in parallel with
+    // `getDeviceInfo` so the Telemetry tab does not sit idle for an extra RTT.
+    final entityId = _entityId;
+    ref.watch(entityLatestTelemetryProvider(entityId));
+    ref.watch(
+      entityAttributesProvider((
+        id: entityId,
+        scope: TbAttributeScope.serverScope,
+      )),
+    );
+    if (_section == _DeviceSection.telemetry) {
+      ref.watch(
+        entityAttributesProvider((
+          id: entityId,
+          scope: TbAttributeScope.sharedScope,
+        )),
+      );
+      ref.watch(
+        entityAttributesProvider((
+          id: entityId,
+          scope: TbAttributeScope.clientScope,
+        )),
+      );
+    }
     final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
     final scheme = Theme.of(context).colorScheme;
     final currentDevice = deviceAsync.valueOrNull;

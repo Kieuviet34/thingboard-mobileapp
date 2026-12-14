@@ -1,8 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/dashboard_repository.dart';
+import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/core/models/dashboard_models.dart';
+import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 
@@ -352,6 +358,346 @@ void main() {
         expect(flagWatch.overallTone, SensorReadingTone.watch);
       },
     );
+
+    test(
+      'normalizes meter readings against install_height_cm and threshold_rate without 100x mismatch',
+      () {
+        const now = 1731840000000;
+        // 200 cm * 80% = 160 cm (1.6 m) danger; 1.6 * 75% = 1.2 m watch.
+        final criticalMeter = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'waterLevel': TbTsPoint(
+              ts: now,
+              rawValue: '1.8 m',
+              numericValue: 1.8,
+            ),
+          },
+          attributes: const {'install_height_cm': 200, 'threshold_pct': 80},
+        );
+        expect(criticalMeter.waterLevel, isNotNull);
+        expect(criticalMeter.waterLevel!.unit, 'm');
+        expect(criticalMeter.waterLevel!.dangerThreshold, closeTo(1.6, 0.001));
+        expect(criticalMeter.waterLevel!.watchThreshold, closeTo(1.2, 0.001));
+        expect(criticalMeter.waterLevel!.tone, SensorReadingTone.critical);
+
+        // Meter rise rate (1.2 m/h == 2.0 cm/min) against threshold_rate 1.5 cm/min.
+        final riseMeter = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'waterLevel': TbTsPoint(
+              ts: now,
+              rawValue: '0.5 m',
+              numericValue: 0.5,
+            ),
+            'risingRate': TbTsPoint(
+              ts: now,
+              rawValue: '1.2 m/h',
+              numericValue: 1.2,
+            ),
+          },
+          attributes: const {
+            'install_height_cm': 200,
+            'threshold_pct': 80,
+            'threshold_rate': 1.5,
+          },
+        );
+        expect(riseMeter.waterLevel!.tone, SensorReadingTone.critical);
+      },
+    );
+
+    test(
+      'computes identical positive and negative history rise rates for ASC and DESC timestamps',
+      () {
+        const t0 = 1731840000000;
+        const t1 = t0 + 3600000;
+
+        final ascRising = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'water_level_cm': TbTsPoint(ts: t1, rawValue: 60, numericValue: 60),
+          },
+          history: const {
+            'water_level_cm': [
+              TbTsPoint(ts: t0, rawValue: 40, numericValue: 40),
+              TbTsPoint(ts: t1, rawValue: 60, numericValue: 60),
+            ],
+          },
+        );
+        final descRising = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'water_level_cm': TbTsPoint(ts: t1, rawValue: 60, numericValue: 60),
+          },
+          history: const {
+            'water_level_cm': [
+              TbTsPoint(ts: t1, rawValue: 60, numericValue: 60),
+              TbTsPoint(ts: t0, rawValue: 40, numericValue: 40),
+            ],
+          },
+        );
+        expect(ascRising.waterLevel!.rateOfRisePerHour, closeTo(20.0, 0.001));
+        expect(
+          descRising.waterLevel!.rateOfRisePerHour,
+          closeTo(ascRising.waterLevel!.rateOfRisePerHour!, 0.001),
+        );
+
+        final descFalling = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'water_level_cm': TbTsPoint(ts: t1, rawValue: 40, numericValue: 40),
+          },
+          history: const {
+            'water_level_cm': [
+              TbTsPoint(ts: t1, rawValue: 40, numericValue: 40),
+              TbTsPoint(ts: t0, rawValue: 60, numericValue: 60),
+            ],
+          },
+        );
+        expect(
+          descFalling.waterLevel!.rateOfRisePerHour,
+          closeTo(-20.0, 0.001),
+        );
+      },
+    );
+
+    test(
+      'applies unified default rise-rate thresholds regardless of permin key naming',
+      () {
+        const now = 1731840000000;
+        const baseAttrs = {'install_height_cm': 200, 'threshold_pct': 90};
+
+        SensorReadingTone toneFor({
+          required String rateKey,
+          required double rateVal,
+        }) {
+          final snap = SensorTelemetryInterpreter.interpret(
+            latest: {
+              'water_level_cm': const TbTsPoint(
+                ts: now,
+                rawValue: 10,
+                numericValue: 10,
+              ),
+              rateKey: TbTsPoint(
+                ts: now,
+                rawValue: rateVal,
+                numericValue: rateVal,
+              ),
+            },
+            attributes: baseAttrs,
+          );
+          return snap.waterLevel!.tone;
+        }
+
+        // Equivalent physical rates: 0.3 cm/min == 18 cm/h -> normal
+        expect(
+          toneFor(rateKey: 'rate_of_rise_cm_per_min', rateVal: 0.3),
+          SensorReadingTone.normal,
+        );
+        expect(
+          toneFor(rateKey: 'risingRate', rateVal: 18.0),
+          SensorReadingTone.normal,
+        );
+
+        // Equivalent physical rates: 1.0 cm/min == 60 cm/h -> watch
+        expect(
+          toneFor(rateKey: 'rate_of_rise_cm_per_min', rateVal: 1.0),
+          SensorReadingTone.watch,
+        );
+        expect(
+          toneFor(rateKey: 'risingRate', rateVal: 60.0),
+          SensorReadingTone.watch,
+        );
+
+        // Equivalent physical rates: 2.0 cm/min == 120 cm/h -> critical
+        expect(
+          toneFor(rateKey: 'rate_of_rise_cm_per_min', rateVal: 2.0),
+          SensorReadingTone.critical,
+        );
+        expect(
+          toneFor(rateKey: 'risingRate', rateVal: 120.0),
+          SensorReadingTone.critical,
+        );
+      },
+    );
+
+    test(
+      'reports dead battery (< 1800 mV) as 0% critical, csq 99 as offline, and grades LoRa SNR in dB',
+      () {
+        const now = 1731840000000;
+
+        // Dead battery 1500 mV -> 0% / critical (not clamped to 100%)
+        final deadBatt = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'battery_mv': TbTsPoint(ts: now, rawValue: 1500, numericValue: 1500),
+          },
+        );
+        expect(deadBatt.battery, isNotNull);
+        expect(deadBatt.battery!.percent, 0);
+        expect(deadBatt.battery!.tone, SensorReadingTone.critical);
+
+        // 3GPP csq == 99 -> unknown/offline (not Good)
+        final csq99 = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'csq': TbTsPoint(ts: now, rawValue: 99, numericValue: 99),
+          },
+        );
+        expect(csq99.signal, isNotNull);
+        expect(csq99.signal!.tone, SensorReadingTone.offline);
+        expect(csq99.signal!.qualityLabel, 'Offline');
+
+        // LoRa SNR: +10 dB grades Good, -5 dB grades Weak, both display dB (not dBm)
+        final goodSnr = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'snr': TbTsPoint(ts: now, rawValue: 10, numericValue: 10),
+          },
+        );
+        final poorSnr = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'snr': TbTsPoint(ts: now, rawValue: -5, numericValue: -5),
+          },
+        );
+        expect(goodSnr.signal!.tone, SensorReadingTone.normal);
+        expect(goodSnr.signal!.unit, 'dB');
+        expect(
+          goodSnr.kpiItems.firstWhere((k) => k.key == 'snr').subtitle,
+          '10 dB',
+        );
+        expect(poorSnr.signal!.tone, SensorReadingTone.critical);
+        expect(poorSnr.signal!.unit, 'dB');
+        expect(
+          poorSnr.kpiItems.firstWhere((k) => k.key == 'snr').subtitle,
+          '-5 dB',
+        );
+      },
+    );
+
+    test(
+      'preserves small decimal precision (0.04 m / 1.04 m), converts Fahrenheit before thresholds, and overrides stale mode attributes with live telemetry',
+      () {
+        const now = 1731840000000;
+
+        final smallMeter = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'waterLevel': TbTsPoint(
+              ts: now,
+              rawValue: '0.04 m',
+              numericValue: 0.04,
+            ),
+          },
+        );
+        expect(smallMeter.waterLevel!.formattedLevel, '0.04 m');
+
+        final meterOneZeroFour = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'waterLevel': TbTsPoint(
+              ts: now,
+              rawValue: '1.04 m',
+              numericValue: 1.04,
+            ),
+          },
+        );
+        expect(meterOneZeroFour.waterLevel!.formattedLevel, '1.04 m');
+
+        // 72 °F (~22.2 °C) must be normal, not critical
+        final roomF = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'temperature': TbTsPoint(
+              ts: now,
+              rawValue: '72 °F',
+              numericValue: 72,
+            ),
+          },
+        );
+        expect(
+          roomF.kpiItems.firstWhere((k) => k.key == 'temperature').tone,
+          SensorReadingTone.normal,
+        );
+
+        // Stale attribute report_type='event' is overridden by live report_type='periodic'
+        final clearedMode = SensorTelemetryInterpreter.interpret(
+          latest: const {
+            'water_level_cm': TbTsPoint(ts: now, rawValue: 10, numericValue: 10),
+            'report_type': TbTsPoint(ts: now, rawValue: 'periodic'),
+          },
+          attributes: const {
+            'install_height_cm': 200,
+            'threshold_pct': 90,
+            'report_type': 'event',
+            'state': 'critical',
+          },
+        );
+        expect(clearedMode.waterLevel!.tone, SensorReadingTone.normal);
+        expect(clearedMode.overallTone, SensorReadingTone.normal);
+      },
+    );
+
+    test(
+      'dashboardMapPinsProvider maps ypos->latitude and xpos->longitude matching SensorTelemetryInterpreter',
+      () async {
+        final dashboard = TbDashboard(
+          info: const TbDashboardInfo(
+            id: 'dash-map-1',
+            title: 'Flood Map',
+            createdTime: 1000,
+          ),
+          configuration: const {
+            'widgets': {
+              'w1': {
+                'typeFullFqn': 'system.maps.openstreet_map',
+                'config': {
+                  'datasources': [
+                    {'entityAliasId': 'alias-1'},
+                  ],
+                },
+              },
+            },
+            'entityAliases': {
+              'alias-1': {
+                'filter': {
+                  'type': 'singleEntity',
+                  'singleEntity': {'entityType': 'DEVICE', 'id': 'dev-xy'},
+                },
+              },
+            },
+          },
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            serverConfigProvider.overrideWith(_DemoServerConfigController.new),
+            dashboardRepositoryProvider.overrideWithValue(
+              _StubDashboardRepo(dashboard),
+            ),
+            telemetryRepositoryProvider.overrideWithValue(
+              _StubTelemetryRepo(
+                latest: const {
+                  'xpos': TbTsPoint(ts: 2000, rawValue: 105.85, numericValue: 105.85),
+                  'ypos': TbTsPoint(ts: 2000, rawValue: 21.03, numericValue: 21.03),
+                },
+                serverAttrs: const [
+                  TbAttributeEntry(
+                    key: 'xpos',
+                    value: 100.0,
+                    lastUpdateTs: 1000,
+                    scope: TbAttributeScope.serverScope,
+                  ),
+                  TbAttributeEntry(
+                    key: 'ypos',
+                    value: 10.0,
+                    lastUpdateTs: 1000,
+                    scope: TbAttributeScope.serverScope,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final pins = await container.read(
+          dashboardMapPinsProvider('dash-map-1').future,
+        );
+        expect(pins, hasLength(1));
+        expect(pins.single.geoPoint.latitude, closeTo(21.03, 0.0001));
+        expect(pins.single.geoPoint.longitude, closeTo(105.85, 0.0001));
+      },
+    );
   });
 
   group('SensorMapController (Demo mode)', () {
@@ -402,4 +748,36 @@ void main() {
       },
     );
   });
+}
+
+class _StubDashboardRepo extends Fake implements DashboardRepository {
+  _StubDashboardRepo(this._dashboard);
+
+  final TbDashboard _dashboard;
+
+  @override
+  Future<TbDashboard> getDashboardById(String dashboardId) async => _dashboard;
+}
+
+class _StubTelemetryRepo extends Fake implements TelemetryRepository {
+  _StubTelemetryRepo({
+    required this.latest,
+    this.serverAttrs = const [],
+  });
+
+  final Map<String, TbTsPoint> latest;
+  final List<TbAttributeEntry> serverAttrs;
+
+  @override
+  Future<Map<String, TbTsPoint>> getLatestTimeseries(
+    EntityId entityId, {
+    List<String>? keys,
+  }) async => latest;
+
+  @override
+  Future<List<TbAttributeEntry>> getAttributes(
+    EntityId entityId,
+    TbAttributeScope scope, {
+    List<String>? keys,
+  }) async => scope == TbAttributeScope.serverScope ? serverAttrs : const [];
 }

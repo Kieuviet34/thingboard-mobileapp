@@ -31,8 +31,9 @@ class TbApiClient {
       dio: _dio,
       onSessionInvalidated: onSessionInvalidated,
     );
-    _dio.interceptors.add(TbAuthInterceptor(coordinator: _coordinator));
+    // Log interceptor runs before auth so auth-rejected errors still clean up.
     _dio.interceptors.add(TbNetworkLogInterceptor());
+    _dio.interceptors.add(TbAuthInterceptor(coordinator: _coordinator));
   }
 
   late final Dio _dio;

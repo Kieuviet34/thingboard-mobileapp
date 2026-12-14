@@ -34,6 +34,7 @@ final class RestAlarmRepository implements AlarmRepository {
   RestAlarmRepository({required TbApiClient client}) : _client = client;
 
   final TbApiClient _client;
+  bool _v2AlarmsUnsupported = false;
 
   @override
   Future<PageData<TbAlarmInfo>> getAlarms(
@@ -60,63 +61,66 @@ final class RestAlarmRepository implements AlarmRepository {
       if (filter.endTime != null) 'endTime': filter.endTime,
     };
 
-    try {
-      final response = await _client.get<Map<String, dynamic>>(
-        path,
-        queryParameters: params,
-        cancelToken: cancelToken,
-      );
-      return PageData<TbAlarmInfo>.fromJson(
-        response.data ?? const <String, dynamic>{},
-        TbAlarmInfo.fromJson,
-      );
-    } on TbFailure catch (e) {
-      if (e.type != TbFailureType.notFound) rethrow;
-
-      final v1Path = originator != null
-          ? '/api/alarm/${originator.entityType.wireValue}/${originator.id}'
-          : '/api/alarms';
-      final v1Params = <String, dynamic>{
-        ...query.toQueryParameters(),
-        'fetchOriginator': true,
-        if (filter.textSearch != null && filter.textSearch!.trim().isNotEmpty)
-          'textSearch': filter.textSearch!.trim(),
-        if (filter.statusList.length == 1)
-          'searchStatus': filter.statusList.first.wireValue,
-        if (filter.assigneeId != null) 'assigneeId': filter.assigneeId,
-        if (filter.startTime != null) 'startTime': filter.startTime,
-        if (filter.endTime != null) 'endTime': filter.endTime,
-      };
-
-      final fallbackResp = await _client.get<Map<String, dynamic>>(
-        v1Path,
-        queryParameters: v1Params,
-        cancelToken: cancelToken,
-      );
-      final rawPage = PageData<TbAlarmInfo>.fromJson(
-        fallbackResp.data ?? const <String, dynamic>{},
-        TbAlarmInfo.fromJson,
-      );
-      if (filter.severityList.isEmpty && filter.statusList.length <= 1) {
-        return rawPage;
+    if (!_v2AlarmsUnsupported) {
+      try {
+        final response = await _client.get<Map<String, dynamic>>(
+          path,
+          queryParameters: params,
+          cancelToken: cancelToken,
+        );
+        return PageData<TbAlarmInfo>.fromJson(
+          response.data ?? const <String, dynamic>{},
+          TbAlarmInfo.fromJson,
+        );
+      } on TbFailure catch (e) {
+        if (e.type != TbFailureType.notFound) rethrow;
+        _v2AlarmsUnsupported = true;
       }
-      final filteredData = rawPage.data
-          .where((a) {
-            if (filter.severityList.isNotEmpty &&
-                !filter.severityList.contains(a.severity)) {
-              return false;
-            }
-            if (!filter.matchesStatus(a)) return false;
-            return true;
-          })
-          .toList(growable: false);
-      return PageData<TbAlarmInfo>(
-        data: filteredData,
-        totalPages: rawPage.totalPages,
-        totalElements: filteredData.length,
-        hasNext: rawPage.hasNext,
-      );
     }
+
+    final v1Path = originator != null
+        ? '/api/alarm/${originator.entityType.wireValue}/${originator.id}'
+        : '/api/alarms';
+    final v1Params = <String, dynamic>{
+      ...query.toQueryParameters(),
+      'fetchOriginator': true,
+      if (filter.textSearch != null && filter.textSearch!.trim().isNotEmpty)
+        'textSearch': filter.textSearch!.trim(),
+      if (filter.statusList.length == 1)
+        'searchStatus': filter.statusList.first.wireValue,
+      if (filter.assigneeId != null) 'assigneeId': filter.assigneeId,
+      if (filter.startTime != null) 'startTime': filter.startTime,
+      if (filter.endTime != null) 'endTime': filter.endTime,
+    };
+
+    final fallbackResp = await _client.get<Map<String, dynamic>>(
+      v1Path,
+      queryParameters: v1Params,
+      cancelToken: cancelToken,
+    );
+    final rawPage = PageData<TbAlarmInfo>.fromJson(
+      fallbackResp.data ?? const <String, dynamic>{},
+      TbAlarmInfo.fromJson,
+    );
+    if (filter.severityList.isEmpty && filter.statusList.length <= 1) {
+      return rawPage;
+    }
+    final filteredData = rawPage.data
+        .where((a) {
+          if (filter.severityList.isNotEmpty &&
+              !filter.severityList.contains(a.severity)) {
+            return false;
+          }
+          if (!filter.matchesStatus(a)) return false;
+          return true;
+        })
+        .toList(growable: false);
+    return PageData<TbAlarmInfo>(
+      data: filteredData,
+      totalPages: rawPage.totalPages,
+      totalElements: filteredData.length,
+      hasNext: rawPage.hasNext,
+    );
   }
 
   @override

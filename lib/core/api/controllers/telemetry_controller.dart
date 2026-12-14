@@ -84,7 +84,7 @@ class TelemetryHistoryNotifier
     return _fetchPlanned(
       TbTsHistoryQuery(
         entityId: arg,
-        keys: const [],
+        keys: const <String>[],
         startTs: startTs,
         endTs: now,
         intervalMs: plan.intervalMs,
@@ -111,10 +111,13 @@ class TelemetryHistoryNotifier
         first.values.any((points) => points.length >= query.limit);
     if (!truncated) return first;
     final averaged = HistoryPlan.averaged(query.startTs, query.endTs);
+    final retryKeys = query.keys.isNotEmpty
+        ? query.keys
+        : first.keys.toList(growable: false);
     return _fetch(
       TbTsHistoryQuery(
         entityId: query.entityId,
-        keys: query.keys,
+        keys: retryKeys,
         startTs: query.startTs,
         endTs: query.endTs,
         intervalMs: averaged.intervalMs,

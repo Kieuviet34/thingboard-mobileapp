@@ -220,9 +220,9 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     'y_pos',
   };
 
-  /// Attributes requested across `SERVER_ATTRIBUTE`, `SHARED_ATTRIBUTE`, and
-  /// `CLIENT_ATTRIBUTE` (excludes `active`, which lives strictly in `SERVER_ATTRIBUTE`).
-  static const List<String> _sharedAndClientAttributeKeys = [
+  /// Location & threshold attributes stored in `SERVER_ATTRIBUTE` (plus `active`).
+  static const List<String> _serverAttributeKeys = [
+    'active',
     'latitude',
     'longitude',
     'lat',
@@ -240,18 +240,51 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     'watchThreshold',
     'dangerThreshold',
     'install_height_cm',
-    'active_install_height_cm',
     'threshold_pct',
-    'active_threshold_pct',
     'threshold_rate',
-    'active_threshold_rate',
+    'firmwareVersion',
+  ];
+
+  /// Desired configuration & threshold keys stored in `SHARED_ATTRIBUTE`.
+  static const List<String> _sharedAttributeKeys = [
+    'latitude',
+    'longitude',
+    'address',
+    'province',
+    'region',
+    'watchThreshold',
+    'dangerThreshold',
+    'install_height_cm',
+    'threshold_pct',
+    'threshold_rate',
     'watch_enter_pct_of_threshold',
-    'active_watch_enter_pct_of_threshold',
     'watch_exit_pct_of_threshold',
-    'active_watch_exit_pct_of_threshold',
     'watch_enter_pct_threshold_rate',
-    'active_watch_enter_pct_threshold_rate',
     'watch_rise_enter_pct',
+  ];
+
+  /// Device-reported GPS, region, firmware, and `active_*` config keys in `CLIENT_ATTRIBUTE`.
+  static const List<String> _clientAttributeKeys = [
+    'latitude',
+    'longitude',
+    'lat',
+    'lon',
+    'lng',
+    'xPos',
+    'yPos',
+    'address',
+    'location',
+    'province',
+    'city',
+    'region',
+    'area',
+    'zone',
+    'active_install_height_cm',
+    'active_threshold_pct',
+    'active_threshold_rate',
+    'active_watch_enter_pct_of_threshold',
+    'active_watch_exit_pct_of_threshold',
+    'active_watch_enter_pct_threshold_rate',
     'active_watch_rise_enter_pct',
     'firmwareVersion',
   ];
@@ -327,6 +360,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     final isLiveMode = sessionScope.$1 == SessionMode.live;
     final deviceRepo = ref.watch(deviceRepositoryProvider);
     final telemetryRepo = ref.watch(telemetryRepositoryProvider);
+    final alarmRepo = ref.watch(alarmRepositoryProvider);
 
     ref.listen<Map<String, TbAlarmInfo>>(alarmMutationOverlayProvider, (
       _,
@@ -358,39 +392,61 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       }
     });
 
-    List<TbAlarmInfo> activeAlarms = const [];
-    try {
-      final alarmsState = await ref.read(
-        alarmsListProvider(const TbAlarmFilter()).future,
-      );
-      final overlay = ref.read(alarmMutationOverlayProvider);
-      activeAlarms = [
-        for (final a in alarmsState.items)
-          if (overlay[a.id] case final m?)
-            if (m.isActive)
-              a.copyWith(
-                acknowledged: a.acknowledged || m.acknowledged,
-                cleared: a.cleared || m.cleared,
-              )
-            else
-              ...const <TbAlarmInfo>[]
-          else if (a.isActive)
-            a,
-      ];
-    } catch (_) {}
-
-    _recordsById.clear();
-    _activeAlarmsById
-      ..clear()
-      ..addEntries(activeAlarms.map((a) => MapEntry(a.id, a)));
-
-    if (deviceRepo is RestDeviceRepository) {
-      final client = ref.watch(tbApiClientProvider);
+    final alarmsFuture = () async {
       try {
-        final records = await _fetchViaEntitiesQuery(
-          client: client,
+        final page = await alarmRepo.getAlarms(
+          const PageQuery(page: 0, pageSize: 100),
+          const TbAlarmFilter(),
           cancelToken: cancelToken,
         );
+        final overlay = ref.read(alarmMutationOverlayProvider);
+        return <TbAlarmInfo>[
+          for (final a in page.data)
+            if (overlay[a.id] case final m?)
+              if (m.isActive)
+                a.copyWith(
+                  acknowledged: a.acknowledged || m.acknowledged,
+                  cleared: a.cleared || m.cleared,
+                )
+              else
+                ...const <TbAlarmInfo>[]
+            else if (a.isActive)
+              a,
+        ];
+      } catch (_) {
+        return const <TbAlarmInfo>[];
+      }
+    }();
+
+    List<_LiveSensorRecord>? records;
+    if (deviceRepo is RestDeviceRepository) {
+      final client = ref.watch(tbApiClientProvider);
+      final entitiesFuture = () async {
+        try {
+          return await _fetchViaEntitiesQuery(
+            client: client,
+            cancelToken: cancelToken,
+          );
+        } on TbFailure catch (e) {
+          if (e.isCancelled) rethrow;
+          // Fall through to standard repository fetch if entitiesQuery is unavailable.
+          return null;
+        }
+      }();
+
+      final results = await Future.wait<Object?>([
+        alarmsFuture,
+        entitiesFuture,
+      ]);
+      final activeAlarms = results[0]! as List<TbAlarmInfo>;
+      records = results[1] as List<_LiveSensorRecord>?;
+
+      _recordsById.clear();
+      _activeAlarmsById
+        ..clear()
+        ..addEntries(activeAlarms.map((a) => MapEntry(a.id, a)));
+
+      if (records != null) {
         for (final r in records) {
           _recordsById[r.device.id] = r;
         }
@@ -398,23 +454,37 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
           _startLiveWebSocketSubscriptions(gen);
         }
         return _composeSnapshot(isLiveStreaming: false);
-      } on TbFailure catch (e) {
-        if (e.isCancelled) rethrow;
-        // Fall through to standard repository fetch if entitiesQuery is unavailable.
       }
+
+      final fallbackRecords = await _fetchViaRepositories(
+        deviceRepo: deviceRepo,
+        telemetryRepo: telemetryRepo,
+        cancelToken: cancelToken,
+      );
+      for (final r in fallbackRecords) {
+        _recordsById[r.device.id] = r;
+      }
+      if (isLiveMode && gen == _buildGen) {
+        _startLiveWebSocketSubscriptions(gen);
+      }
+      return _composeSnapshot(isLiveStreaming: false);
     }
 
-    final records = await _fetchViaRepositories(
+    final repoFuture = _fetchViaRepositories(
       deviceRepo: deviceRepo,
       telemetryRepo: telemetryRepo,
       cancelToken: cancelToken,
     );
+    final results = await Future.wait<Object>([alarmsFuture, repoFuture]);
+    final activeAlarms = results[0] as List<TbAlarmInfo>;
+    records = results[1] as List<_LiveSensorRecord>;
+
+    _recordsById.clear();
+    _activeAlarmsById
+      ..clear()
+      ..addEntries(activeAlarms.map((a) => MapEntry(a.id, a)));
     for (final r in records) {
       _recordsById[r.device.id] = r;
-    }
-
-    if (isLiveMode && deviceRepo is RestDeviceRepository && gen == _buildGen) {
-      _startLiveWebSocketSubscriptions(gen);
     }
 
     return _composeSnapshot(isLiveStreaming: false);
@@ -476,12 +546,11 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
 
   static List<Map<String, dynamic>> _buildLatestValueKeySpecs() {
     return <Map<String, dynamic>>[
-      {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
-      for (final k in _sharedAndClientAttributeKeys)
+      for (final k in _serverAttributeKeys)
         {'type': 'SERVER_ATTRIBUTE', 'key': k},
-      for (final k in _sharedAndClientAttributeKeys)
+      for (final k in _sharedAttributeKeys)
         {'type': 'SHARED_ATTRIBUTE', 'key': k},
-      for (final k in _sharedAndClientAttributeKeys)
+      for (final k in _clientAttributeKeys)
         {'type': 'CLIENT_ATTRIBUTE', 'key': k},
       for (final k in _liveTimeseriesKeys) {'type': 'TIME_SERIES', 'key': k},
     ];
@@ -790,34 +859,35 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       cancelToken: cancelToken,
     );
 
-    final records = <_LiveSensorRecord>[];
-    for (final device in page.data) {
+    Future<_LiveSensorRecord> fetchDeviceRecord(TbDeviceInfo device) async {
       final entityId = EntityId(entityType: EntityType.device, id: device.id);
-      List<TbAttributeEntry> serverAttrs = const [];
-      List<TbAttributeEntry> sharedAttrs = const [];
-      List<TbAttributeEntry> clientAttrs = const [];
-      Map<String, TbTsPoint> latestTs = const {};
-      try {
-        serverAttrs = await telemetryRepo.getAttributes(
-          entityId,
-          TbAttributeScope.serverScope,
-        );
-      } catch (_) {}
-      try {
-        sharedAttrs = await telemetryRepo.getAttributes(
-          entityId,
-          TbAttributeScope.sharedScope,
-        );
-      } catch (_) {}
-      try {
-        clientAttrs = await telemetryRepo.getAttributes(
-          entityId,
-          TbAttributeScope.clientScope,
-        );
-      } catch (_) {}
-      try {
-        latestTs = await telemetryRepo.getLatestTimeseries(entityId);
-      } catch (_) {}
+      Future<List<TbAttributeEntry>> safeAttrs(TbAttributeScope scope) async {
+        try {
+          return await telemetryRepo.getAttributes(entityId, scope);
+        } catch (_) {
+          return const <TbAttributeEntry>[];
+        }
+      }
+
+      Future<Map<String, TbTsPoint>> safeLatest() async {
+        try {
+          return await telemetryRepo.getLatestTimeseries(entityId);
+        } catch (_) {
+          return const <String, TbTsPoint>{};
+        }
+      }
+
+      final results = await Future.wait<Object>([
+        safeAttrs(TbAttributeScope.serverScope),
+        safeAttrs(TbAttributeScope.sharedScope),
+        safeAttrs(TbAttributeScope.clientScope),
+        safeLatest(),
+      ]);
+
+      final serverAttrs = results[0] as List<TbAttributeEntry>;
+      final sharedAttrs = results[1] as List<TbAttributeEntry>;
+      final clientAttrs = results[2] as List<TbAttributeEntry>;
+      var latestTs = results[3] as Map<String, TbTsPoint>;
 
       final attrMap = <String, _TimestampedValue>{
         for (final a in [...clientAttrs, ...sharedAttrs, ...serverAttrs])
@@ -831,13 +901,25 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
         };
       }
 
-      records.add(
-        _LiveSensorRecord(
-          device: device,
-          attributes: attrMap,
-          latestTs: latestTs,
-        ),
+      return _LiveSensorRecord(
+        device: device,
+        attributes: attrMap,
+        latestTs: latestTs,
       );
+    }
+
+    const batchSize = 6;
+    final devices = page.data;
+    final records = <_LiveSensorRecord>[];
+    for (var i = 0; i < devices.length; i += batchSize) {
+      if (cancelToken.isCancelled) break;
+      final end = (i + batchSize > devices.length)
+          ? devices.length
+          : i + batchSize;
+      final batch = await Future.wait(
+        devices.sublist(i, end).map(fetchDeviceRecord),
+      );
+      records.addAll(batch);
     }
     return records;
   }

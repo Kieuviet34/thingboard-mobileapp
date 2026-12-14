@@ -245,6 +245,8 @@ void main() {
         expect(history['temperature']?.single.numericValue, 23.4);
 
         // Empty keys -> discovers /keys/timeseries first so neither PE 4.4 nor 3.3 throws 400 missing keys.
+        // Because the previous call already observed 404 on /values/timeseries/history,
+        // the repository skips re-probing /history and sends discovered keys straight to /values/timeseries.
         adapter.on(
           'GET',
           '/api/plugins/telemetry/DEVICE/dev-1/keys/timeseries',
@@ -252,12 +254,15 @@ void main() {
         );
         adapter.enqueue(
           'GET',
-          '/api/plugins/telemetry/DEVICE/dev-1/values/timeseries/history',
+          '/api/plugins/telemetry/DEVICE/dev-1/values/timeseries',
           (opts) {
             expect(opts.queryParameters['keys'], 'temperature,humidity');
+            expect(opts.queryParameters['useStrictDataTypes'], true);
             return MockDioAdapter.jsonResponse({
-              'status': 404,
-            }, statusCode: 404);
+              'temperature': [
+                {'ts': 1500, 'value': 23.4},
+              ],
+            });
           },
         );
         final discoveredHistory = await repo.getTimeseriesHistory(
@@ -270,7 +275,8 @@ void main() {
         );
         expect(discoveredHistory['temperature']?.single.numericValue, 23.4);
 
-        // 400 BAD_REQUEST_PARAMS must NOT fall back.
+        // 400 BAD_REQUEST_PARAMS on a server that supports /history must NOT fall back.
+        final pe44Repo = RestTelemetryRepository(client: client);
         adapter.enqueue(
           'GET',
           '/api/plugins/telemetry/DEVICE/dev-1/values/timeseries/history',
@@ -282,7 +288,7 @@ void main() {
         );
 
         await expectLater(
-          repo.getTimeseriesHistory(query),
+          pe44Repo.getTimeseriesHistory(query),
           throwsA(
             isA<TbFailure>().having(
               (f) => f.type,

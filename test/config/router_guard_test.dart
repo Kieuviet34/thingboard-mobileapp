@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/routes/router.dart';
+import 'package:thingsboard_democloud_app/core/auth/oauth/oauth_callback_page.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/models.dart';
@@ -184,12 +185,24 @@ void main() {
     );
 
     test(
-      'normalizes custom-scheme OAuth callback query onto /oauth2/callback',
+      'normalizes custom-scheme OAuth callback query onto /oauth2/callback only when pending',
       () {
         const unauth = AsyncData<AuthState>(AuthUnauthenticated());
+        final callbackUri = Uri.parse(
+          '/callback?accessToken=abc&refreshToken=def',
+        );
+
+        // Unsolicited callback without an in-app pending OAuth flow is rejected.
+        expect(
+          tbAuthRedirect(auth: unauth, uri: callbackUri),
+          AppRoutes.login,
+        );
+
+        // Pending in-app OAuth flow is normalized onto /oauth2/callback.
         final redirected = tbAuthRedirect(
           auth: unauth,
-          uri: Uri.parse('/callback?accessToken=abc&refreshToken=def'),
+          uri: callbackUri,
+          hasPendingOAuth: true,
         );
         expect(redirected, '/oauth2/callback?accessToken=abc&refreshToken=def');
       },
@@ -352,6 +365,7 @@ void main() {
 
         final router = container.read(routerProvider);
         final jwt = _testJwt();
+        container.read(pendingOAuthFlowProvider.notifier).start();
         router.go('/oauth2/callback?accessToken=$jwt&refreshToken=oauth-ref');
         await tester.pumpAndSettle();
 

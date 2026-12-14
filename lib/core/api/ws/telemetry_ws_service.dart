@@ -68,17 +68,33 @@ class TbWebSocketService {
     WebSocketChannel Function(Uri uri)? channelFactory,
     this.heartbeatInterval = const Duration(seconds: 30),
     this.baseReconnectDelay = const Duration(milliseconds: 500),
+    this.maxReconnectAttempts = 10,
+    math.Random? random,
     this.onAuthFailure,
   }) : _wsUriProvider = wsUriProvider,
        _tokenProvider = tokenProvider,
-       _channelFactory = channelFactory ?? WebSocketChannel.connect;
+       _channelFactory = channelFactory ?? WebSocketChannel.connect,
+       _random = random ?? math.Random();
 
   final Uri Function() _wsUriProvider;
   final Future<String?> Function() _tokenProvider;
   final WebSocketChannel Function(Uri uri) _channelFactory;
   final Duration heartbeatInterval;
   final Duration baseReconnectDelay;
+  final int maxReconnectAttempts;
+  final math.Random _random;
   final void Function(TbFailure failure)? onAuthFailure;
+
+  static final RegExp _legacyUpgradeStatusPattern = RegExp(r'\b(401|404)\b');
+
+  /// True only for explicit HTTP 401/404 upgrade rejections (pre-3.4 legacy
+  /// endpoint), never for transient 502/503/timeout/network failures.
+  static bool _isLegacyEndpointRejection(Object error) {
+    final text = error is WebSocketChannelException
+        ? '${error.message ?? ''} ${error.inner ?? ''}'
+        : error.toString();
+    return _legacyUpgradeStatusPattern.hasMatch(text);
+  }
 
   final _stateController = StreamController<WsConnectionState>.broadcast();
   final Map<int, _ActiveSubscription> _activeSubscriptions = {};
@@ -93,6 +109,7 @@ class TbWebSocketService {
   int _socketGeneration = 0;
   int _nextCmdId = 1;
   int _reconnectAttempt = 0;
+  bool _pendingReconnectAuth = false;
   bool _disposed = false;
   bool _manuallyPausedOrClosed = false;
   bool _useLegacyTelemetryEndpoint = false;
@@ -202,10 +219,12 @@ class TbWebSocketService {
   Future<void> handleAppLifecycleState(AppLifecycleState state) async {
     if (_disposed) return;
     if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       await disconnect(preserveSubscriptions: true);
     } else if (state == AppLifecycleState.resumed &&
-        _activeSubscriptions.isNotEmpty) {
+        _activeSubscriptions.isNotEmpty &&
+        _currentState == WsConnectionState.disconnected) {
       _manuallyPausedOrClosed = false;
       _reconnectAttempt = 0;
       await _openSocket(isReconnect: true);
@@ -268,15 +287,18 @@ class TbWebSocketService {
         _channel = channel;
         try {
           await channel.ready;
-        } catch (_) {
+        } catch (err) {
           _closeChannelQuietly(channel);
           if (_disposed ||
               _manuallyPausedOrClosed ||
               gen != _socketGeneration) {
             return;
           }
-          // Pre-3.4 ThingsBoard rejects unauthenticated `/api/ws` upgrades with 401
-          // and exposes `/api/ws/plugins/telemetry?token=<jwt>` instead.
+          if (!_isLegacyEndpointRejection(err)) {
+            rethrow;
+          }
+          // Pre-3.4 ThingsBoard rejects unauthenticated `/api/ws` upgrades with
+          // HTTP 401/404 and exposes `/api/ws/plugins/telemetry?token=<jwt>`.
           final legacyChannel = _channelFactory(
             _buildLegacyTelemetryUri(primaryUri, token),
           );
@@ -299,38 +321,48 @@ class TbWebSocketService {
         cancelOnError: false,
       );
 
-      // First frame on `/api/ws` (PE 4.4.x / 3.4+): authCmd.
-      if (!_useLegacyTelemetryEndpoint) {
+      // On `/api/ws`, send `authCmd` and wait for server ack before marking
+      // authenticated; on legacy query-token sockets, upgrade already authed.
+      _pendingReconnectAuth = isReconnect;
+      if (_useLegacyTelemetryEndpoint) {
+        _markAuthenticated(gen);
+      } else {
         _sendJson(<String, dynamic>{
           'authCmd': <String, dynamic>{'cmdId': 0, 'token': token},
         });
       }
-
-      _setState(WsConnectionState.authenticated);
-      _startHeartbeat(gen);
-      if (isReconnect && _reconnectAttempt > 0) {
-        _stabilityTimer?.cancel();
-        _stabilityTimer = Timer(const Duration(seconds: 5), () {
-          if (gen == _socketGeneration &&
-              !_disposed &&
-              _currentState == WsConnectionState.authenticated) {
-            _reconnectAttempt = 0;
-          }
-        });
-      }
-
-      // Replay active subscriptions.
-      if (_activeSubscriptions.isNotEmpty) {
-        for (final sub in _activeSubscriptions.values) {
-          final frame = _buildSubscribeFrame(sub);
-          if (frame != null) {
-            _sendJson(frame);
-          }
-        }
-      }
     } catch (error) {
       if (gen == _socketGeneration && !_disposed && !_manuallyPausedOrClosed) {
         _scheduleReconnect(gen);
+      }
+    }
+  }
+
+  void _markAuthenticated(int gen) {
+    if (gen != _socketGeneration || _disposed || _manuallyPausedOrClosed) {
+      return;
+    }
+    _setState(WsConnectionState.authenticated);
+    _startHeartbeat(gen);
+    if (_pendingReconnectAuth && _reconnectAttempt > 0) {
+      _stabilityTimer?.cancel();
+      _stabilityTimer = Timer(const Duration(seconds: 5), () {
+        if (gen == _socketGeneration &&
+            !_disposed &&
+            _currentState == WsConnectionState.authenticated) {
+          _reconnectAttempt = 0;
+        }
+      });
+    }
+    _pendingReconnectAuth = false;
+
+    // Replay active subscriptions once authenticated.
+    if (_activeSubscriptions.isNotEmpty) {
+      for (final sub in _activeSubscriptions.values) {
+        final frame = _buildSubscribeFrame(sub);
+        if (frame != null) {
+          _sendJson(frame);
+        }
       }
     }
   }
@@ -349,30 +381,44 @@ class TbWebSocketService {
     }
 
     final errorCode = (decoded['errorCode'] as num?)?.toInt() ?? 0;
-    if (errorCode == 0) {
-      _reconnectAttempt = 0;
-      _stabilityTimer?.cancel();
-      _stabilityTimer = null;
-    }
-
     final cmdId = (decoded['cmdId'] as num?)?.toInt();
-    if (cmdId == null || cmdId == 0) return;
-
-    final sub = _activeSubscriptions[cmdId];
-    if (sub == null || sub.controller.isClosed) return;
 
     if (errorCode != 0) {
       final failure = TbErrorMapper.fromWsErrorCode(
         errorCode,
         decoded['errorMsg'] as String?,
       );
-      sub.controller.addError(failure);
+      if (cmdId == null || cmdId == 0) {
+        // Auth command rejected: stop reconnect loop and notify auth layer.
+        _manuallyPausedOrClosed = true;
+        _reconnectTimer?.cancel();
+        _reconnectTimer = null;
+        unawaited(_closeSocketOnly());
+        _setState(WsConnectionState.disconnected);
+        onAuthFailure?.call(failure);
+        return;
+      }
+      final sub = _activeSubscriptions[cmdId];
+      if (sub != null && !sub.controller.isClosed) {
+        sub.controller.addError(failure);
+      }
       if (errorCode == 3) {
         onAuthFailure?.call(failure);
       }
       return;
     }
 
+    if (_currentState != WsConnectionState.authenticated) {
+      _markAuthenticated(gen);
+    }
+    if (cmdId == null || cmdId == 0) return;
+
+    _reconnectAttempt = 0;
+    _stabilityTimer?.cancel();
+    _stabilityTimer = null;
+
+    final sub = _activeSubscriptions[cmdId];
+    if (sub == null || sub.controller.isClosed) return;
     sub.controller.add(decoded);
   }
 
@@ -395,11 +441,21 @@ class TbWebSocketService {
     if (gen != _socketGeneration || _disposed || _manuallyPausedOrClosed) {
       return;
     }
+    if (_reconnectAttempt >= maxReconnectAttempts) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+      _setState(WsConnectionState.disconnected);
+      return;
+    }
     _reconnectTimer?.cancel();
     _setState(WsConnectionState.reconnecting);
     final multiplier = 1 << math.min(_reconnectAttempt, 5);
     _reconnectAttempt++;
-    final delay = baseReconnectDelay * multiplier;
+    final baseMs = (baseReconnectDelay * multiplier).inMilliseconds;
+    final jitterMs = baseMs > 0
+        ? (_random.nextDouble() * baseMs * 0.25).round()
+        : 0;
+    final delay = Duration(milliseconds: baseMs + jitterMs);
     _reconnectTimer = Timer(delay, () {
       if (!_disposed && !_manuallyPausedOrClosed) {
         unawaited(_openSocket(isReconnect: true));
@@ -437,7 +493,15 @@ class TbWebSocketService {
     }
 
     if (!removed.controller.isClosed) {
-      await removed.controller.close();
+      unawaited(removed.controller.close());
+    }
+
+    // Close idle sockets once the last subscription is gone.
+    if (_activeSubscriptions.isEmpty && !_disposed) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+      await _closeSocketOnly();
+      _setState(WsConnectionState.disconnected);
     }
   }
 

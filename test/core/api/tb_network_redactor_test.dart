@@ -1,5 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_auth_interceptor.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_network_inspector.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_network_redactor.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
+import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
+
+import '../../helpers/fake_secure_storage.dart';
+import '../../helpers/mock_dio_adapter.dart';
 
 void main() {
   const mask = TbNetworkRedactor.mask;
@@ -196,5 +206,137 @@ void main() {
       expect(headers['Cookie'], mask);
       expect(headers['Content-Type'], 'application/json');
     });
+
+    test('redacts raw Bearer JWT tokens in error text', () {
+      const jwt = 'eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJ1c2VyIn0.sig_secret';
+      final text = TbNetworkRedactor.redactText(
+        '401 Unauthorized for header X-Authorization: Bearer $jwt; retrying',
+      );
+      expect(text, isNot(contains(jwt)));
+      expect(text, contains('Bearer $mask'));
+      expect(text, contains('retrying'));
+    });
+
+    test('redacts URL #fragments while leaving fragment-free URLs intact', () {
+      final oauthUrl = TbNetworkRedactor.redactUrl(
+        'https://tb.example.com/callback#access_token=SECRET_JWT&state=abc',
+      );
+      expect(oauthUrl, isNot(contains('SECRET_JWT')));
+      expect(oauthUrl, isNot(contains('state=abc')));
+      expect(oauthUrl, endsWith('#$mask'));
+    });
+
+    test('redacts numeric JSON OTP/PIN fields in free text and bodies', () {
+      final text = TbNetworkRedactor.redactText(
+        'Validation failed for {"otp": 123456, "pin": 9876, "statusCode": 400}',
+      );
+      expect(text, isNot(contains('123456')));
+      expect(text, isNot(contains('9876')));
+      expect(text, contains('"statusCode": 400'));
+
+      final malformed =
+          TbNetworkRedactor.redactBody('{"otp": 123456, "pin": 9876 oops')
+              as String;
+      expect(malformed, isNot(contains('123456')));
+      expect(malformed, isNot(contains('9876')));
+
+      final mapBody =
+          TbNetworkRedactor.redactBody({'otp': 123456, 'pin': 9876}) as Map;
+      expect(mapBody['otp'], mask);
+      expect(mapBody['pin'], mask);
+    });
+
+    test(
+      'redacts key, backupCode, authCode, code, and privateKey without masking statusCode/errorCode',
+      () {
+        final body =
+            TbNetworkRedactor.redactBody({
+                  'key': 'k-secret',
+                  'backupCode': 'BK123456',
+                  'authCode': 'AC999',
+                  'code': '654321',
+                  'privateKey': '-----BEGIN PRIVATE KEY-----',
+                  'statusCode': 401,
+                  'errorCode': 11,
+                })
+                as Map;
+        for (final field in [
+          'key',
+          'backupCode',
+          'authCode',
+          'code',
+          'privateKey',
+        ]) {
+          expect(body[field], mask, reason: field);
+        }
+        expect(body['statusCode'], 401);
+        expect(body['errorCode'], 11);
+      },
+    );
+  });
+
+  group('TbNetworkLogInterceptor cleanup', () {
+    test(
+      'clears RequestOptions start-time entry when TbAuthInterceptor rejects a 401',
+      () async {
+        final adapter = MockDioAdapter();
+        final exp =
+            DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
+            1000;
+        final token =
+            '${base64Url.encode(utf8.encode('{"alg":"HS512"}'))}.'
+            '${base64Url.encode(utf8.encode('{"sub":"u@tb.io","exp":$exp}'))}.sig';
+        final storage = FakeSecureStorage(
+          initial: {
+            TbStorageKeys.accessToken: token,
+            TbStorageKeys.refreshToken: 'bad-refresh',
+          },
+        );
+        final client = TbApiClient(
+          baseUrl: 'https://demo.tb.io',
+          storage: storage,
+          httpClientAdapter: adapter,
+        );
+
+        final logIndex = client.dio.interceptors.indexWhere(
+          (i) => i is TbNetworkLogInterceptor,
+        );
+        final authIndex = client.dio.interceptors.indexWhere(
+          (i) => i is TbAuthInterceptor,
+        );
+        expect(logIndex, greaterThanOrEqualTo(0));
+        expect(logIndex, lessThan(authIndex));
+
+        final logInterceptor =
+            client.dio.interceptors[logIndex] as TbNetworkLogInterceptor;
+
+        adapter.enqueue(
+          'GET',
+          '/api/devices',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 401,
+            'errorCode': 11,
+            'message': 'Expired',
+          }, statusCode: 401),
+        );
+        adapter.on(
+          'POST',
+          '/api/auth/token',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 401,
+            'errorCode': 10,
+            'message': 'Refresh expired',
+          }, statusCode: 401),
+        );
+
+        await expectLater(
+          client.get<dynamic>('/api/devices'),
+          throwsA(isA<TbFailure>()),
+        );
+
+        final captured = adapter.capturedRequests.first;
+        expect(logInterceptor.startTimeFor(captured), isNull);
+      },
+    );
   });
 }

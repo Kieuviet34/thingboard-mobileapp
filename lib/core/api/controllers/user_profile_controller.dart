@@ -45,6 +45,8 @@ class UserProfileController extends AutoDisposeAsyncNotifier<TbUserProfile> {
     required String newPassword,
   }) async {
     final mode = ref.read(serverConfigProvider).mode;
+    final client = ref.read(tbApiClientProvider);
+    final gen = client.sessionGeneration;
     final auth = ref.read(authProvider.notifier);
     final pair = await ref
         .read(userProfileRepositoryProvider)
@@ -52,11 +54,28 @@ class UserProfileController extends AutoDisposeAsyncNotifier<TbUserProfile> {
           currentPassword: currentPassword,
           newPassword: newPassword,
         );
+    if (gen != client.sessionGeneration) return;
     if (mode == SessionMode.live && pair.token.isNotEmpty) {
       final storage = ref.read(tbStorageProvider);
       await storage.write(TbStorageKeys.accessToken, pair.token);
+      if (gen != client.sessionGeneration) {
+        if (await storage.read(TbStorageKeys.accessToken) == pair.token) {
+          await storage.delete(TbStorageKeys.accessToken);
+        }
+        return;
+      }
       if (pair.refreshToken != null && pair.refreshToken!.isNotEmpty) {
         await storage.write(TbStorageKeys.refreshToken, pair.refreshToken!);
+        if (gen != client.sessionGeneration) {
+          if (await storage.read(TbStorageKeys.accessToken) == pair.token) {
+            await storage.delete(TbStorageKeys.accessToken);
+          }
+          if (await storage.read(TbStorageKeys.refreshToken) ==
+              pair.refreshToken) {
+            await storage.delete(TbStorageKeys.refreshToken);
+          }
+          return;
+        }
       }
       await auth.syncSessionTokens();
     }

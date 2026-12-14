@@ -6,9 +6,11 @@ import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
+import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/notification_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/notifications/alarm_notification_service.dart';
+import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 
 /// Combined OS + ThingsBoard alarm notification authority & active banner state.
 @immutable
@@ -76,11 +78,23 @@ List<TbAlarmInfo> _prioritizeActiveUnacknowledged(List<TbAlarmInfo> items) {
   return sorted;
 }
 
-/// Manages OS notification authority, ThingsBoard `ALARM` delivery settings,
-/// deduplicated OS alarm alerts, and one-tap alarm acknowledgement.
+/// Manages OS device-alarm authority, ThingsBoard `ALARM` delivery settings,
+/// automatic water-over-threshold device alarm triggering, deduplicated OS
+/// device alarms, and one-tap alarm acknowledgement / stop.
 class AlarmNotificationController
     extends AutoDisposeAsyncNotifier<AlarmNotificationAuthorityState> {
+  static const String waterThresholdAlarmPrefix = 'water-threshold:';
+
+  static bool isWaterThresholdAlarmId(String alarmId) =>
+      alarmId.startsWith(waterThresholdAlarmPrefix);
+
+  static String waterThresholdAlarmIdFor(String deviceId) =>
+      '$waterThresholdAlarmPrefix$deviceId';
+
   final Set<String> _dispatchedAlarmIds = <String>{};
+  final Set<String> _acknowledgedWaterThresholdIds = <String>{};
+  List<TbAlarmInfo> _latestServerAlarms = const <TbAlarmInfo>[];
+  SensorMapSnapshot? _latestSensorSnapshot;
 
   @override
   Future<AlarmNotificationAuthorityState> build() async {
@@ -94,52 +108,34 @@ class AlarmNotificationController
       if (state.isLoading || !state.hasValue) return;
       final prev = state.valueOrNull;
       if (prev == null || overlay.isEmpty) return;
-      final nextAlarms = <TbAlarmInfo>[];
-      var changed = false;
-      for (final alarm in prev.activeUnacknowledgedAlarms) {
-        final mutated = overlay[alarm.id];
-        if (mutated == null) {
-          nextAlarms.add(alarm);
-        } else if (mutated.isActive && !mutated.acknowledged) {
-          nextAlarms.add(mutated);
-          if (mutated != alarm) changed = true;
-        } else {
-          changed = true;
-        }
-      }
-      if (changed) {
-        state = AsyncData(
-          prev.copyWith(activeUnacknowledgedAlarms: nextAlarms),
-        );
-      }
+      _syncLiveState(gateway: gateway, prev: prev);
     });
 
     ref.listen<AsyncValue<PagedListState<TbAlarmInfo>>>(
       alarmsListProvider(const TbAlarmFilter()),
       (_, next) {
-        if (state.isLoading || !state.hasValue) return;
         final items = next.valueOrNull?.items;
+        if (items == null) return;
+        _latestServerAlarms = items;
+        if (state.isLoading || !state.hasValue) return;
         final prev = state.valueOrNull;
-        if (items == null || prev == null) return;
-        final overlay = ref.read(alarmMutationOverlayProvider);
-        final merged = overlay.isEmpty
-            ? items
-            : [
-                for (final a in items)
-                  if (overlay[a.id] case final m?)
-                    a.copyWith(
-                      acknowledged: a.acknowledged || m.acknowledged,
-                      cleared: a.cleared || m.cleared,
-                    )
-                  else
-                    a,
-              ];
-        final activeUnack = _prioritizeActiveUnacknowledged(merged);
-        state = AsyncData(
-          prev.copyWith(activeUnacknowledgedAlarms: activeUnack),
-        );
+        if (prev == null) return;
+        _syncLiveState(gateway: gateway, prev: prev);
       },
     );
+
+    ref.listen<AsyncValue<SensorMapSnapshot>>(sensorMapControllerProvider, (
+      _,
+      next,
+    ) {
+      final snapshot = next.valueOrNull;
+      if (snapshot == null) return;
+      _latestSensorSnapshot = snapshot;
+      if (state.isLoading || !state.hasValue) return;
+      final prev = state.valueOrNull;
+      if (prev == null) return;
+      _syncLiveState(gateway: gateway, prev: prev);
+    });
 
     List<TbAlarmInfo> allAlarms = const <TbAlarmInfo>[];
     try {
@@ -148,20 +144,8 @@ class AlarmNotificationController
       );
       allAlarms = alarmsPage.items;
     } catch (_) {}
-
-    final overlay = ref.read(alarmMutationOverlayProvider);
-    if (overlay.isNotEmpty && allAlarms.isNotEmpty) {
-      allAlarms = [
-        for (final a in allAlarms)
-          if (overlay[a.id] case final mutated?)
-            a.copyWith(
-              acknowledged: a.acknowledged || mutated.acknowledged,
-              cleared: a.cleared || mutated.cleared,
-            )
-          else
-            a,
-      ];
-    }
+    _latestServerAlarms = allAlarms;
+    _latestSensorSnapshot = ref.read(sensorMapControllerProvider).valueOrNull;
 
     final osGranted = await gateway.areNotificationsEnabled();
     TbUserNotificationSettings settings;
@@ -172,17 +156,160 @@ class AlarmNotificationController
     }
 
     final tbEnabled = _extractAlarmDeliveryEnabled(settings);
-    final activeUnack = _prioritizeActiveUnacknowledged(allAlarms);
-
-    if (osGranted && tbEnabled) {
-      unawaited(_dispatchNewAlarms(gateway, activeUnack));
-    }
+    final activeUnack = _recomputeAndSyncAlarms(
+      gateway: gateway,
+      shouldDispatch: osGranted && tbEnabled,
+    );
 
     return AlarmNotificationAuthorityState(
       osPermissionGranted: osGranted,
       tbAlarmDeliveryEnabled: tbEnabled,
       activeUnacknowledgedAlarms: activeUnack,
     );
+  }
+
+  void _syncLiveState({
+    required AlarmNotificationGateway gateway,
+    required AlarmNotificationAuthorityState prev,
+  }) {
+    final activeUnack = _recomputeAndSyncAlarms(
+      gateway: gateway,
+      shouldDispatch: prev.osPermissionGranted && prev.tbAlarmDeliveryEnabled,
+    );
+    state = AsyncData(prev.copyWith(activeUnacknowledgedAlarms: activeUnack));
+  }
+
+  List<TbAlarmInfo> _mergeOverlay(List<TbAlarmInfo> items) {
+    final overlay = ref.read(alarmMutationOverlayProvider);
+    if (overlay.isEmpty || items.isEmpty) return items;
+    return [
+      for (final a in items)
+        if (overlay[a.id] case final mutated?)
+          a.copyWith(
+            acknowledged: a.acknowledged || mutated.acknowledged,
+            cleared: a.cleared || mutated.cleared,
+          )
+        else
+          a,
+    ];
+  }
+
+  List<TbAlarmInfo> _deriveWaterThresholdAlarms(
+    List<TbAlarmInfo> mergedServerAlarms,
+  ) {
+    final snapshot = _latestSensorSnapshot;
+    if (snapshot == null) return const <TbAlarmInfo>[];
+
+    final activeCriticalDeviceIds = <String>{};
+    final activeCriticalDeviceNames = <String>{};
+    for (final alarm in mergedServerAlarms) {
+      if (!alarm.isActive) continue;
+      if (alarm.severity != AlarmSeverity.critical &&
+          alarm.severity != AlarmSeverity.major) {
+        continue;
+      }
+      final origId = alarm.originator?.id;
+      if (origId != null && origId.isNotEmpty) {
+        activeCriticalDeviceIds.add(origId);
+      }
+      if (alarm.originatorName.isNotEmpty) {
+        activeCriticalDeviceNames.add(alarm.originatorName);
+      }
+    }
+
+    final currentOverThresholdIds = <String>{};
+    final derived = <TbAlarmInfo>[];
+
+    for (final node in snapshot.nodes) {
+      final water = node.snapshot.waterLevel;
+      if (water == null) continue;
+      final overThreshold =
+          water.levelValue >= water.dangerThreshold &&
+          water.tone == SensorReadingTone.critical;
+      if (!overThreshold) continue;
+
+      final alarmId = waterThresholdAlarmIdFor(node.device.id);
+      currentOverThresholdIds.add(alarmId);
+
+      // Avoid duplicating an active critical/major ThingsBoard server alarm for the same device.
+      if (activeCriticalDeviceIds.contains(node.device.id) ||
+          activeCriticalDeviceNames.contains(node.device.name)) {
+        continue;
+      }
+
+      // Skip if the operator already silenced this threshold crossing while water remains above threshold.
+      if (_acknowledgedWaterThresholdIds.contains(alarmId)) {
+        continue;
+      }
+
+      final ts =
+          snapshot.lastLiveUpdateMs ?? DateTime.now().millisecondsSinceEpoch;
+      final thresholdText =
+          water.dangerThreshold == water.dangerThreshold.roundToDouble()
+          ? '${water.dangerThreshold.round()} ${water.unit}'
+          : '${water.dangerThreshold.toStringAsFixed(1)} ${water.unit}';
+      derived.add(
+        TbAlarmInfo(
+          id: alarmId,
+          type: 'Water Level Over Threshold',
+          originator: EntityId(
+            entityType: EntityType.device,
+            id: node.device.id,
+          ),
+          originatorName: node.device.name,
+          originatorDisplayName: node.device.label.isNotEmpty
+              ? node.device.label
+              : null,
+          severity: AlarmSeverity.critical,
+          status: 'ACTIVE_UNACK',
+          acknowledged: false,
+          cleared: false,
+          createdTime: ts,
+          startTs: ts,
+          details: <String, dynamic>{
+            'source': 'water_threshold',
+            'waterLevel': water.levelValue,
+            'dangerThreshold': water.dangerThreshold,
+            'unit': water.unit,
+            'waterLevelText': water.formattedLevel,
+            'thresholdText': thresholdText,
+          },
+        ),
+      );
+    }
+
+    // Re-arm any previously silenced device once its water level drops back below threshold.
+    _acknowledgedWaterThresholdIds.removeWhere(
+      (id) => !currentOverThresholdIds.contains(id),
+    );
+
+    return derived;
+  }
+
+  List<TbAlarmInfo> _recomputeAndSyncAlarms({
+    required AlarmNotificationGateway gateway,
+    required bool shouldDispatch,
+  }) {
+    final mergedServer = _mergeOverlay(_latestServerAlarms);
+    final waterThresholdAlarms = _deriveWaterThresholdAlarms(mergedServer);
+    final activeUnack = _prioritizeActiveUnacknowledged(<TbAlarmInfo>[
+      ...mergedServer,
+      ...waterThresholdAlarms,
+    ]);
+
+    final activeIds = activeUnack.map((a) => a.id).toSet();
+    final staleIds = _dispatchedAlarmIds
+        .where((id) => !activeIds.contains(id))
+        .toList(growable: false);
+    for (final staleId in staleIds) {
+      _dispatchedAlarmIds.remove(staleId);
+      unawaited(gateway.cancelAlarmNotification(staleId));
+    }
+
+    if (shouldDispatch) {
+      unawaited(_dispatchNewAlarms(gateway, activeUnack));
+    }
+    return activeUnack;
   }
 
   Future<void> _dispatchNewAlarms(
@@ -227,14 +354,22 @@ class AlarmNotificationController
       tbEnabled = true;
     }
 
-    final latestAlarms =
-        ref
-            .read(alarmsListProvider(const TbAlarmFilter()))
-            .valueOrNull
-            ?.items ??
-        prev?.activeUnacknowledgedAlarms ??
-        const <TbAlarmInfo>[];
-    final activeUnack = _prioritizeActiveUnacknowledged(latestAlarms);
+    final latestServer = ref
+        .read(alarmsListProvider(const TbAlarmFilter()))
+        .valueOrNull
+        ?.items;
+    if (latestServer != null) {
+      _latestServerAlarms = latestServer;
+    }
+    final latestMap = ref.read(sensorMapControllerProvider).valueOrNull;
+    if (latestMap != null) {
+      _latestSensorSnapshot = latestMap;
+    }
+
+    final activeUnack = _recomputeAndSyncAlarms(
+      gateway: gateway,
+      shouldDispatch: false,
+    );
 
     if (osGranted && tbEnabled) {
       await _dispatchNewAlarms(gateway, activeUnack);
@@ -274,9 +409,12 @@ class AlarmNotificationController
       final confirmed = _extractAlarmDeliveryEnabled(saved);
       ref.invalidate(notificationSettingsProvider);
 
+      final gateway = ref.read(alarmNotificationGatewayProvider);
       if (prev.osPermissionGranted && confirmed) {
-        final gateway = ref.read(alarmNotificationGatewayProvider);
         await _dispatchNewAlarms(gateway, prev.activeUnacknowledgedAlarms);
+      } else if (!confirmed) {
+        _dispatchedAlarmIds.clear();
+        await gateway.cancelAllAlarmNotifications();
       }
 
       if (!state.isLoading && state.hasValue) {
@@ -292,9 +430,29 @@ class AlarmNotificationController
     }
   }
 
-  /// Acknowledges an active alarm and updates the banner & alarm lists optimistically.
+  /// Acknowledges/stops an active alarm (server or local water-threshold) and
+  /// cancels the OS device alarm alert immediately.
   Future<void> acknowledgeAlarm(String alarmId) async {
     final prev = state.valueOrNull;
+    final gateway = ref.read(alarmNotificationGatewayProvider);
+
+    _dispatchedAlarmIds.remove(alarmId);
+    unawaited(gateway.cancelAlarmNotification(alarmId));
+
+    if (isWaterThresholdAlarmId(alarmId)) {
+      _acknowledgedWaterThresholdIds.add(alarmId);
+      if (prev != null && !state.isLoading && state.hasValue) {
+        state = AsyncData(
+          prev.copyWith(
+            activeUnacknowledgedAlarms: prev.activeUnacknowledgedAlarms
+                .where((a) => a.id != alarmId)
+                .toList(growable: false),
+          ),
+        );
+      }
+      return;
+    }
+
     final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
     final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
     final repo = ref.read(alarmRepositoryProvider);

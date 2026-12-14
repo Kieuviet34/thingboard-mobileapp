@@ -55,14 +55,14 @@ void main() {
           settle(async);
           expect(service.currentState, WsConnectionState.reconnecting);
 
-          // Attempt 0 -> 500ms delay.
+          // Attempt 0 -> 500ms base + up to 25% jitter (500..625ms).
           async.elapse(const Duration(milliseconds: 499));
           expect(channels.length, 1);
-          async.elapse(const Duration(milliseconds: 1));
+          async.elapse(const Duration(milliseconds: 126));
           settle(async);
           expect(channels.length, 2);
 
-          // Server immediately drops connection #2 again -> must back off to 1000ms (not 500ms loop!).
+          // Server immediately drops connection #2 again -> must back off to 1000ms + jitter (1000..1250ms).
           unawaited(channels[1].simulateServerClose(1007, 'Invalid payload'));
           settle(async);
           async.elapse(const Duration(milliseconds: 500));
@@ -72,7 +72,7 @@ void main() {
             2,
             reason: 'Must not reconnect at 500ms on consecutive failure',
           );
-          async.elapse(const Duration(milliseconds: 500));
+          async.elapse(const Duration(milliseconds: 750));
           settle(async);
           expect(channels.length, 3);
 
@@ -80,10 +80,10 @@ void main() {
           channels[2].pushServerJson({'cmdId': 1, 'errorCode': 0});
           settle(async);
 
-          // Later drop after healthy session reconnects at base 500ms again.
+          // Later drop after healthy session reconnects at base 500ms + jitter again.
           unawaited(channels[2].simulateServerClose(1001, 'Going away'));
           settle(async);
-          async.elapse(const Duration(milliseconds: 500));
+          async.elapse(const Duration(milliseconds: 625));
           settle(async);
           expect(channels.length, 4);
 

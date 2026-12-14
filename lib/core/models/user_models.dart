@@ -23,14 +23,19 @@ class TbUserProfile {
   });
 
   factory TbUserProfile.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final tenantObj = EntityId.maybeFromJson(json['tenantId']);
     final customerObj = EntityId.maybeFromJson(json['customerId']);
     final additional =
         json['additionalInfo'] as Map<String, dynamic>? ?? const {};
+    final rawHideToolbar = additional['homeDashboardHideToolbar'];
+    final hideToolbar = switch (rawHideToolbar) {
+      bool b => b,
+      String s => s.toLowerCase() == 'true',
+      _ => true,
+    };
 
     return TbUserProfile(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       email: json['email'] as String? ?? '',
       authority: Authority.fromWire(json['authority'] as String?),
       firstName: json['firstName'] as String? ?? '',
@@ -41,9 +46,8 @@ class TbUserProfile {
       ownerName: json['ownerName'] as String? ?? '',
       language: additional['lang'] as String? ?? 'en_US',
       unitSystem: additional['unitSystem'] as String? ?? 'METRIC',
-      homeDashboardId: additional['homeDashboardId'] as String?,
-      hideHomeDashboardToolbar:
-          additional['homeDashboardHideToolbar'] as bool? ?? true,
+      homeDashboardId: EntityId.maybeExtractId(additional['homeDashboardId']),
+      hideHomeDashboardToolbar: hideToolbar,
       additionalInfo: additional,
     );
   }

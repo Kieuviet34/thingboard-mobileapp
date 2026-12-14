@@ -12,11 +12,13 @@ import 'package:thingsboard_democloud_app/core/api/controllers/map_config_contro
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_province_boundaries.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_location_sheet.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_vietnam_choropleth_layer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_animated_number.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_status_badge.dart';
@@ -47,14 +49,41 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
   String? _selectedType;
   String _searchQuery = '';
   VietnamAdminUnit? _focusedProvince;
+  double _currentZoom = kMapDetailZoom;
 
   static const LatLng _defaultCenter = LatLng(21.0168, 105.7960);
+
+  bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
 
   @override
   void dispose() {
     _searchController.dispose();
     _mapController.dispose();
     super.dispose();
+  }
+
+  void _handlePositionChanged(MapCamera camera) {
+    final nextZoom = camera.zoom;
+    final prevOverview = _currentZoom < kMapProvinceOverviewThreshold;
+    final nextOverview = nextZoom < kMapProvinceOverviewThreshold;
+    final prevDense = _currentZoom >= 6.4;
+    final nextDense = nextZoom >= 6.4;
+    if (prevOverview != nextOverview ||
+        (nextOverview && prevDense != nextDense)) {
+      if (mounted) {
+        setState(() => _currentZoom = nextZoom);
+      }
+    } else {
+      _currentZoom = nextZoom;
+    }
+  }
+
+  void _moveCamera(LatLng center, double zoom) {
+    final clamped = zoom.clamp(4.0, 18.0);
+    _mapController.move(center, clamped);
+    if (mounted) {
+      setState(() => _currentZoom = clamped);
+    }
   }
 
   void _navigateToDevice(BuildContext context, String deviceId) {
@@ -79,15 +108,17 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     return LatLng(sumLat / mapped.length, sumLon / mapped.length);
   }
 
-  void _focusProvince(VietnamAdminUnit unit) {
+  void _focusProvince(VietnamAdminUnit unit, {LatLng? center, double? zoom}) {
+    final targetZoom = zoom ?? unit.defaultZoom;
     setState(() {
       _focusedProvince = unit;
       _searchQuery = '';
       _searchController.clear();
+      _currentZoom = targetZoom;
     });
     _mapController.move(
-      LatLng(unit.latitude, unit.longitude),
-      unit.defaultZoom,
+      center ?? LatLng(unit.latitude, unit.longitude),
+      targetZoom,
     );
   }
 
@@ -96,6 +127,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     if (geo == null) return;
     setState(() {
       _focusedProvince = node.provinceUnit;
+      _currentZoom = 15.0;
     });
     _mapController.move(LatLng(geo.latitude, geo.longitude), 15.0);
   }
@@ -159,6 +191,19 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final mapConfig = ref.watch(mapConfigProvider);
     final tileSpec = mapConfig.resolveTileLayer(isDark: isDark);
     final tileProviderFactory = ref.watch(tbMapTileProviderFactory);
+    final provinceGeometries =
+        ref.watch(vietnamProvinceBoundariesProvider).valueOrNull ??
+        const <String, VietnamProvinceGeometry>{};
+    final provinceClusters = aggregateProvinceClusters<SensorMapNode>(
+      items: mappedFiltered,
+      provinceOf: (n) => n.provinceUnit,
+      pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
+      isAlarm: (n) => n.status == SensorNodeStatus.alarm,
+      isWatch: (n) => n.status == SensorNodeStatus.watch,
+      isOffline: (n) => n.status == SensorNodeStatus.offline,
+      geometries: provinceGeometries,
+    );
+    final isOverviewMode = _isOverviewMode;
     final sessionMode = ref.watch(serverConfigProvider.select((s) => s.mode));
     final isWsStableLive = ref.watch(wsStableLiveProvider);
     final isLiveConnected =
@@ -333,7 +378,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                 onDeleted: () {
                   setState(() => _focusedProvince = null);
                   if (mappedFiltered.isNotEmpty) {
-                    _mapController.move(_computeCenter(mappedFiltered), 12.6);
+                    _moveCamera(_computeCenter(mappedFiltered), kMapDetailZoom);
                   }
                 },
               ),
@@ -342,10 +387,13 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
           const SizedBox(height: DesignTokens.spacing12),
         ],
 
-        // 4. Interactive Street Map with Floating Sensor Name + Status Pins
+        // 4. Zoom-responsive Map: Provincial Choropleth Overview (zoomed out)
+        //    <-> Detailed Street Map with Floating Sensor Name + Status Pins (zoomed in)
         DecoratedBox(
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerLow,
+            color: isOverviewMode
+                ? vietnamOverviewBackdropColor(isDark: isDark)
+                : scheme.surfaceContainerLow,
             borderRadius: DesignTokens.borderRadiusLarge,
             border: Border.all(color: scheme.outlineVariant),
           ),
@@ -353,7 +401,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
             borderRadius: DesignTokens.borderRadiusLarge,
             child: SizedBox(
               key: const Key('sensor-map-canvas'),
-              height: 264,
+              height: 280,
               child: Stack(
                 children: [
                   FlutterMap(
@@ -362,40 +410,77 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                       initialCenter: _computeCenter(mappedFiltered),
                       initialZoom: _focusedProvince != null
                           ? _focusedProvince!.defaultZoom
-                          : (mappedFiltered.isEmpty ? 11.5 : 12.6),
-                      minZoom: 3,
+                          : (mappedFiltered.isEmpty ? 11.5 : kMapDetailZoom),
+                      minZoom: 4,
                       maxZoom: 18,
+                      backgroundColor: isOverviewMode
+                          ? vietnamOverviewBackdropColor(isDark: isDark)
+                          : scheme.surfaceContainerLow,
+                      onPositionChanged: (camera, _) =>
+                          _handlePositionChanged(camera),
                     ),
                     children: [
-                      TileLayer(
-                        urlTemplate: tileSpec.urlTemplate,
-                        subdomains: tileSpec.subdomains,
-                        userAgentPackageName: tileSpec.userAgentPackageName,
-                        tileProvider: tileProviderFactory(),
-                      ),
-                      MarkerLayer(
-                        markers: [
-                          for (final node in mappedFiltered)
-                            Marker(
-                              point: LatLng(
-                                node.geoPoint!.latitude,
-                                node.geoPoint!.longitude,
+                      if (!isOverviewMode)
+                        TileLayer(
+                          urlTemplate: tileSpec.urlTemplate,
+                          subdomains: tileSpec.subdomains,
+                          userAgentPackageName: tileSpec.userAgentPackageName,
+                          tileProvider: tileProviderFactory(),
+                        ),
+                      if (provinceGeometries.isNotEmpty)
+                        buildVietnamChoroplethPolygonLayer(
+                          geometries: provinceGeometries,
+                          clusters: provinceClusters,
+                          isOverviewMode: isOverviewMode,
+                          isDark: isDark,
+                          focusedProvinceCode: _focusedProvince?.code,
+                        ),
+                      if (isOverviewMode)
+                        buildVietnamProvinceClusterLayer(
+                          context: context,
+                          geometries: provinceGeometries,
+                          clusters: provinceClusters,
+                          currentZoom: _currentZoom,
+                          focusedProvinceCode: _focusedProvince?.code,
+                          onSelectProvince: (unit, targetCenter) {
+                            final hasSensors =
+                                provinceClusters[unit.code]?.hasSensors ??
+                                false;
+                            _focusProvince(
+                              unit,
+                              center: targetCenter,
+                              zoom: hasSensors
+                                  ? kMapDetailZoom
+                                  : unit.defaultZoom.clamp(11.0, 13.0),
+                            );
+                          },
+                        )
+                      else
+                        MarkerLayer(
+                          markers: [
+                            for (final node in mappedFiltered)
+                              Marker(
+                                point: LatLng(
+                                  node.geoPoint!.latitude,
+                                  node.geoPoint!.longitude,
+                                ),
+                                width: 156,
+                                height: 68,
+                                alignment: Alignment.topCenter,
+                                child: _SensorMapPin(
+                                  key: Key('sensor-pin-${node.device.id}'),
+                                  node: node,
+                                  onTap: () => _navigateToDevice(
+                                    context,
+                                    node.device.id,
+                                  ),
+                                ),
                               ),
-                              width: 156,
-                              height: 68,
-                              alignment: Alignment.topCenter,
-                              child: _SensorMapPin(
-                                key: Key('sensor-pin-${node.device.id}'),
-                                node: node,
-                                onTap: () =>
-                                    _navigateToDevice(context, node.device.id),
-                              ),
-                            ),
-                        ],
-                      ),
+                          ],
+                        ),
                     ],
                   ),
-                  if (mappedFiltered.isEmpty)
+                  if (mappedFiltered.isEmpty && !isOverviewMode)
                     Positioned.fill(
                       child: ColoredBox(
                         color: scheme.surface.withValues(alpha: 0.72),
@@ -448,7 +533,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                         ),
                       ),
                     ),
-                  // Top overlay: Live/Fallback pill on left + Map Provider / Recenter on right
+                  // Top overlay: Live/Fallback pill on left + Overview/Recenter/Provider on right
                   Positioned(
                     left: DesignTokens.spacing8,
                     right: DesignTokens.spacing8,
@@ -459,7 +544,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                         Expanded(
                           child: Align(
                             alignment: Alignment.topLeft,
-                            child: tileSpec.usingFallback
+                            child: tileSpec.usingFallback && !isOverviewMode
                                 ? TbStatusBadge(
                                     key: const Key('sensor-map-fallback-badge'),
                                     label: l10n.tr('THIẾU KHÓA', 'NO KEY'),
@@ -479,6 +564,29 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           ),
                         ),
                         const SizedBox(width: DesignTokens.spacing4),
+                        _MapOverlayIconButton(
+                          key: const Key('sensor-map-view-mode-btn'),
+                          tooltip: isOverviewMode
+                              ? l10n.tr('Bản đồ chi tiết', 'Detailed map')
+                              : l10n.tr('Toàn cảnh vùng', 'Regional overview'),
+                          icon: isOverviewMode
+                              ? Icons.map_outlined
+                              : Icons.public_outlined,
+                          onPressed: () {
+                            if (isOverviewMode) {
+                              _moveCamera(
+                                _computeCenter(mappedFiltered),
+                                kMapDetailZoom,
+                              );
+                            } else {
+                              _moveCamera(
+                                _computeCenter(mappedFiltered),
+                                kMapProvinceOverviewZoom,
+                              );
+                            }
+                          },
+                        ),
+                        const SizedBox(width: DesignTokens.spacing4),
                         if (mappedFiltered.isNotEmpty) ...[
                           _MapOverlayIconButton(
                             key: const Key('sensor-map-recenter-btn'),
@@ -486,9 +594,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                             icon: Icons.center_focus_strong_outlined,
                             onPressed: () {
                               setState(() => _focusedProvince = null);
-                              _mapController.move(
+                              _moveCamera(
                                 _computeCenter(mappedFiltered),
-                                12.6,
+                                kMapDetailZoom,
                               );
                             },
                           ),
@@ -511,20 +619,22 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _MapOverlayIconButton(
+                          key: const Key('sensor-map-zoom-in-btn'),
                           tooltip: l10n.tr('Phóng to', 'Zoom in'),
                           icon: Icons.add,
                           onPressed: () {
                             final cam = _mapController.camera;
-                            _mapController.move(cam.center, cam.zoom + 1);
+                            _moveCamera(cam.center, cam.zoom + 1.5);
                           },
                         ),
                         const SizedBox(height: DesignTokens.spacing4),
                         _MapOverlayIconButton(
+                          key: const Key('sensor-map-zoom-out-btn'),
                           tooltip: l10n.tr('Thu nhỏ', 'Zoom out'),
                           icon: Icons.remove,
                           onPressed: () {
                             final cam = _mapController.camera;
-                            _mapController.move(cam.center, cam.zoom - 1);
+                            _moveCamera(cam.center, cam.zoom - 1.5);
                           },
                         ),
                       ],
@@ -568,8 +678,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                             ),
                           ),
                         DecoratedBox(
+                          key: const Key('sensor-map-mode-attribution'),
                           decoration: BoxDecoration(
-                            color: scheme.surface.withValues(alpha: 0.80),
+                            color: scheme.surface.withValues(alpha: 0.84),
                             borderRadius: DesignTokens.borderRadiusSmall,
                           ),
                           child: Padding(
@@ -578,7 +689,12 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                               vertical: DesignTokens.spacing2,
                             ),
                             child: Text(
-                              tileSpec.attributionLabel,
+                              isOverviewMode
+                                  ? l10n.tr(
+                                      'Tổng quan 34 tỉnh/TP · Chạm tỉnh để phóng to',
+                                      '34 Provinces · Tap province to zoom in',
+                                    )
+                                  : tileSpec.attributionLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.labelSmall

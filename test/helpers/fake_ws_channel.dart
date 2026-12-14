@@ -45,19 +45,27 @@ class FakeWebSocketSink implements WebSocketSink {
 /// Fake [WebSocketChannel] exposing deterministic server push and sent-frame inspection.
 class FakeWebSocketChannel extends StreamChannelMixin<dynamic>
     implements WebSocketChannel {
-  FakeWebSocketChannel({Future<void>? readyFuture})
+  FakeWebSocketChannel({Future<void>? readyFuture, this.autoAckAuth = true})
     : _readyFuture = readyFuture ?? Future<void>.value() {
-    _sink = FakeWebSocketSink((data) => sentMessages.add(data.toString()), (
-      code,
-      reason,
-    ) async {
-      _closeCode = code;
-      _closeReason = reason;
-      if (!_incoming.isClosed) {
-        await _incoming.close();
-      }
-    });
+    _sink = FakeWebSocketSink(
+      (data) {
+        final raw = data.toString();
+        sentMessages.add(raw);
+        if (autoAckAuth && raw.contains('"authCmd"')) {
+          pushServerJson(const <String, dynamic>{'cmdId': 0, 'errorCode': 0});
+        }
+      },
+      (code, reason) async {
+        _closeCode = code;
+        _closeReason = reason;
+        if (!_incoming.isClosed) {
+          await _incoming.close();
+        }
+      },
+    );
   }
+
+  final bool autoAckAuth;
 
   final Future<void> _readyFuture;
   final StreamController<dynamic> _incoming =

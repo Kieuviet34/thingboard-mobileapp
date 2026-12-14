@@ -31,8 +31,22 @@ class TbAuthSessionCoordinator {
   Completer<String?>? _refreshCompleter;
   int? _refreshGeneration;
 
+  String? _cachedAccessToken;
+  DateTime? _cachedTokenExpiresAt;
+  int? _cachedTokenGeneration;
+  Future<String?>? _inFlightTokenRead;
+
   int get sessionGeneration => _sessionGeneration;
   Dio get dio => _dio;
+
+  /// True only for explicit auth rejections (401/403 or mapped auth failures),
+  /// not transient network/5xx errors.
+  static bool isAuthRejection(Object error) {
+    final failure = TbErrorMapper.fromException(error);
+    return failure.isAuthFailure ||
+        failure.statusCode == 401 ||
+        failure.statusCode == 403;
+  }
 
   /// Syncs baseUrl and adapter onto the bare refresh [Dio] client.
   void syncClientConfig() {
@@ -44,18 +58,64 @@ class TbAuthSessionCoordinator {
   /// belonging to a prior session, host, or [SessionMode].
   int bumpSessionGeneration() {
     _sessionGeneration++;
+    clearTokenCache();
     return _sessionGeneration;
+  }
+
+  /// Drops any in-memory cached access token so the next request re-reads
+  /// secure storage (called after external token writes such as login or
+  /// password rotation).
+  void clearTokenCache() {
+    _cachedAccessToken = null;
+    _cachedTokenExpiresAt = null;
+    _cachedTokenGeneration = null;
+    _inFlightTokenRead = null;
+  }
+
+  void _rememberAccessToken(String token, int gen) {
+    if (gen != _sessionGeneration) return;
+    _cachedAccessToken = token;
+    _cachedTokenExpiresAt = _decodeExpiresAt(token);
+    _cachedTokenGeneration = gen;
+  }
+
+  Future<String?> _readAccessTokenCoalesced(int gen) {
+    final cached = _cachedAccessToken;
+    if (cached != null && cached.isNotEmpty && _cachedTokenGeneration == gen) {
+      return Future<String?>.value(cached);
+    }
+    final inFlight = _inFlightTokenRead;
+    if (inFlight != null && _cachedTokenGeneration == gen) {
+      return inFlight;
+    }
+
+    _cachedTokenGeneration = gen;
+    final future = _storage.read(TbStorageKeys.accessToken).then((token) {
+      if (gen == _sessionGeneration && token != null && token.isNotEmpty) {
+        _rememberAccessToken(token, gen);
+      } else if (gen == _sessionGeneration) {
+        clearTokenCache();
+      }
+      return token;
+    });
+    _inFlightTokenRead = future;
+    future.whenComplete(() {
+      if (identical(_inFlightTokenRead, future)) {
+        _inFlightTokenRead = null;
+      }
+    });
+    return future;
   }
 
   /// Returns a valid access token, triggering a single-flight refresh if it
   /// is expired or within [proactiveSkew] of expiration.
   Future<String?> getAccessTokenForRequest() async {
     final gen = _sessionGeneration;
-    final token = await _storage.read(TbStorageKeys.accessToken);
+    final token = await _readAccessTokenCoalesced(gen);
     if (gen != _sessionGeneration) return null;
     if (token == null || token.isEmpty) return null;
 
-    if (_isExpiringSoon(token)) {
+    if (_isCachedTokenExpiringSoon(token, gen)) {
       return refreshAccessToken(
         expectedGeneration: gen,
         failedAccessToken: token,
@@ -101,6 +161,13 @@ class TbAuthSessionCoordinator {
     String? failedAccessToken,
   ) async {
     try {
+      // Drop stale in-memory token before checking storage for a rotated pair.
+      if (gen == _sessionGeneration &&
+          failedAccessToken != null &&
+          _cachedAccessToken == failedAccessToken) {
+        clearTokenCache();
+      }
+
       // If another request already rotated the stored token, reuse it.
       if (failedAccessToken != null) {
         final currentToken = await _storage.read(TbStorageKeys.accessToken);
@@ -114,6 +181,7 @@ class TbAuthSessionCoordinator {
             currentToken.isNotEmpty &&
             currentToken != failedAccessToken &&
             !_isExpiringSoon(currentToken)) {
+          _rememberAccessToken(currentToken, gen);
           completer.complete(currentToken);
           return;
         }
@@ -163,17 +231,34 @@ class TbAuthSessionCoordinator {
       }
 
       await _storage.write(TbStorageKeys.accessToken, parsed.token);
-      if (parsed.refreshToken != null && parsed.refreshToken!.isNotEmpty) {
-        await _storage.write(TbStorageKeys.refreshToken, parsed.refreshToken!);
-      }
-
       if (gen != _sessionGeneration) {
+        if (await _storage.read(TbStorageKeys.accessToken) == parsed.token) {
+          await _storage.delete(TbStorageKeys.accessToken);
+        }
         throw DioException(
           requestOptions: response.requestOptions,
           type: DioExceptionType.cancel,
         );
       }
 
+      if (parsed.refreshToken != null && parsed.refreshToken!.isNotEmpty) {
+        await _storage.write(TbStorageKeys.refreshToken, parsed.refreshToken!);
+        if (gen != _sessionGeneration) {
+          if (await _storage.read(TbStorageKeys.accessToken) == parsed.token) {
+            await _storage.delete(TbStorageKeys.accessToken);
+          }
+          if (await _storage.read(TbStorageKeys.refreshToken) ==
+              parsed.refreshToken) {
+            await _storage.delete(TbStorageKeys.refreshToken);
+          }
+          throw DioException(
+            requestOptions: response.requestOptions,
+            type: DioExceptionType.cancel,
+          );
+        }
+      }
+
+      _rememberAccessToken(parsed.token, gen);
       completer.complete(parsed.token);
     } catch (error, stackTrace) {
       final isCancelled =
@@ -181,7 +266,9 @@ class TbAuthSessionCoordinator {
           (error is DioException && error.type == DioExceptionType.cancel) ||
           (error is TbFailure && error.isCancelled);
 
-      if (!isCancelled && gen == _sessionGeneration) {
+      if (!isCancelled &&
+          gen == _sessionGeneration &&
+          isAuthRejection(error)) {
         bumpSessionGeneration();
         await _storage.delete(TbStorageKeys.accessToken);
         await _storage.delete(TbStorageKeys.refreshToken);
@@ -197,12 +284,26 @@ class TbAuthSessionCoordinator {
     }
   }
 
-  bool _isExpiringSoon(String token) {
+  DateTime? _decodeExpiresAt(String token) {
     final decoded = JwtDecoder.tryDecode(token);
-    if (decoded == null) return false;
+    if (decoded == null) return null;
     final exp = (decoded['exp'] as num?)?.toInt();
-    if (exp == null) return false;
-    final expiresAt = DateTime.fromMillisecondsSinceEpoch(exp * 1000);
+    if (exp == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(exp * 1000);
+  }
+
+  bool _isCachedTokenExpiringSoon(String token, int gen) {
+    if (_cachedAccessToken == token && _cachedTokenGeneration == gen) {
+      final expiresAt = _cachedTokenExpiresAt;
+      if (expiresAt == null) return false;
+      return !expiresAt.isAfter(DateTime.now().add(proactiveSkew));
+    }
+    return _isExpiringSoon(token);
+  }
+
+  bool _isExpiringSoon(String token) {
+    final expiresAt = _decodeExpiresAt(token);
+    if (expiresAt == null) return false;
     return !expiresAt.isAfter(DateTime.now().add(proactiveSkew));
   }
 }
@@ -231,6 +332,19 @@ class TbAuthInterceptor extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
+    // Replayed requests already hold a fresh token; do not re-enter proactive refresh.
+    if (options.extra[_extraRetried] == true) {
+      final expectedGen = options.extra[_extraSessionGen] as int?;
+      if (expectedGen != null && expectedGen != coordinator.sessionGeneration) {
+        handler.reject(
+          DioException(requestOptions: options, type: DioExceptionType.cancel),
+        );
+        return;
+      }
+      handler.next(options);
+      return;
+    }
+
     final gen = coordinator.sessionGeneration;
     options.extra[_extraSessionGen] = gen;
 

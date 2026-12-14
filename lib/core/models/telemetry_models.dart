@@ -210,10 +210,9 @@ class TbPersistentRpc {
   });
 
   factory TbPersistentRpc.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final devObj = EntityId.maybeFromJson(json['deviceId']);
     return TbPersistentRpc(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       deviceId: devObj?.id ?? '',
       createdTime: (json['createdTime'] as num?)?.toInt() ?? 0,
       expirationTime: (json['expirationTime'] as num?)?.toInt() ?? 0,

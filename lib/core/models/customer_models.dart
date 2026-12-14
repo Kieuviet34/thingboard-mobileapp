@@ -20,10 +20,9 @@ class TbCustomerInfo {
   });
 
   factory TbCustomerInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final parentObj = EntityId.maybeFromJson(json['parentCustomerId']);
     return TbCustomerInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       title: json['title'] as String? ?? json['name'] as String? ?? '',
       country: json['country'] as String? ?? '',
       state: json['state'] as String? ?? '',

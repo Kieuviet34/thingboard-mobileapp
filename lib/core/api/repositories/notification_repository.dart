@@ -56,10 +56,18 @@ final class RestNotificationRepository implements NotificationRepository {
   @override
   Future<int> getUnreadCount() async {
     try {
-      final response = await _client.get<num>(
+      final response = await _client.get<dynamic>(
         '/api/notifications/unread/count',
       );
-      return response.data?.toInt() ?? 0;
+      final data = response.data;
+      if (data is num) return data.toInt();
+      if (data is Map<String, dynamic>) {
+        final count = data['totalUnreadCount'] ?? data['count'];
+        if (count is num) return count.toInt();
+        if (count is String) return int.tryParse(count) ?? 0;
+      }
+      if (data is String) return int.tryParse(data) ?? 0;
+      return 0;
     } on TbFailure catch (e) {
       if (e.type == TbFailureType.notFound) return 0;
       rethrow;

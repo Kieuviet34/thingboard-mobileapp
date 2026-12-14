@@ -44,7 +44,21 @@ class TbCriticalAlarmBanner extends ConsumerWidget {
     final originator = topAlarm.displayOriginator.isNotEmpty
         ? topAlarm.displayOriginator
         : l10n.tr('Cảm biến', 'Sensor');
-    final headline = l10n.alarmAlertHeadline(originator, topAlarm.type);
+    final isWaterThreshold =
+        AlarmNotificationController.isWaterThresholdAlarmId(topAlarm.id);
+    final waterText = topAlarm.details['waterLevelText']?.toString().trim();
+    final thresholdText = topAlarm.details['thresholdText']?.toString().trim();
+    final headline =
+        isWaterThreshold &&
+            waterText != null &&
+            waterText.isNotEmpty &&
+            thresholdText != null &&
+            thresholdText.isNotEmpty
+        ? l10n.tr(
+            '$originator · Mực nước $waterText (ngưỡng $thresholdText)',
+            '$originator · Water $waterText (threshold $thresholdText)',
+          )
+        : l10n.alarmAlertHeadline(originator, topAlarm.type);
 
     return Semantics(
       container: true,
@@ -62,7 +76,14 @@ class TbCriticalAlarmBanner extends ConsumerWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => context.push(AppRoutes.alarmDetailsPath(topAlarm.id)),
+          onTap: () {
+            final deviceId = topAlarm.originator?.id;
+            if (isWaterThreshold && deviceId != null && deviceId.isNotEmpty) {
+              context.push(AppRoutes.deviceDetailsPath(deviceId));
+              return;
+            }
+            context.push(AppRoutes.alarmDetailsPath(topAlarm.id));
+          },
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: DesignTokens.spacing12,

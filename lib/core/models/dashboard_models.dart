@@ -23,7 +23,6 @@ class TbDashboardInfo {
     Map<String, dynamic> json, {
     bool isStarred = false,
   }) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final rawCustomers =
         json['assignedCustomers'] as List<dynamic>? ?? const [];
     final customerTitles = rawCustomers
@@ -33,7 +32,7 @@ class TbDashboardInfo {
         .toList(growable: false);
 
     return TbDashboardInfo(
-      id: (idObj?.id ?? (json['id'] as String? ?? '')).trim(),
+      id: EntityId.extractId(json['id']).trim(),
       title: json['title'] as String? ?? json['name'] as String? ?? '',
       image: json['image'] as String?,
       mobileHide: json['mobileHide'] as bool? ?? false,
@@ -341,8 +340,11 @@ class TbDashboard {
       if (filterType == 'deviceType') {
         final singular = (filter['deviceType'] as String?)?.trim();
         final pluralList = filter['deviceTypes'];
-        final firstPlural = pluralList is List && pluralList.isNotEmpty
-            ? (pluralList.first as String?)?.trim()
+        final firstPlural =
+            pluralList is List &&
+                pluralList.isNotEmpty &&
+                pluralList.first is String
+            ? (pluralList.first as String).trim()
             : null;
         final resolvedType = (singular != null && singular.isNotEmpty)
             ? singular
@@ -416,9 +418,8 @@ class TbUserDashboardEntry {
     Map<String, dynamic> json, {
     bool defaultStarred = false,
   }) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     return TbUserDashboardEntry(
-      id: (idObj?.id ?? (json['id'] as String? ?? '')).trim(),
+      id: EntityId.extractId(json['id']).trim(),
       title: json['title'] as String? ?? '',
       starred: json['starred'] as bool? ?? defaultStarred,
       timestamp:

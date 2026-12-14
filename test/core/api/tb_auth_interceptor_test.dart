@@ -364,5 +364,173 @@ void main() {
         expect(client.sessionGeneration, 1);
       },
     );
+
+    test(
+      '503 during token refresh preserves stored tokens and allows subsequent retry',
+      () async {
+        final token = _buildFakeJwt(expiresIn: const Duration(hours: 1));
+        final freshToken = _buildFakeJwt(expiresIn: const Duration(hours: 2));
+        await storage.write(TbStorageKeys.accessToken, token);
+        await storage.write(TbStorageKeys.refreshToken, 'valid-refresh');
+
+        adapter.enqueue(
+          'GET',
+          '/api/devices',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 401,
+            'errorCode': 11,
+            'message': 'Expired',
+          }, statusCode: 401),
+        );
+        adapter.enqueue(
+          'POST',
+          '/api/auth/token',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 503,
+            'message': 'Service Unavailable',
+          }, statusCode: 503),
+        );
+
+        await expectLater(
+          dio.get<dynamic>('/api/devices'),
+          throwsA(isA<DioException>()),
+        );
+
+        // Tokens and session must remain intact on transient 503.
+        expect(await storage.read(TbStorageKeys.accessToken), token);
+        expect(await storage.read(TbStorageKeys.refreshToken), 'valid-refresh');
+        expect(invalidatedCalls, 0);
+
+        // Subsequent retry succeeds once the server recovers.
+        adapter.enqueue(
+          'GET',
+          '/api/devices',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 401,
+            'errorCode': 11,
+            'message': 'Expired',
+          }, statusCode: 401),
+        );
+        adapter.enqueue(
+          'POST',
+          '/api/auth/token',
+          (_) => MockDioAdapter.jsonResponse({
+            'token': freshToken,
+            'refreshToken': 'refresh-2',
+          }),
+        );
+        adapter.enqueue(
+          'GET',
+          '/api/devices',
+          (_) => MockDioAdapter.jsonResponse({'ok': true}),
+        );
+
+        final resp = await dio.get<Map<String, dynamic>>('/api/devices');
+        expect(resp.data?['ok'], isTrue);
+        expect(await storage.read(TbStorageKeys.accessToken), freshToken);
+        expect(await storage.read(TbStorageKeys.refreshToken), 'refresh-2');
+      },
+    );
+
+    test(
+      'mid-write logout during refresh does not leave an orphaned refreshToken',
+      () async {
+        final writeGate = Completer<void>();
+        final writeStarted = Completer<void>();
+        final gatedStorage = _GatedWriteStorage(
+          initial: {
+            TbStorageKeys.accessToken: _buildFakeJwt(
+              expiresIn: const Duration(hours: 1),
+            ),
+            TbStorageKeys.refreshToken: 'refresh-1',
+          },
+          onWriteAccessToken: () async {
+            if (!writeStarted.isCompleted) writeStarted.complete();
+            await writeGate.future;
+          },
+        );
+        final localDio = createTestDio(adapter);
+        final localCoord = TbAuthSessionCoordinator(
+          storage: gatedStorage,
+          dio: localDio,
+        );
+        localDio.interceptors.add(TbAuthInterceptor(coordinator: localCoord));
+
+        adapter.on(
+          'POST',
+          '/api/auth/token',
+          (_) => MockDioAdapter.jsonResponse({
+            'token': _buildFakeJwt(expiresIn: const Duration(hours: 2)),
+            'refreshToken': 'orphaned-refresh',
+          }),
+        );
+
+        final refreshFuture = localCoord.refreshAccessToken();
+        await writeStarted.future;
+
+        // Logout fires while accessToken write is in flight.
+        localCoord.bumpSessionGeneration();
+        await gatedStorage.clearAuthCredentials();
+        writeGate.complete();
+
+        await expectLater(refreshFuture, throwsA(isA<DioException>()));
+        expect(await gatedStorage.read(TbStorageKeys.accessToken), isNull);
+        expect(await gatedStorage.read(TbStorageKeys.refreshToken), isNull);
+      },
+    );
+
+    test(
+      'replayed request does not re-enter onRequest and double-refresh under clock skew',
+      () async {
+        final oldToken = _buildFakeJwt(expiresIn: const Duration(hours: 1));
+        // Simulate clock skew: freshly minted token already appears within proactiveSkew.
+        final skewedFreshToken = _buildFakeJwt(
+          expiresIn: const Duration(seconds: 10),
+        );
+        await storage.write(TbStorageKeys.accessToken, oldToken);
+        await storage.write(TbStorageKeys.refreshToken, 'refresh-1');
+
+        var refreshCount = 0;
+        adapter.on('POST', '/api/auth/token', (_) {
+          refreshCount++;
+          return MockDioAdapter.jsonResponse({
+            'token': skewedFreshToken,
+            'refreshToken': 'refresh-2',
+          });
+        });
+        adapter.enqueue(
+          'GET',
+          '/api/devices',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 401,
+            'errorCode': 11,
+            'message': 'Expired',
+          }, statusCode: 401),
+        );
+        adapter.enqueue(
+          'GET',
+          '/api/devices',
+          (_) => MockDioAdapter.jsonResponse({'ok': true}),
+        );
+
+        final resp = await dio.get<Map<String, dynamic>>('/api/devices');
+        expect(resp.data?['ok'], isTrue);
+        expect(refreshCount, 1);
+      },
+    );
   });
+}
+
+class _GatedWriteStorage extends FakeSecureStorage {
+  _GatedWriteStorage({super.initial, required this.onWriteAccessToken});
+
+  final Future<void> Function() onWriteAccessToken;
+
+  @override
+  Future<void> write(String key, String value) async {
+    if (key == TbStorageKeys.accessToken) {
+      await onWriteAccessToken();
+    }
+    await super.write(key, value);
+  }
 }

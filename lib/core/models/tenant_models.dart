@@ -26,7 +26,6 @@ class TbTenantInfo {
   });
 
   factory TbTenantInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final profileObj = EntityId.maybeFromJson(json['tenantProfileId']);
     final resolvedTitle =
         json['title'] as String? ?? json['name'] as String? ?? '';
@@ -38,7 +37,7 @@ class TbTenantInfo {
     };
 
     return TbTenantInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       title: resolvedTitle,
       name: json['name'] as String? ?? resolvedTitle,
       region: json['region'] as String? ?? '',
@@ -174,9 +173,8 @@ class TbTenantProfileInfo {
   });
 
   factory TbTenantProfileInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     return TbTenantProfileInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       name: json['name'] as String? ?? '',
       description: json['description'] as String? ?? '',
       isDefault: json['default'] as bool? ?? false,
@@ -248,7 +246,6 @@ class TbEntityViewInfo {
   static const String _nullUuid = '13814000-1dd2-11b2-8080-808080808080';
 
   factory TbEntityViewInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final targetObj = EntityId.maybeFromJson(json['entityId']);
     final tenantObj = EntityId.maybeFromJson(json['tenantId']);
     final customerObj = EntityId.maybeFromJson(json['customerId']);
@@ -257,7 +254,7 @@ class TbEntityViewInfo {
     final customerTitle = json['customerTitle'] as String?;
 
     return TbEntityViewInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       name: json['name'] as String? ?? '',
       type: json['type'] as String? ?? '',
       entityId: targetObj,
@@ -315,7 +312,6 @@ class TbEdgeInfo {
   static const String _nullUuid = '13814000-1dd2-11b2-8080-808080808080';
 
   factory TbEdgeInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final tenantObj = EntityId.maybeFromJson(json['tenantId']);
     final customerObj = EntityId.maybeFromJson(json['customerId']);
     final rawCust = customerObj?.id;
@@ -323,7 +319,7 @@ class TbEdgeInfo {
     final customerTitle = json['customerTitle'] as String?;
 
     return TbEdgeInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       name: json['name'] as String? ?? '',
       type: json['type'] as String? ?? '',
       label: json['label'] as String? ?? '',

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_api_client.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
@@ -39,6 +41,44 @@ final class RestTelemetryRepository implements TelemetryRepository {
   RestTelemetryRepository({required TbApiClient client}) : _client = client;
 
   final TbApiClient _client;
+
+  /// Remembers that `/values/timeseries/history` answered HTTP 404 on this
+  /// server so subsequent retries and range switches skip the dead probe.
+  bool _historyEndpointUnsupported = false;
+
+  /// Short-lived cache of discovered timeseries keys per entity so history
+  /// fetches reuse keys already returned by `getLatestTimeseries` or a prior
+  /// discovery instead of spending an extra `/keys/timeseries` RTT.
+  static const Duration _keysCacheTtl = Duration(minutes: 2);
+  final Map<String, ({List<String> keys, DateTime cachedAt})> _cachedKeysById =
+      {};
+  final Map<String, Future<List<String>>> _inFlightKeyDiscovery = {};
+  final Map<String, Future<List<String>>> _inFlightLatestKeys = {};
+
+  String _entityCacheKey(EntityId id) => '${id.entityType.wireValue}:${id.id}';
+
+  List<String>? _readCachedKeys(EntityId entityId) {
+    final entry = _cachedKeysById[_entityCacheKey(entityId)];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.cachedAt) > _keysCacheTtl) {
+      _cachedKeysById.remove(_entityCacheKey(entityId));
+      return null;
+    }
+    return entry.keys;
+  }
+
+  void _rememberKeys(EntityId entityId, Iterable<String> keys) {
+    final cleaned = keys
+        .map((k) => k.trim())
+        .where((k) => k.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (cleaned.isEmpty) return;
+    _cachedKeysById[_entityCacheKey(entityId)] = (
+      keys: List<String>.unmodifiable(cleaned),
+      cachedAt: DateTime.now(),
+    );
+  }
 
   @override
   Future<List<TbAttributeEntry>> getAttributes(
@@ -92,41 +132,92 @@ final class RestTelemetryRepository implements TelemetryRepository {
     EntityId entityId, {
     List<String>? keys,
   }) async {
-    final response = await _client.get<Map<String, dynamic>>(
-      '/api/plugins/telemetry/${entityId.entityType.wireValue}/${entityId.id}/values/timeseries',
-      queryParameters: <String, dynamic>{
-        if (keys != null && keys.isNotEmpty) 'keys': keys.join(','),
-        'useStrictDataTypes': true,
-      },
-    );
-    final parsed = _parseSeriesMap(response.data ?? const <String, dynamic>{});
-    return <String, TbTsPoint>{
-      for (final entry in parsed.entries)
-        if (entry.value.isNotEmpty) entry.key: entry.value.first,
-    };
+    final isUnfiltered = keys == null || keys.isEmpty;
+    final cacheKey = _entityCacheKey(entityId);
+    final keysCompleter = isUnfiltered ? Completer<List<String>>() : null;
+    if (keysCompleter != null) {
+      _inFlightLatestKeys[cacheKey] = keysCompleter.future;
+    }
+
+    try {
+      final response = await _client.get<Map<String, dynamic>>(
+        '/api/plugins/telemetry/${entityId.entityType.wireValue}/${entityId.id}/values/timeseries',
+        queryParameters: <String, dynamic>{
+          if (!isUnfiltered) 'keys': keys.join(','),
+          'useStrictDataTypes': true,
+        },
+      );
+      final parsed = _parseSeriesMap(
+        response.data ?? const <String, dynamic>{},
+      );
+      final latest = <String, TbTsPoint>{
+        for (final entry in parsed.entries)
+          if (entry.value.isNotEmpty) entry.key: entry.value.first,
+      };
+      // An unfiltered latest-values response returns every timeseries key with
+      // data for this entity; cache them so history calls skip /keys/timeseries.
+      if (isUnfiltered && latest.isNotEmpty) {
+        _rememberKeys(entityId, latest.keys);
+      }
+      if (keysCompleter != null && !keysCompleter.isCompleted) {
+        keysCompleter.complete(latest.keys.toList(growable: false));
+      }
+      return latest;
+    } catch (_) {
+      if (keysCompleter != null && !keysCompleter.isCompleted) {
+        keysCompleter.complete(const <String>[]);
+      }
+      rethrow;
+    } finally {
+      if (keysCompleter != null &&
+          identical(_inFlightLatestKeys[cacheKey], keysCompleter.future)) {
+        _inFlightLatestKeys.remove(cacheKey);
+      }
+    }
   }
 
   Future<List<String>> _discoverTimeseriesKeys(
     EntityId entityId, {
     CancelToken? cancelToken,
   }) async {
-    try {
-      final response = await _client.get<dynamic>(
-        '/api/plugins/telemetry/${entityId.entityType.wireValue}/${entityId.id}/keys/timeseries',
-        cancelToken: cancelToken,
-      );
-      // A non-list body (sparse/odd payload) means "no keys", not a crash.
-      final data = response.data;
-      if (data is! List) return const <String>[];
-      return data
-          .whereType<String>()
-          .map((k) => k.trim())
-          .where((k) => k.isNotEmpty)
-          .toList(growable: false);
-    } on TbFailure catch (e) {
-      if (e.type == TbFailureType.notFound) return const <String>[];
-      rethrow;
+    final cached = _readCachedKeys(entityId);
+    if (cached != null) return cached;
+
+    final cacheKey = _entityCacheKey(entityId);
+    final pendingLatest = _inFlightLatestKeys[cacheKey];
+    if (pendingLatest != null) {
+      final latestKeys = await pendingLatest;
+      if (latestKeys.isNotEmpty) return latestKeys;
     }
+
+    final existing = _inFlightKeyDiscovery[cacheKey];
+    if (existing != null) return existing;
+
+    final future = () async {
+      try {
+        final response = await _client.get<dynamic>(
+          '/api/plugins/telemetry/${entityId.entityType.wireValue}/${entityId.id}/keys/timeseries',
+          cancelToken: cancelToken,
+        );
+        // A non-list body (sparse/odd payload) means "no keys", not a crash.
+        final data = response.data;
+        if (data is! List) return const <String>[];
+        final keys = data
+            .whereType<String>()
+            .map((k) => k.trim())
+            .where((k) => k.isNotEmpty)
+            .toList(growable: false);
+        _rememberKeys(entityId, keys);
+        return keys;
+      } on TbFailure catch (e) {
+        if (e.type == TbFailureType.notFound) return const <String>[];
+        rethrow;
+      } finally {
+        _inFlightKeyDiscovery.remove(cacheKey);
+      }
+    }();
+    _inFlightKeyDiscovery[cacheKey] = future;
+    return future;
   }
 
   @override
@@ -158,6 +249,15 @@ final class RestTelemetryRepository implements TelemetryRepository {
     final entityPath =
         '/api/plugins/telemetry/${query.entityId.entityType.wireValue}/${query.entityId.id}/values/timeseries';
 
+    if (_historyEndpointUnsupported) {
+      final response = await _client.get<Map<String, dynamic>>(
+        entityPath,
+        queryParameters: baseParams,
+        cancelToken: cancelToken,
+      );
+      return _parseSeriesMap(response.data ?? const <String, dynamic>{});
+    }
+
     try {
       final response = await _client.get<Map<String, dynamic>>(
         '$entityPath/history',
@@ -168,6 +268,7 @@ final class RestTelemetryRepository implements TelemetryRepository {
     } on TbFailure catch (e) {
       // HTTP 404 ONLY fallback for pre-4.4 servers; never retry on 400/403.
       if (e.type != TbFailureType.notFound) rethrow;
+      _historyEndpointUnsupported = true;
       final fallback = await _client.get<Map<String, dynamic>>(
         entityPath,
         queryParameters: baseParams,
@@ -180,7 +281,8 @@ final class RestTelemetryRepository implements TelemetryRepository {
   Map<String, List<TbTsPoint>> _parseSeriesMap(Map<String, dynamic> raw) {
     final out = <String, List<TbTsPoint>>{};
     for (final entry in raw.entries) {
-      final list = entry.value as List<dynamic>? ?? const [];
+      final value = entry.value;
+      final list = value is List<dynamic> ? value : const <dynamic>[];
       out[entry.key] = list
           .whereType<Map<String, dynamic>>()
           .map(TbTsPoint.fromJson)

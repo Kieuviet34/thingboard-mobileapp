@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
+import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/auth/login/widgets/login_widget.dart';
 import 'package:thingsboard_democloud_app/core/auth/oauth/oauth_callback_page.dart';
 import 'package:thingsboard_democloud_app/core/auth/reset_password/reset_password_request_page.dart';
 import 'package:thingsboard_democloud_app/core/auth/two_factor/mfa_setup_page.dart';
@@ -336,6 +338,81 @@ void main() {
       expect(find.text('Sign-in failed'), findsOneWidget);
       expect(find.text('Back to login'), findsOneWidget);
     });
+
+    testWidgets(
+      'OAuthCallbackPage rejects unsolicited callback without pending in-app OAuth flow',
+      (WidgetTester tester) async {
+        final container = ProviderContainer(overrides: buildOverrides());
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: tbDarkTheme(),
+              home: OAuthCallbackPage(
+                accessToken: _testJwt(),
+                refreshToken: 'injected-refresh',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Sign-in failed'), findsOneWidget);
+        expect(
+          find.text('Unsolicited or expired OAuth2 callback'),
+          findsOneWidget,
+        );
+        expect(await storage.read(TbStorageKeys.accessToken), isNull);
+        expect(await storage.read(TbStorageKeys.refreshToken), isNull);
+      },
+    );
+
+    test(
+      'resolveSafeOAuthUrl allows https and rejects http, tel, sms, intent, and file schemes',
+      () {
+        const base = 'https://demo.tb.io/';
+        expect(
+          resolveSafeOAuthUrl(
+            baseUrl: base,
+            rawUrl: '/oauth2/authorization/google',
+          )?.toString(),
+          'https://demo.tb.io/oauth2/authorization/google',
+        );
+        expect(
+          resolveSafeOAuthUrl(
+            baseUrl: base,
+            rawUrl: 'https://accounts.google.com/o/oauth2/auth',
+          )?.toString(),
+          'https://accounts.google.com/o/oauth2/auth',
+        );
+
+        for (final unsafe in const [
+          'http://evil.example.com/oauth',
+          'tel:+84123456789',
+          'sms:12345',
+          'intent://scan/#Intent;scheme=zxing;end',
+          'file:///etc/passwd',
+          'javascript:alert(1)',
+        ]) {
+          expect(
+            resolveSafeOAuthUrl(baseUrl: base, rawUrl: unsafe),
+            isNull,
+            reason: 'Expected $unsafe to be rejected',
+          );
+        }
+
+        // Relative path against an http:// base URL is also rejected.
+        expect(
+          resolveSafeOAuthUrl(
+            baseUrl: 'http://insecure.tb.io/',
+            rawUrl: '/oauth2/authorization/google',
+          ),
+          isNull,
+        );
+      },
+    );
 
     testWidgets(
       'QrCodeScannerPage simulates QR login and device claim with reduced motion',

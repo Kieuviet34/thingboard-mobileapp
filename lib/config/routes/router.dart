@@ -111,14 +111,20 @@ String? tbAuthRedirect({
   required AsyncValue<AuthState> auth,
   required Uri uri,
   bool isDebugMode = kDebugMode,
+  bool hasPendingOAuth = false,
 }) {
   final path = uri.path.isEmpty ? '/' : uri.path;
   final isBootPath = path == '/' || path == AppRoutes.splash;
 
   // Custom-scheme OAuth2 deep links arrive as `<scheme>://callback?accessToken=...`
-  // and are normalized onto the dedicated callback route.
+  // and are accepted only when an in-app OAuth2 login flow is pending.
   if (uri.queryParameters.containsKey('accessToken') &&
       path != AppRoutes.oauthCallback) {
+    if (!hasPendingOAuth) {
+      return auth.valueOrNull is AuthAuthenticated
+          ? AppRoutes.home
+          : AppRoutes.login;
+    }
     return Uri(
       path: AppRoutes.oauthCallback,
       queryParameters: uri.queryParameters,
@@ -257,6 +263,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       auth: ref.read(authSessionProvider),
       uri: state.uri,
       isDebugMode: ref.read(adminDebugModeProvider),
+      hasPendingOAuth: ref.read(pendingOAuthFlowProvider.notifier).isPending,
     ),
     routes: [
       GoRoute(

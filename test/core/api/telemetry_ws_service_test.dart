@@ -364,6 +364,7 @@ void main() {
         expect(service.currentState, WsConnectionState.disconnected);
 
         await service.handleAppLifecycleState(AppLifecycleState.resumed);
+        await Future<void>.delayed(Duration.zero);
         expect(channels.length, 2);
         expect(service.currentState, WsConnectionState.authenticated);
 
@@ -449,6 +450,7 @@ void main() {
         addTearDown(container.dispose);
 
         await container.read(telemetryWsServiceProvider).connect();
+        await Future<void>.delayed(Duration.zero);
         expect(
           container.read(telemetryWsServiceProvider).currentState,
           WsConnectionState.authenticated,

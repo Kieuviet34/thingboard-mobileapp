@@ -439,6 +439,10 @@ void main() {
           },
         );
 
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -519,6 +523,50 @@ void main() {
           tileLayer.urlTemplate,
           'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
         );
+
+        // Toggle to Vietnam provincial choropleth overview and back to detailed pins
+        final viewModeBtn = find.byKey(
+          const Key('dashboard-map-view-mode-btn'),
+        );
+        expect(viewModeBtn, findsOneWidget);
+        expect(
+          tester.getSize(viewModeBtn).width,
+          greaterThanOrEqualTo(DesignTokens.minTouchTarget),
+        );
+        expect(
+          tester.getSize(viewModeBtn).height,
+          greaterThanOrEqualTo(DesignTokens.minTouchTarget),
+        );
+
+        await tester.ensureVisible(viewModeBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(viewModeBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TileLayer), findsNothing);
+        expect(
+          find.byKey(const Key('vietnam-province-polygon-layer')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('province-cluster-HN')), findsOneWidget);
+        expect(
+          find.byKey(const Key('province-alert-badge-HN')),
+          findsOneWidget,
+        );
+
+        // Tap Hanoi cluster to zoom back into detailed street view
+        final hanoiCluster = find.byKey(const Key('province-cluster-HN'));
+        await tester.ensureVisible(hanoiCluster);
+        await tester.pumpAndSettle();
+        await tester.tap(hanoiCluster);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TileLayer), findsOneWidget);
+        expect(
+          find.byKey(const Key('dashboard-pin-station-1')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

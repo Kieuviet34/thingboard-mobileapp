@@ -232,5 +232,129 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'transitions to Vietnam 34-province choropleth with cluster badges when zoomed out and back to detailed pins when zoomed in',
+      (tester) async {
+        final prefs = FakeAppPreferences(sessionMode: SessionMode.demo);
+        final storage = FakeSecureStorage();
+
+        final seedContainer = ProviderContainer();
+        final mockDevices = seedContainer.read(devicesProvider);
+        final mockAlarms = seedContainer.read(alarmsProvider);
+        seedContainer.dispose();
+
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              tbAppPreferencesProvider.overrideWithValue(prefs),
+              tbStorageProvider.overrideWithValue(storage),
+              serverConfigProvider.overrideWith(
+                _DemoServerConfigController.new,
+              ),
+              deviceRepositoryProvider.overrideWithValue(
+                DemoDeviceRepository(mockDevices),
+              ),
+              telemetryRepositoryProvider.overrideWithValue(
+                DemoTelemetryRepository(mockDevices),
+              ),
+              alarmRepositoryProvider.overrideWithValue(
+                DemoAlarmRepository(mockAlarms),
+              ),
+            ],
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                textScaler: TextScaler.linear(2.0),
+                disableAnimations: true,
+              ),
+              child: MaterialApp(
+                theme: tbDarkTheme(),
+                home: const Scaffold(
+                  body: SingleChildScrollView(child: TbSensorMapSection()),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Starts zoomed-in (detailed street map with individual sensor pins)
+        expect(find.byType(TileLayer), findsOneWidget);
+        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
+        expect(
+          find.byKey(const Key('vietnam-province-cluster-layer')),
+          findsNothing,
+        );
+
+        // Overview/Detail toggle meets >= 48dp touch target
+        final viewModeBtn = find.byKey(const Key('sensor-map-view-mode-btn'));
+        expect(viewModeBtn, findsOneWidget);
+        expect(tester.getSize(viewModeBtn).width, greaterThanOrEqualTo(48.0));
+        expect(tester.getSize(viewModeBtn).height, greaterThanOrEqualTo(48.0));
+
+        // Zoom out via zoom-out button until below overview threshold (< 10.5)
+        final zoomOutBtn = find.byKey(const Key('sensor-map-zoom-out-btn'));
+        await tester.ensureVisible(zoomOutBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(zoomOutBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(zoomOutBtn);
+        await tester.pumpAndSettle();
+
+        // Now in Vietnam provincial choropleth overview mode
+        expect(find.byType(TileLayer), findsNothing);
+        expect(
+          find.byKey(const Key('vietnam-province-polygon-layer')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('vietnam-province-cluster-layer')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('province-cluster-HN')), findsOneWidget);
+        expect(
+          find.byKey(const Key('province-total-badge-HN')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('province-alert-badge-HN')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('sensor-pin-dev-7')), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // Tapping Hanoi province cluster zooms back into detailed street view
+        final hanoiCluster = find.byKey(const Key('province-cluster-HN'));
+        await tester.ensureVisible(hanoiCluster);
+        await tester.pumpAndSettle();
+        await tester.tap(hanoiCluster);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TileLayer), findsOneWidget);
+        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
+        expect(
+          find.byKey(const Key('vietnam-province-cluster-layer')),
+          findsNothing,
+        );
+
+        // One-tap overview toggle jumps straight back to provincial choropleth
+        await tester.ensureVisible(viewModeBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(viewModeBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TileLayer), findsNothing);
+        expect(
+          find.byKey(const Key('vietnam-province-cluster-layer')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

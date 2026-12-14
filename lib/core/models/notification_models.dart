@@ -18,13 +18,12 @@ class TbNotification {
   });
 
   factory TbNotification.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final infoMap = json['info'] as Map<String, dynamic>? ?? const {};
     final severityWire = infoMap['alarmSeverity'] as String?;
     final readFlag = json['read'] as bool?;
     final statusStr = json['status'] as String?;
     return TbNotification(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       subject: json['subject'] as String? ?? '',
       text: json['text'] as String? ?? '',
       createdTime: (json['createdTime'] as num?)?.toInt() ?? 0,

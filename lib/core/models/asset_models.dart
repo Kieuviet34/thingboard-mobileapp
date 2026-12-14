@@ -32,10 +32,9 @@ class TbAssetProfileInfo {
   });
 
   factory TbAssetProfileInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final dashObj = EntityId.maybeFromJson(json['defaultDashboardId']);
     return TbAssetProfileInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       name: json['name'] as String? ?? '',
       image: json['image'] as String?,
       defaultDashboardId: dashObj?.id,
@@ -64,13 +63,12 @@ class TbAssetInfo {
   });
 
   factory TbAssetInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final profileObj = EntityId.maybeFromJson(json['assetProfileId']);
     final customerObj = EntityId.maybeFromJson(json['customerId']);
     final owner = json['ownerName'] as String?;
     final customerTitle = json['customerTitle'] as String?;
     return TbAssetInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       name: json['name'] as String? ?? '',
       type: json['type'] as String? ?? '',
       label: json['label'] as String? ?? '',

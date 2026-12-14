@@ -81,9 +81,11 @@ class EntityId {
   const EntityId({required this.entityType, required this.id});
 
   factory EntityId.fromJson(Map<String, dynamic> json) {
+    final rawType = json['entityType'];
+    final rawId = json['id'];
     return EntityId(
-      entityType: EntityType.fromWire(json['entityType'] as String?),
-      id: json['id'] as String? ?? '',
+      entityType: EntityType.fromWire(rawType is String ? rawType : null),
+      id: rawId is String ? rawId : '',
     );
   }
 
@@ -93,6 +95,19 @@ class EntityId {
       return parsed.id.isEmpty ? null : parsed;
     }
     return null;
+  }
+
+  /// Extracts an ID string from either a raw [String] or an `{entityType, id}`
+  /// map without throwing if [value] is an empty-ID map or unexpected type.
+  static String extractId(Object? value) {
+    if (value is String) return value;
+    return maybeFromJson(value)?.id ?? '';
+  }
+
+  /// Same as [extractId], returning `null` when empty or absent.
+  static String? maybeExtractId(Object? value) {
+    final id = extractId(value);
+    return id.isEmpty ? null : id;
   }
 
   final EntityType entityType;

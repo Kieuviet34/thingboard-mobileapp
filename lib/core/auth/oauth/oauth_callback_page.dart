@@ -11,6 +11,41 @@ import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_empty_state.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_progress_indicator.dart';
 
+/// Tracks an in-app initiated OAuth2 login so unsolicited deep-link callbacks
+/// (`org.thingsboard.pe.app.auth://callback?...`) cannot inject a session.
+class PendingOAuthFlowNotifier extends Notifier<DateTime?> {
+  static const Duration ttl = Duration(minutes: 10);
+
+  @override
+  DateTime? build() => null;
+
+  bool get isPending {
+    final startedAt = state;
+    if (startedAt == null) return false;
+    return DateTime.now().difference(startedAt) <= ttl;
+  }
+
+  void start() {
+    state = DateTime.now();
+  }
+
+  /// Atomically validates and consumes the pending OAuth2 login attempt.
+  bool consume() {
+    final valid = isPending;
+    state = null;
+    return valid;
+  }
+
+  void clear() {
+    state = null;
+  }
+}
+
+final pendingOAuthFlowProvider =
+    NotifierProvider<PendingOAuthFlowNotifier, DateTime?>(
+      PendingOAuthFlowNotifier.new,
+    );
+
 /// Deep-link callback receiver for `org.thingsboard.pe.app.auth://...` or
 /// `/oauth2/callback?accessToken=...&refreshToken=...`.
 class OAuthCallbackPage extends ConsumerStatefulWidget {
@@ -26,6 +61,7 @@ class OAuthCallbackPage extends ConsumerStatefulWidget {
 class _OAuthCallbackPageState extends ConsumerState<OAuthCallbackPage> {
   bool _started = false;
   bool _missingToken = false;
+  bool _unsolicited = false;
 
   @override
   void didChangeDependencies() {
@@ -37,7 +73,15 @@ class _OAuthCallbackPageState extends ConsumerState<OAuthCallbackPage> {
       _missingToken = true;
       return;
     }
+    if (!ref.read(pendingOAuthFlowProvider.notifier).isPending) {
+      _unsolicited = true;
+      return;
+    }
     Future<void>.microtask(() async {
+      if (!ref.read(pendingOAuthFlowProvider.notifier).consume()) {
+        if (mounted) setState(() => _unsolicited = true);
+        return;
+      }
       await ref
           .read(authSessionProvider.notifier)
           .completeOAuth2(
@@ -54,6 +98,11 @@ class _OAuthCallbackPageState extends ConsumerState<OAuthCallbackPage> {
     final authError = authAsync.error;
     final errorMessage = _missingToken
         ? l10n.tr('Thiếu mã truy cập OAuth2', 'Missing OAuth2 access token')
+        : _unsolicited
+        ? l10n.tr(
+            'Phiên đăng nhập OAuth2 không hợp lệ hoặc đã hết hạn',
+            'Unsolicited or expired OAuth2 callback',
+          )
         : (authAsync.hasError
               ? (authError is TbFailure
                     ? authError.message

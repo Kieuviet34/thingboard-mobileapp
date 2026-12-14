@@ -67,11 +67,10 @@ class TbAuditLog {
   });
 
   factory TbAuditLog.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final entityObj = EntityId.maybeFromJson(json['entityId']);
     final userObj = EntityId.maybeFromJson(json['userId']);
     return TbAuditLog(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       entityName: json['entityName'] as String? ?? '',
       entityType: entityObj?.entityType ?? EntityType.unknown,
       actionType: json['actionType'] as String? ?? '',

@@ -9,16 +9,20 @@ import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/dashboard_controller.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_province_boundaries.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_config_sheet.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_vietnam_choropleth_layer.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_section_card.dart';
 
 /// Material Design 3 OpenStreetMap view card for `DashboardDetailsPage`.
 /// Consumes `dashboardMapTileLayerProvider` (defaulting to OpenStreetMap) and
-/// renders live device coordinate pins with >= 48dp accessible controls.
+/// transitions between Vietnam provincial choropleth clusters (zoomed out) and
+/// live device coordinate pins (zoomed in) with >= 48dp accessible controls.
 class TbDashboardMapCard extends ConsumerStatefulWidget {
   const TbDashboardMapCard({super.key, required this.pins});
 
@@ -30,11 +34,48 @@ class TbDashboardMapCard extends ConsumerStatefulWidget {
 
 class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
   final MapController _mapController = MapController();
+  late double _currentZoom;
+  String? _focusedProvinceCode;
+
+  bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentZoom = _defaultZoom;
+  }
 
   @override
   void dispose() {
     _mapController.dispose();
     super.dispose();
+  }
+
+  void _handlePositionChanged(MapCamera camera) {
+    final nextZoom = camera.zoom;
+    final prevOverview = _currentZoom < kMapProvinceOverviewThreshold;
+    final nextOverview = nextZoom < kMapProvinceOverviewThreshold;
+    final prevDense = _currentZoom >= 6.4;
+    final nextDense = nextZoom >= 6.4;
+    if (prevOverview != nextOverview ||
+        (nextOverview && prevDense != nextDense)) {
+      if (mounted) {
+        setState(() => _currentZoom = nextZoom);
+      }
+    } else {
+      _currentZoom = nextZoom;
+    }
+  }
+
+  void _moveCamera(LatLng center, double zoom, {String? provinceCode}) {
+    final clamped = zoom.clamp(4.0, 18.0);
+    _mapController.move(center, clamped);
+    if (mounted) {
+      setState(() {
+        _currentZoom = clamped;
+        _focusedProvinceCode = provinceCode;
+      });
+    }
   }
 
   LatLng _computeCenter() {
@@ -50,7 +91,7 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
     return LatLng(sumLat / widget.pins.length, sumLon / widget.pins.length);
   }
 
-  double get _defaultZoom => widget.pins.length <= 1 ? 14.2 : 12.6;
+  double get _defaultZoom => widget.pins.length <= 1 ? 14.2 : kMapDetailZoom;
 
   String _headerBadgeText(TbStrings l10n) {
     if (widget.pins.length == 1) {
@@ -79,6 +120,20 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final tileSpec = ref.watch(dashboardMapTileLayerProvider(isDark));
     final tileProviderFactory = ref.watch(tbMapTileProviderFactory);
+    final provinceGeometries =
+        ref.watch(vietnamProvinceBoundariesProvider).valueOrNull ??
+        const <String, VietnamProvinceGeometry>{};
+    final provinceClusters = aggregateProvinceClusters<DashboardMapPin>(
+      items: widget.pins,
+      provinceOf: (p) =>
+          nearestVietnamAdminUnit(p.geoPoint.latitude, p.geoPoint.longitude),
+      pointOf: (p) => LatLng(p.geoPoint.latitude, p.geoPoint.longitude),
+      isAlarm: (p) => p.isActive && p.tone == SensorReadingTone.critical,
+      isWatch: (p) => p.isActive && p.tone == SensorReadingTone.watch,
+      isOffline: (p) => !p.isActive || p.tone == SensorReadingTone.offline,
+      geometries: provinceGeometries,
+    );
+    final isOverviewMode = _isOverviewMode;
     final badgeText = _headerBadgeText(l10n);
 
     return TbSectionCard(
@@ -122,35 +177,65 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
                 options: MapOptions(
                   initialCenter: _computeCenter(),
                   initialZoom: _defaultZoom,
-                  minZoom: 3,
+                  minZoom: 4,
                   maxZoom: 18,
+                  backgroundColor: isOverviewMode
+                      ? vietnamOverviewBackdropColor(isDark: isDark)
+                      : scheme.surfaceContainerLow,
+                  onPositionChanged: (camera, _) =>
+                      _handlePositionChanged(camera),
                 ),
                 children: [
-                  TileLayer(
-                    urlTemplate: tileSpec.urlTemplate,
-                    subdomains: tileSpec.subdomains,
-                    userAgentPackageName: tileSpec.userAgentPackageName,
-                    tileProvider: tileProviderFactory(),
-                  ),
-                  MarkerLayer(
-                    markers: [
-                      for (final pin in widget.pins)
-                        Marker(
-                          point: LatLng(
-                            pin.geoPoint.latitude,
-                            pin.geoPoint.longitude,
+                  if (!isOverviewMode)
+                    TileLayer(
+                      urlTemplate: tileSpec.urlTemplate,
+                      subdomains: tileSpec.subdomains,
+                      userAgentPackageName: tileSpec.userAgentPackageName,
+                      tileProvider: tileProviderFactory(),
+                    ),
+                  if (provinceGeometries.isNotEmpty)
+                    buildVietnamChoroplethPolygonLayer(
+                      geometries: provinceGeometries,
+                      clusters: provinceClusters,
+                      isOverviewMode: isOverviewMode,
+                      isDark: isDark,
+                      focusedProvinceCode: _focusedProvinceCode,
+                    ),
+                  if (isOverviewMode)
+                    buildVietnamProvinceClusterLayer(
+                      context: context,
+                      geometries: provinceGeometries,
+                      clusters: provinceClusters,
+                      currentZoom: _currentZoom,
+                      focusedProvinceCode: _focusedProvinceCode,
+                      onSelectProvince: (unit, targetCenter) {
+                        _moveCamera(
+                          targetCenter,
+                          _defaultZoom,
+                          provinceCode: unit.code,
+                        );
+                      },
+                    )
+                  else
+                    MarkerLayer(
+                      markers: [
+                        for (final pin in widget.pins)
+                          Marker(
+                            point: LatLng(
+                              pin.geoPoint.latitude,
+                              pin.geoPoint.longitude,
+                            ),
+                            width: 156,
+                            height: 68,
+                            alignment: Alignment.topCenter,
+                            child: _DashboardPinMarker(
+                              key: Key('dashboard-pin-${pin.entityId.id}'),
+                              pin: pin,
+                              onTap: () => _openEntityIfDevice(context, pin),
+                            ),
                           ),
-                          width: 156,
-                          height: 68,
-                          alignment: Alignment.topCenter,
-                          child: _DashboardPinMarker(
-                            key: Key('dashboard-pin-${pin.entityId.id}'),
-                            pin: pin,
-                            onTap: () => _openEntityIfDevice(context, pin),
-                          ),
-                        ),
-                    ],
-                  ),
+                      ],
+                    ),
                 ],
               ),
               Positioned(
@@ -160,11 +245,31 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _DashboardMapControlButton(
+                      key: const Key('dashboard-map-view-mode-btn'),
+                      tooltip: isOverviewMode
+                          ? l10n.tr('Bản đồ chi tiết', 'Detailed map')
+                          : l10n.tr('Toàn cảnh vùng', 'Regional overview'),
+                      icon: isOverviewMode
+                          ? Icons.map_outlined
+                          : Icons.public_outlined,
+                      onPressed: () {
+                        if (isOverviewMode) {
+                          _moveCamera(_computeCenter(), _defaultZoom);
+                        } else {
+                          _moveCamera(
+                            _computeCenter(),
+                            kMapProvinceOverviewZoom,
+                          );
+                        }
+                      },
+                    ),
+                    const SizedBox(width: DesignTokens.spacing4),
+                    _DashboardMapControlButton(
                       key: const Key('dashboard-map-recenter-btn'),
                       tooltip: l10n.tr('Về trung tâm', 'Recenter map'),
                       icon: Icons.center_focus_strong_outlined,
                       onPressed: () {
-                        _mapController.move(_computeCenter(), _defaultZoom);
+                        _moveCamera(_computeCenter(), _defaultZoom);
                       },
                     ),
                     const SizedBox(width: DesignTokens.spacing4),
@@ -193,7 +298,12 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
                         vertical: DesignTokens.spacing2,
                       ),
                       child: Text(
-                        tileSpec.attributionLabel,
+                        isOverviewMode
+                            ? l10n.tr(
+                                'Tổng quan 34 tỉnh/TP',
+                                '34 Provinces Overview',
+                              )
+                            : tileSpec.attributionLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: textTheme.labelSmall?.copyWith(

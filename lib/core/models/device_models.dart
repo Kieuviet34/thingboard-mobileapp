@@ -49,10 +49,9 @@ class TbDeviceProfileSummary {
     int activeCount = 0,
     int inactiveCount = 0,
   }) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final dashObj = EntityId.maybeFromJson(json['defaultDashboardId']);
     return TbDeviceProfileSummary(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       name: json['name'] as String? ?? '',
       image: json['image'] as String?,
       defaultDashboardId: dashObj?.id,
@@ -110,7 +109,6 @@ class TbDeviceInfo {
   static const String nullUuid = '13814000-1dd2-11b2-8080-808080808080';
 
   factory TbDeviceInfo.fromJson(Map<String, dynamic> json) {
-    final idObj = EntityId.maybeFromJson(json['id']);
     final tenantObj = EntityId.maybeFromJson(json['tenantId']);
     final profileObj = EntityId.maybeFromJson(json['deviceProfileId']);
     final customerObj = EntityId.maybeFromJson(json['customerId']);
@@ -137,7 +135,7 @@ class TbDeviceInfo {
         json['deviceProfileName'] as String? ?? resolvedType;
 
     return TbDeviceInfo(
-      id: idObj?.id ?? (json['id'] as String? ?? ''),
+      id: EntityId.extractId(json['id']),
       name: json['name'] as String? ?? '',
       type: resolvedType,
       label: json['label'] as String? ?? '',

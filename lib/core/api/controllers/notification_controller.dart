@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/paged_list_notifier.dart';
@@ -117,24 +119,52 @@ final unreadNotificationsCountProvider = StreamProvider.autoDispose<int>((ref) {
   }
 
   final ws = ref.watch(telemetryWsServiceProvider);
-  return _liveUnreadCountStream(repo: repo, ws: ws);
-});
+  final controller = StreamController<int>();
+  StreamSubscription<Map<String, dynamic>>? wsSub;
+  var disposed = false;
 
-Stream<int> _liveUnreadCountStream({
-  required NotificationRepository repo,
-  required TbWebSocketService ws,
-}) async* {
-  final initialCount = await repo.getUnreadCount();
-  yield initialCount;
-
-  final stream = ws.subscribe(type: WsCommandType.notificationsCount);
-  await for (final frame in stream) {
-    final count = (frame['totalUnreadCount'] as num?)?.toInt();
-    if (count != null) {
-      yield count;
+  ref.onDispose(() {
+    disposed = true;
+    final sub = wsSub;
+    wsSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
     }
-  }
-}
+    if (!controller.isClosed) {
+      unawaited(controller.close());
+    }
+  });
+
+  unawaited(() async {
+    try {
+      final initialCount = await repo.getUnreadCount();
+      if (disposed || controller.isClosed) return;
+      controller.add(initialCount);
+    } catch (error, stackTrace) {
+      if (disposed || controller.isClosed) return;
+      controller.addError(error, stackTrace);
+      return;
+    }
+
+    if (disposed || controller.isClosed) return;
+    wsSub = ws
+        .subscribe(type: WsCommandType.notificationsCount)
+        .listen(
+          (frame) {
+            if (disposed || controller.isClosed) return;
+            final count = (frame['totalUnreadCount'] as num?)?.toInt();
+            if (count != null) {
+              controller.add(count);
+            }
+          },
+          onError: (_) {
+            // Keep last REST/WS unread count; tolerate TB 3.3 WS errors.
+          },
+        );
+  }());
+
+  return controller.stream;
+});
 
 class NotificationSettingsNotifier
     extends AutoDisposeAsyncNotifier<TbUserNotificationSettings> {

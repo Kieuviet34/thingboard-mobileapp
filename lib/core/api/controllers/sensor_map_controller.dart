@@ -331,6 +331,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
   ];
 
   void _cleanupSubscriptions() {
+    _buildGen++;
     _cancelToken?.cancel('Rebuilding or disposing sensor map');
     _cancelToken = null;
     final eSub = _entityDataSub;
@@ -347,8 +348,8 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
 
   @override
   Future<SensorMapSnapshot> build() async {
-    final gen = ++_buildGen;
     _cleanupSubscriptions();
+    final gen = _buildGen;
     ref.onDispose(_cleanupSubscriptions);
 
     final cancelToken = CancelToken();
@@ -491,8 +492,12 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
   }
 
   Future<void> refresh() async {
-    state = const AsyncLoading<SensorMapSnapshot>();
-    state = await AsyncValue.guard(build);
+    ref.invalidateSelf();
+    try {
+      await future;
+    } catch (_) {
+      // Build errors are already captured in provider state.
+    }
   }
 
   /// Updates or removes an alarm in place when acknowledged/cleared from the UI.

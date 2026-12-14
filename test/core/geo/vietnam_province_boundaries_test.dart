@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/geo/vietnam_province_boundaries.dart';
@@ -70,6 +71,71 @@ void main() {
         expect(hcm.totalCount, 1);
         expect(hcm.offlineCount, 1);
         expect(hcm.alertCount, 0);
+      },
+    );
+
+    test(
+      'vietnamProvinceBoundariesProvider does not cache empty map on transient failure and retries after invalidation',
+      () async {
+        final realJson = await rootBundle.loadString(
+          kVietnamProvinceBoundariesAsset,
+        );
+        var attempts = 0;
+
+        final container = ProviderContainer(
+          overrides: [
+            vietnamProvinceBoundariesAssetLoaderProvider.overrideWithValue(
+              () async {
+                attempts += 1;
+                if (attempts == 1) {
+                  throw StateError('transient asset load error');
+                }
+                return realJson;
+              },
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await expectLater(
+          container.read(vietnamProvinceBoundariesProvider.future),
+          throwsA(isA<StateError>()),
+        );
+        expect(attempts, 1);
+
+        container.invalidate(vietnamProvinceBoundariesProvider);
+        final geometries = await container.read(
+          vietnamProvinceBoundariesProvider.future,
+        );
+        expect(attempts, 2);
+        expect(geometries.length, 34);
+      },
+    );
+
+    test(
+      'buildVietnamChoroplethPolygonLayer memoizes polygon list for unchanged inputs',
+      () async {
+        final raw = await rootBundle.loadString(
+          kVietnamProvinceBoundariesAsset,
+        );
+        final geometries = parseVietnamProvinceBoundariesJson(raw);
+
+        final layer1 = buildVietnamChoroplethPolygonLayer(
+          geometries: geometries,
+          clusters: const {},
+          isOverviewMode: true,
+          isDark: false,
+          focusedProvinceCode: 'HN',
+        );
+        final layer2 = buildVietnamChoroplethPolygonLayer(
+          geometries: geometries,
+          clusters: const {},
+          isOverviewMode: true,
+          isDark: false,
+          focusedProvinceCode: 'HN',
+        );
+
+        expect(identical(layer1.polygons, layer2.polygons), isTrue);
       },
     );
   });

@@ -109,6 +109,42 @@ Map<String, ProvinceClusterSummary> aggregateProvinceClusters<T>({
   return Map<String, ProvinceClusterSummary>.unmodifiable(out);
 }
 
+final RegExp _viCityPrefixPattern = RegExp(r'^TP\.\s*');
+final RegExp _enCitySuffixPattern = RegExp(r'\s+City$');
+final Paint _provinceTextStrokePaint = Paint()
+  ..style = PaintingStyle.stroke
+  ..strokeWidth = 3.2
+  ..strokeJoin = StrokeJoin.round
+  ..color = const Color(0xE6081629);
+
+({
+  Map<String, VietnamProvinceGeometry> geometries,
+  bool isOverviewMode,
+  bool isDark,
+  String? focusedProvinceCode,
+  String clusterSignature,
+  List<Polygon<Object>> polygons,
+})?
+_cachedChoroplethPolygons;
+
+String _clusterStyleSignature(
+  Map<String, ProvinceClusterSummary> clusters,
+  bool isOverviewMode,
+) {
+  if (!isOverviewMode || clusters.isEmpty) return '';
+  final codes = clusters.keys.toList()..sort();
+  final buf = StringBuffer();
+  for (final code in codes) {
+    final c = clusters[code]!;
+    if (!c.hasSensors) continue;
+    buf
+      ..write(code)
+      ..write(c.alertCount > 0 ? ':!' : ':s')
+      ..write(',');
+  }
+  return buf.toString();
+}
+
 /// Ocean/canvas backdrop color for the zoomed-out regional choropleth map.
 Color vietnamOverviewBackdropColor({required bool isDark}) =>
     isDark ? const Color(0xFF102A49) : const Color(0xFF1A4370);
@@ -127,6 +163,20 @@ PolygonLayer buildVietnamChoroplethPolygonLayer({
   required bool isDark,
   String? focusedProvinceCode,
 }) {
+  final signature = _clusterStyleSignature(clusters, isOverviewMode);
+  final cached = _cachedChoroplethPolygons;
+  if (cached != null &&
+      identical(cached.geometries, geometries) &&
+      cached.isOverviewMode == isOverviewMode &&
+      cached.isDark == isDark &&
+      cached.focusedProvinceCode == focusedProvinceCode &&
+      cached.clusterSignature == signature) {
+    return PolygonLayer(
+      key: const Key('vietnam-province-polygon-layer'),
+      polygons: cached.polygons,
+    );
+  }
+
   final polygons = <Polygon<Object>>[];
 
   final baseFill = isDark ? const Color(0xFF1E4B7A) : const Color(0xFF235689);
@@ -150,15 +200,15 @@ PolygonLayer buildVietnamChoroplethPolygonLayer({
     ..sort((a, b) {
       final aRank = a.code == focusedProvinceCode
           ? 2
-          : (clusters.containsKey(a.code) ? 1 : 0);
+          : (isOverviewMode && clusters.containsKey(a.code) ? 1 : 0);
       final bRank = b.code == focusedProvinceCode
           ? 2
-          : (clusters.containsKey(b.code) ? 1 : 0);
+          : (isOverviewMode && clusters.containsKey(b.code) ? 1 : 0);
       return aRank.compareTo(bRank);
     });
 
   for (final geom in ordered) {
-    final cluster = clusters[geom.code];
+    final cluster = isOverviewMode ? clusters[geom.code] : null;
     final hasSensors = cluster != null && cluster.hasSensors;
     final hasAlert = cluster != null && cluster.alertCount > 0;
     final isFocused = geom.code == focusedProvinceCode;
@@ -193,9 +243,19 @@ PolygonLayer buildVietnamChoroplethPolygonLayer({
     }
   }
 
+  final unmodifiable = List<Polygon<Object>>.unmodifiable(polygons);
+  _cachedChoroplethPolygons = (
+    geometries: geometries,
+    isOverviewMode: isOverviewMode,
+    isDark: isDark,
+    focusedProvinceCode: focusedProvinceCode,
+    clusterSignature: signature,
+    polygons: unmodifiable,
+  );
+
   return PolygonLayer(
     key: const Key('vietnam-province-polygon-layer'),
-    polygons: polygons,
+    polygons: unmodifiable,
   );
 }
 
@@ -204,9 +264,9 @@ PolygonLayer buildVietnamChoroplethPolygonLayer({
 String compactProvinceMapLabel(VietnamAdminUnit unit, {required bool isVi}) {
   if (isVi) {
     if (unit.code == 'HCM') return 'TP. HCM';
-    return unit.nameVi.replaceFirst(RegExp(r'^TP\.\s*'), '');
+    return unit.nameVi.replaceFirst(_viCityPrefixPattern, '');
   }
-  return unit.nameEn.replaceFirst(RegExp(r'\s+City$'), '');
+  return unit.nameEn.replaceFirst(_enCitySuffixPattern, '');
 }
 
 /// Builds the zoomed-out province labels and circular cluster count badges
@@ -493,13 +553,7 @@ class _OutlinedProvinceText extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: baseStyle.copyWith(
-            foreground: Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 3.2
-              ..strokeJoin = StrokeJoin.round
-              ..color = const Color(0xE6081629),
-          ),
+          style: baseStyle.copyWith(foreground: _provinceTextStrokePaint),
         ),
         Text(
           label,

@@ -37,7 +37,19 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
   late double _currentZoom;
   String? _focusedProvinceCode;
 
+  TileProvider? _tileProvider;
+  TileProvider Function()? _lastTileProviderFactory;
+
   bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
+
+  TileProvider _resolveTileProvider(TileProvider Function() factory) {
+    if (_tileProvider == null || !identical(_lastTileProviderFactory, factory)) {
+      _tileProvider?.dispose();
+      _lastTileProviderFactory = factory;
+      _tileProvider = factory();
+    }
+    return _tileProvider!;
+  }
 
   @override
   void initState() {
@@ -47,6 +59,8 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
 
   @override
   void dispose() {
+    _tileProvider?.dispose();
+    _tileProvider = null;
     _mapController.dispose();
     super.dispose();
   }
@@ -123,17 +137,21 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
     final provinceGeometries =
         ref.watch(vietnamProvinceBoundariesProvider).valueOrNull ??
         const <String, VietnamProvinceGeometry>{};
-    final provinceClusters = aggregateProvinceClusters<DashboardMapPin>(
-      items: widget.pins,
-      provinceOf: (p) =>
-          nearestVietnamAdminUnit(p.geoPoint.latitude, p.geoPoint.longitude),
-      pointOf: (p) => LatLng(p.geoPoint.latitude, p.geoPoint.longitude),
-      isAlarm: (p) => p.isActive && p.tone == SensorReadingTone.critical,
-      isWatch: (p) => p.isActive && p.tone == SensorReadingTone.watch,
-      isOffline: (p) => !p.isActive || p.tone == SensorReadingTone.offline,
-      geometries: provinceGeometries,
-    );
     final isOverviewMode = _isOverviewMode;
+    final provinceClusters = isOverviewMode
+        ? aggregateProvinceClusters<DashboardMapPin>(
+            items: widget.pins,
+            provinceOf: (p) => nearestVietnamAdminUnit(
+              p.geoPoint.latitude,
+              p.geoPoint.longitude,
+            ),
+            pointOf: (p) => LatLng(p.geoPoint.latitude, p.geoPoint.longitude),
+            isAlarm: (p) => p.isActive && p.tone == SensorReadingTone.critical,
+            isWatch: (p) => p.isActive && p.tone == SensorReadingTone.watch,
+            isOffline: (p) => !p.isActive || p.tone == SensorReadingTone.offline,
+            geometries: provinceGeometries,
+          )
+        : const <String, ProvinceClusterSummary>{};
     final badgeText = _headerBadgeText(l10n);
 
     return TbSectionCard(
@@ -191,7 +209,7 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
                       urlTemplate: tileSpec.urlTemplate,
                       subdomains: tileSpec.subdomains,
                       userAgentPackageName: tileSpec.userAgentPackageName,
-                      tileProvider: tileProviderFactory(),
+                      tileProvider: _resolveTileProvider(tileProviderFactory),
                     ),
                   if (provinceGeometries.isNotEmpty)
                     buildVietnamChoroplethPolygonLayer(

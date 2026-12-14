@@ -51,9 +51,17 @@ class HomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final mode = ref.watch(serverConfigProvider.select((s) => s.mode));
-    final isWsOnline = ref.watch(wsStableLiveProvider);
     final mapAsync = ref.watch(sensorMapControllerProvider);
-    final alarmsAsync = ref.watch(alarmsListProvider(const TbAlarmFilter()));
+    final alarmSummary = ref.watch(
+      alarmsListProvider(const TbAlarmFilter()).select(
+        (a) => (
+          activeCount: (a.valueOrNull?.items ?? const <TbAlarmInfo>[])
+              .where((x) => !x.cleared && !x.acknowledged)
+              .length,
+          isLoading: a.isLoading,
+        ),
+      ),
+    );
     final profilesAsync = ref.watch(liveDeviceProfilesProvider);
     final hasTopAlarm = ref.watch(
       alarmNotificationControllerProvider.select(
@@ -86,17 +94,22 @@ class HomePage extends ConsumerWidget {
             child: Center(
               child: isDemo
                   ? TbStatusBadge.demo(compact: true)
-                  : TbStatusBadge(
-                      label: isWsOnline
-                          ? l10n.tr('TRỰC TUYẾN', 'LIVE')
-                          : l10n.tr('NGOẠI TUYẾN', 'OFFLINE'),
-                      icon: isWsOnline
-                          ? TbIconKind.livePulse
-                          : TbIconKind.offlineNode,
-                      tone: isWsOnline
-                          ? TbStatusTone.online
-                          : TbStatusTone.offline,
-                      compact: true,
+                  : Consumer(
+                      builder: (context, badgeRef, _) {
+                        final isWsOnline = badgeRef.watch(wsStableLiveProvider);
+                        return TbStatusBadge(
+                          label: isWsOnline
+                              ? l10n.tr('TRỰC TUYẾN', 'LIVE')
+                              : l10n.tr('NGOẠI TUYẾN', 'OFFLINE'),
+                          icon: isWsOnline
+                              ? TbIconKind.livePulse
+                              : TbIconKind.offlineNode,
+                          tone: isWsOnline
+                              ? TbStatusTone.online
+                              : TbStatusTone.offline,
+                          compact: true,
+                        );
+                      },
                     ),
             ),
           ),
@@ -124,10 +137,7 @@ class HomePage extends ConsumerWidget {
             : Builder(
                 builder: (context) {
                   final nodes = mapSnapshot?.nodes ?? const <SensorMapNode>[];
-                  final alarms = alarmsAsync.valueOrNull?.items ?? const [];
-                  final activeAlarms = alarms
-                      .where((a) => !a.cleared && !a.acknowledged)
-                      .length;
+                  final activeAlarms = alarmSummary.activeCount;
                   final profiles = profilesAsync.valueOrNull?.items ?? const [];
                   final onlineDevices = profiles.isNotEmpty
                       ? profiles.fold<int>(0, (acc, p) => acc + p.activeCount)
@@ -191,7 +201,7 @@ class HomePage extends ConsumerWidget {
                                     activeAlarms: activeAlarms,
                                     onlineDevices: onlineDevices,
                                     offlineDevices: offlineDevices,
-                                    isLoadingAlarms: alarmsAsync.isLoading,
+                                    isLoadingAlarms: alarmSummary.isLoading,
                                     isLoadingDevices: profilesAsync.isLoading,
                                     devicesUnavailable: profilesAsync.hasError,
                                   ),
@@ -203,7 +213,7 @@ class HomePage extends ConsumerWidget {
                                     activeAlarms: activeAlarms,
                                     onlineDevices: onlineDevices,
                                     offlineDevices: offlineDevices,
-                                    isLoadingAlarms: alarmsAsync.isLoading,
+                                    isLoadingAlarms: alarmSummary.isLoading,
                                     isLoadingDevices: profilesAsync.isLoading,
                                     devicesUnavailable: profilesAsync.hasError,
                                   ),

@@ -89,16 +89,28 @@ Map<String, VietnamProvinceGeometry> parseVietnamProvinceBoundariesJson(
   return Map<String, VietnamProvinceGeometry>.unmodifiable(result);
 }
 
-/// Loads and caches the 34-province Vietnam boundary polygons once per app session.
-final vietnamProvinceBoundariesProvider =
-    FutureProvider<Map<String, VietnamProvinceGeometry>>((ref) async {
-      try {
+/// Loader for [kVietnamProvinceBoundariesAsset], overridable in unit tests.
+@visibleForTesting
+final vietnamProvinceBoundariesAssetLoaderProvider =
+    Provider<Future<String> Function()>((ref) {
+      return () async {
         final data = await rootBundle.load(kVietnamProvinceBoundariesAsset);
-        final raw = utf8.decode(
+        return utf8.decode(
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         );
+      };
+    });
+
+/// Loads and parses the 34-province Vietnam boundary polygons off the UI
+/// isolate. Transient failures surface as provider errors (never permanently
+/// caching `{}`) so callers degrade gracefully via `.valueOrNull` and can retry.
+final vietnamProvinceBoundariesProvider =
+    FutureProvider<Map<String, VietnamProvinceGeometry>>((ref) async {
+      final loadAsset = ref.watch(vietnamProvinceBoundariesAssetLoaderProvider);
+      final raw = await loadAsset();
+      // FakeAsync in widget tests does not wait for real isolates spawned by compute().
+      if (ServicesBinding.instance.runtimeType.toString().contains('Test')) {
         return parseVietnamProvinceBoundariesJson(raw);
-      } catch (_) {
-        return const <String, VietnamProvinceGeometry>{};
       }
+      return compute(parseVietnamProvinceBoundariesJson, raw);
     });

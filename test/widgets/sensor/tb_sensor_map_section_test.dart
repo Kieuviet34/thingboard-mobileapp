@@ -13,6 +13,7 @@ import 'package:thingsboard_democloud_app/core/api/repositories/device_repositor
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_map_section.dart';
 
 import '../../helpers/fake_app_preferences.dart';
@@ -354,6 +355,74 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'reuses a single TileProvider instance across widget rebuilds',
+      (tester) async {
+        final prefs = FakeAppPreferences(sessionMode: SessionMode.demo);
+        final storage = FakeSecureStorage();
+
+        final seedContainer = ProviderContainer();
+        final mockDevices = seedContainer.read(devicesProvider);
+        final mockAlarms = seedContainer.read(alarmsProvider);
+        seedContainer.dispose();
+
+        var factoryCalls = 0;
+        TileProvider countingFactory() {
+          factoryCalls += 1;
+          return MemoryTransparentTileProvider();
+        }
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              tbMapTileProviderFactory.overrideWithValue(countingFactory),
+              tbAppPreferencesProvider.overrideWithValue(prefs),
+              tbStorageProvider.overrideWithValue(storage),
+              serverConfigProvider.overrideWith(
+                _DemoServerConfigController.new,
+              ),
+              deviceRepositoryProvider.overrideWithValue(
+                DemoDeviceRepository(mockDevices),
+              ),
+              telemetryRepositoryProvider.overrideWithValue(
+                DemoTelemetryRepository(mockDevices),
+              ),
+              alarmRepositoryProvider.overrideWithValue(
+                DemoAlarmRepository(mockAlarms),
+              ),
+            ],
+            child: MaterialApp(
+              theme: tbLightTheme(),
+              home: const Scaffold(
+                body: SingleChildScrollView(child: TbSensorMapSection()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final firstProvider = tester
+            .widget<TileLayer>(find.byType(TileLayer))
+            .tileProvider;
+        expect(factoryCalls, 1);
+
+        // Trigger multiple rebuilds via search text changes.
+        final searchInput = find.byKey(const Key('sensor-map-search-input'));
+        await tester.enterText(searchInput, 'ha');
+        await tester.pumpAndSettle();
+        await tester.enterText(searchInput, 'ha noi');
+        await tester.pumpAndSettle();
+        await tester.enterText(searchInput, '');
+        await tester.pumpAndSettle();
+
+        final secondProvider = tester
+            .widget<TileLayer>(find.byType(TileLayer))
+            .tileProvider;
+        expect(factoryCalls, 1);
+        expect(identical(firstProvider, secondProvider), isTrue);
       },
     );
   });

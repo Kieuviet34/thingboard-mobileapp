@@ -50,13 +50,26 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
   String _searchQuery = '';
   VietnamAdminUnit? _focusedProvince;
   double _currentZoom = kMapDetailZoom;
+  TileProvider? _tileProvider;
+  TileProvider Function()? _lastTileProviderFactory;
 
   static const LatLng _defaultCenter = LatLng(21.0168, 105.7960);
 
   bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
 
+  TileProvider _resolveTileProvider(TileProvider Function() factory) {
+    if (_tileProvider == null || !identical(_lastTileProviderFactory, factory)) {
+      _tileProvider?.dispose();
+      _lastTileProviderFactory = factory;
+      _tileProvider = factory();
+    }
+    return _tileProvider!;
+  }
+
   @override
   void dispose() {
+    _tileProvider?.dispose();
+    _tileProvider = null;
     _searchController.dispose();
     _mapController.dispose();
     super.dispose();
@@ -194,16 +207,18 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final provinceGeometries =
         ref.watch(vietnamProvinceBoundariesProvider).valueOrNull ??
         const <String, VietnamProvinceGeometry>{};
-    final provinceClusters = aggregateProvinceClusters<SensorMapNode>(
-      items: mappedFiltered,
-      provinceOf: (n) => n.provinceUnit,
-      pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
-      isAlarm: (n) => n.status == SensorNodeStatus.alarm,
-      isWatch: (n) => n.status == SensorNodeStatus.watch,
-      isOffline: (n) => n.status == SensorNodeStatus.offline,
-      geometries: provinceGeometries,
-    );
     final isOverviewMode = _isOverviewMode;
+    final provinceClusters = isOverviewMode
+        ? aggregateProvinceClusters<SensorMapNode>(
+            items: mappedFiltered,
+            provinceOf: (n) => n.provinceUnit,
+            pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
+            isAlarm: (n) => n.status == SensorNodeStatus.alarm,
+            isWatch: (n) => n.status == SensorNodeStatus.watch,
+            isOffline: (n) => n.status == SensorNodeStatus.offline,
+            geometries: provinceGeometries,
+          )
+        : const <String, ProvinceClusterSummary>{};
     final sessionMode = ref.watch(serverConfigProvider.select((s) => s.mode));
     final isWsStableLive = ref.watch(wsStableLiveProvider);
     final isLiveConnected =
@@ -425,7 +440,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           urlTemplate: tileSpec.urlTemplate,
                           subdomains: tileSpec.subdomains,
                           userAgentPackageName: tileSpec.userAgentPackageName,
-                          tileProvider: tileProviderFactory(),
+                          tileProvider: _resolveTileProvider(
+                            tileProviderFactory,
+                          ),
                         ),
                       if (provinceGeometries.isNotEmpty)
                         buildVietnamChoroplethPolygonLayer(

@@ -321,7 +321,9 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
         _lastLoadedPage = loaded;
       }
     }
-    final live = ref.watch(deviceLiveStatusProvider).valueOrNull;
+    final live = ref.watch(
+      deviceLiveStatusProvider.select((s) => s.valueOrNull),
+    );
     // A list filtered by Online or Offline was fetched before live changes:
     // refetch once per change that makes the loaded page disagree with live state.
     ref.listen(deviceLiveStatusProvider, (_, next) {
@@ -536,12 +538,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
       ],
     );
 
-    Widget buildLoadedBody(PagedListState<TbDeviceInfo> rawPaged) {
-      final paged = _applyDraftAndRegionFilter(
-        rawPaged,
-        nodesById: nodesById,
-        isFallbackWhileLoading: devicesAsync.isLoading,
-      );
+    Widget buildFilteredBody(PagedListState<TbDeviceInfo> paged) {
       if (paged.items.isEmpty) {
         return wrapWithFilters(
           TbEmptyState(
@@ -671,7 +668,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
             isFallbackWhileLoading: true,
           );
           if (preview.items.isNotEmpty) {
-            return buildLoadedBody(_lastLoadedPage!);
+            return buildFilteredBody(preview);
           }
         }
         return wrapWithFilters(
@@ -710,7 +707,13 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
           ),
         );
       },
-      data: buildLoadedBody,
+      data: (rawPaged) => buildFilteredBody(
+        _applyDraftAndRegionFilter(
+          rawPaged,
+          nodesById: nodesById,
+          isFallbackWhileLoading: false,
+        ),
+      ),
     );
 
     return Scaffold(

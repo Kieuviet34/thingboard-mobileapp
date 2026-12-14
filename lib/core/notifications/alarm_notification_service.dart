@@ -262,7 +262,9 @@ final class FlutterLocalAlarmNotificationGateway
 
   @override
   Future<void> cancelAlarmNotification(String alarmId) async {
-    if (!_initialized || kIsWeb) return;
+    if (kIsWeb) return;
+    await ensureInitialized();
+    if (!_initialized) return;
     try {
       await _plugin.cancel(id: notificationIdFor(alarmId));
     } catch (_) {
@@ -272,7 +274,9 @@ final class FlutterLocalAlarmNotificationGateway
 
   @override
   Future<void> cancelAllAlarmNotifications() async {
-    if (!_initialized || kIsWeb) return;
+    if (kIsWeb) return;
+    await ensureInitialized();
+    if (!_initialized) return;
     try {
       await _plugin.cancelAll();
     } catch (_) {

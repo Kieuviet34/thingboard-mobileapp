@@ -37,7 +37,6 @@ class HomePage extends ConsumerWidget {
     ref.invalidate(alarmsListProvider(const TbAlarmFilter()));
     ref.invalidate(deviceProfilesListProvider);
     ref.invalidate(deviceProfileCountsProvider);
-    ref.invalidate(alarmNotificationControllerProvider);
     await ref.read(sensorMapControllerProvider.notifier).refresh();
   }
 

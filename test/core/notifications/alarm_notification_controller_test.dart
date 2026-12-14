@@ -1,4 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
@@ -520,5 +522,278 @@ void main() {
         expect(gateway.dispatchedAlarms.map((a) => a.id), ['srv-alarm-1']);
       },
     );
+
+    test(
+      'FlutterLocalAlarmNotificationGateway cancels alarms even when called before ensureInitialized()',
+      () async {
+        final plugin = _FakeLocalNotificationsPlugin();
+        final gateway = FlutterLocalAlarmNotificationGateway(plugin: plugin);
+
+        await gateway.cancelAlarmNotification('alarm-pre-init');
+        expect(plugin.initialized, isTrue);
+        expect(
+          plugin.cancelledIds,
+          contains(
+            FlutterLocalAlarmNotificationGateway.notificationIdFor(
+              'alarm-pre-init',
+            ),
+          ),
+        );
+
+        await gateway.cancelAllAlarmNotifications();
+        expect(plugin.cancelAllCalls, 1);
+      },
+    );
+
+    test(
+      'refreshing alarms and sensor map does not wipe silenced water-threshold alarms or re-ring OS alert',
+      () async {
+        final gateway = MemoryAlarmNotificationGateway(
+          osPermissionGranted: true,
+        );
+        final dioAdapter = MockDioAdapter()
+          ..on(
+            'GET',
+            '/api/v2/alarms',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 0,
+              'totalElements': 0,
+              'hasNext': false,
+            }),
+          )
+          ..on(
+            'GET',
+            '/api/notification/settings/user',
+            (_) => MockDioAdapter.jsonResponse({
+              'prefs': {
+                'ALARM': {'MOBILE_APP': true, 'WEB': true},
+              },
+            }),
+          )
+          ..on(
+            'POST',
+            '/api/entitiesQuery/find',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': [
+                {
+                  'entityId': {'entityType': 'DEVICE', 'id': 'dev-flood-1'},
+                  'latest': {
+                    'ENTITY_FIELD': {
+                      'name': {'ts': 1000, 'value': 'Flood Sensor 1'},
+                      'type': {'ts': 1000, 'value': 'SmartFlood'},
+                      'label': {'ts': 1000, 'value': 'Bridge 1'},
+                      'createdTime': {'ts': 1000, 'value': '1700000000000'},
+                    },
+                    'SERVER_ATTRIBUTE': {
+                      'active': {'ts': 1000, 'value': true},
+                      'install_height_cm': {'ts': 1000, 'value': 200},
+                      'threshold_pct': {'ts': 1000, 'value': 80},
+                    },
+                    'TIME_SERIES': {
+                      'water_level_cm': {'ts': 2000, 'value': '180'},
+                    },
+                  },
+                },
+              ],
+              'totalPages': 1,
+              'totalElements': 1,
+              'hasNext': false,
+            }),
+          );
+
+        final container = ProviderContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(
+              FakeSecureStorage(
+                initial: {
+                  TbStorageKeys.accessToken: _validJwt,
+                  TbStorageKeys.refreshToken: 'refresh-1',
+                },
+              ),
+            ),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(dioAdapter),
+            alarmNotificationGatewayProvider.overrideWithValue(gateway),
+            wsChannelFactoryProvider.overrideWithValue(
+              (_) => FakeWebSocketChannel(),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final mapSub = container.listen(sensorMapControllerProvider, (_, _) {});
+        final notifSub = container.listen(
+          alarmNotificationControllerProvider,
+          (_, _) {},
+        );
+        addTearDown(mapSub.close);
+        addTearDown(notifSub.close);
+
+        await container.read(sensorMapControllerProvider.future);
+        await container.read(alarmNotificationControllerProvider.future);
+        await Future<void>.delayed(Duration.zero);
+
+        final localId = AlarmNotificationController.waterThresholdAlarmIdFor(
+          'dev-flood-1',
+        );
+        expect(gateway.dispatchedAlarms.map((a) => a.id), [localId]);
+
+        // Silence the active water-threshold alarm.
+        await container
+            .read(alarmNotificationControllerProvider.notifier)
+            .acknowledgeAlarm(localId);
+        expect(gateway.activeNotificationIds, isEmpty);
+
+        // Simulate Home pull-to-refresh (without invalidating alarmNotificationControllerProvider).
+        container.read(alarmMutationOverlayProvider.notifier).clearAll();
+        container.invalidate(alarmsListProvider(const TbAlarmFilter()));
+        await container.read(sensorMapControllerProvider.notifier).refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        // Alarm must remain silenced and NOT re-ring.
+        expect(gateway.dispatchedAlarms, hasLength(1));
+        expect(gateway.activeNotificationIds, isEmpty);
+      },
+    );
+
+    test(
+      'disposing sensorMapControllerProvider and caller mid-ack does not throw',
+      () async {
+        final gateway = MemoryAlarmNotificationGateway(
+          osPermissionGranted: true,
+        );
+        final ackStarted = Completer<void>();
+        final ackGate = Completer<void>();
+
+        final dioAdapter = MockDioAdapter()
+          ..on(
+            'GET',
+            '/api/v2/alarms',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': [
+                {
+                  'id': {'entityType': 'ALARM', 'id': 'srv-ack-1'},
+                  'type': 'High Water',
+                  'severity': 'CRITICAL',
+                  'status': 'ACTIVE_UNACK',
+                  'acknowledged': false,
+                  'cleared': false,
+                  'originator': {'entityType': 'DEVICE', 'id': 'dev-1'},
+                  'originatorName': 'Sensor 1',
+                  'createdTime': 1000,
+                },
+              ],
+              'totalPages': 1,
+              'totalElements': 1,
+              'hasNext': false,
+            }),
+          )
+          ..on(
+            'GET',
+            '/api/notification/settings/user',
+            (_) => MockDioAdapter.jsonResponse({
+              'prefs': {
+                'ALARM': {'MOBILE_APP': true, 'WEB': true},
+              },
+            }),
+          )
+          ..on(
+            'POST',
+            '/api/entitiesQuery/find',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 1,
+              'totalElements': 0,
+              'hasNext': false,
+            }),
+          )
+          ..on('POST', '/api/alarm/srv-ack-1/ack', (_) async {
+            if (!ackStarted.isCompleted) ackStarted.complete();
+            await ackGate.future;
+            return MockDioAdapter.jsonResponse({
+              'id': {'entityType': 'ALARM', 'id': 'srv-ack-1'},
+              'type': 'High Water',
+              'severity': 'CRITICAL',
+              'status': 'ACTIVE_ACK',
+              'acknowledged': true,
+              'cleared': false,
+            });
+          });
+
+        final container = ProviderContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(
+              FakeSecureStorage(
+                initial: {
+                  TbStorageKeys.accessToken: _validJwt,
+                  TbStorageKeys.refreshToken: 'refresh-1',
+                },
+              ),
+            ),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(dioAdapter),
+            alarmNotificationGatewayProvider.overrideWithValue(gateway),
+            wsChannelFactoryProvider.overrideWithValue(
+              (_) => FakeWebSocketChannel(),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final mapSub = container.listen(sensorMapControllerProvider, (_, _) {});
+        final notifSub = container.listen(
+          alarmNotificationControllerProvider,
+          (_, _) {},
+        );
+        await container.read(sensorMapControllerProvider.future);
+        await container.read(alarmNotificationControllerProvider.future);
+
+        final pendingAck = container
+            .read(alarmNotificationControllerProvider.notifier)
+            .acknowledgeAlarm('srv-ack-1');
+        await ackStarted.future;
+
+        // Navigate away: both autoDispose providers dispose mid-request.
+        mapSub.close();
+        notifSub.close();
+        await Future<void>.delayed(Duration.zero);
+
+        ackGate.complete();
+        await pendingAck;
+        expect(
+          container.read(alarmMutationOverlayProvider)['srv-ack-1']?.acknowledged,
+          isTrue,
+        );
+      },
+    );
   });
+}
+
+class _FakeLocalNotificationsPlugin extends Fake
+    implements FlutterLocalNotificationsPlugin {
+  bool initialized = false;
+  final List<int> cancelledIds = <int>[];
+  int cancelAllCalls = 0;
+
+  @override
+  Future<bool?> initialize({
+    required InitializationSettings settings,
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+    onDidReceiveBackgroundNotificationResponse,
+  }) async {
+    initialized = true;
+    return true;
+  }
+
+  @override
+  Future<void> cancel({required int id, String? tag}) async {
+    cancelledIds.add(id);
+  }
+
+  @override
+  Future<void> cancelAll() async {
+    cancelAllCalls++;
+  }
 }

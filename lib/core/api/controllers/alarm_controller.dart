@@ -115,13 +115,18 @@ class AlarmsNotifier
         > {
   int _requestSeq = 0;
   CancelToken? _activeCancelToken;
+  bool _disposed = false;
 
   @override
   Future<PagedListState<TbAlarmInfo>> build(TbAlarmFilter arg) async {
+    _disposed = false;
     ref.watch(
       serverConfigProvider.select((s) => (s.mode, s.sessionGeneration)),
     );
-    ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
+    ref.onDispose(() {
+      _disposed = true;
+      _activeCancelToken?.cancel('Disposed');
+    });
     ref.listen<Map<String, TbAlarmInfo>>(alarmMutationOverlayProvider, (
       _,
       overlay,
@@ -234,7 +239,6 @@ class AlarmsNotifier
     final client = ref.read(tbApiClientProvider);
     final gen = client.sessionGeneration;
     final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
-    final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
 
     final previous = state.valueOrNull;
     TbAlarmInfo? existingItem;
@@ -251,7 +255,11 @@ class AlarmsNotifier
     if (existingItem != null) {
       final optimisticItem = optimisticTransform(existingItem);
       overlayNotifier.put(optimisticItem);
-      mapNotifier.applyAlarmMutation(optimisticItem);
+      if (ref.exists(sensorMapControllerProvider)) {
+        ref
+            .read(sensorMapControllerProvider.notifier)
+            .applyAlarmMutation(optimisticItem);
+      }
     }
 
     try {
@@ -259,11 +267,17 @@ class AlarmsNotifier
       if (gen != client.sessionGeneration) return;
       final confirmed = _mergeConfirmedAlarm(existingItem, rawConfirmed);
       overlayNotifier.put(confirmed);
-      mapNotifier.applyAlarmMutation(confirmed);
+      if (_disposed) return;
+      if (ref.exists(sensorMapControllerProvider)) {
+        ref
+            .read(sensorMapControllerProvider.notifier)
+            .applyAlarmMutation(confirmed);
+      }
       ref.invalidate(alarmDetailsProvider(alarmId));
     } catch (_) {
       if (gen != client.sessionGeneration) rethrow;
       overlayNotifier.remove(alarmId);
+      if (_disposed) rethrow;
       ref.invalidate(alarmsListProvider);
       rethrow;
     }
@@ -333,8 +347,12 @@ final alarmsListProvider = AsyncNotifierProvider.autoDispose
 /// Detail state for a single alarm supporting optimistic ack/clear/assign.
 class AlarmDetailsNotifier
     extends AutoDisposeFamilyAsyncNotifier<TbAlarmInfo, String> {
+  bool _disposed = false;
+
   @override
   Future<TbAlarmInfo> build(String arg) async {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
     ref.listen<TbAlarmInfo?>(
       alarmMutationOverlayProvider.select((m) => m[arg]),
       (_, mutated) {
@@ -384,7 +402,6 @@ class AlarmDetailsNotifier
     final client = ref.read(tbApiClientProvider);
     final gen = client.sessionGeneration;
     final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
-    final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
     final prev = state.valueOrNull;
     if (prev != null) {
       final opt = optimistic(prev);
@@ -392,21 +409,31 @@ class AlarmDetailsNotifier
         state = AsyncData(opt);
       }
       overlayNotifier.put(opt);
-      mapNotifier.applyAlarmMutation(opt);
+      if (ref.exists(sensorMapControllerProvider)) {
+        ref
+            .read(sensorMapControllerProvider.notifier)
+            .applyAlarmMutation(opt);
+      }
     }
     try {
       final rawConfirmed = await remote();
       if (gen != client.sessionGeneration) return;
       final confirmed = _mergeConfirmedAlarm(prev, rawConfirmed);
+      overlayNotifier.put(confirmed);
+      if (_disposed) return;
       if (!state.isLoading && state.hasValue) {
         state = AsyncData(confirmed);
       }
-      overlayNotifier.put(confirmed);
-      mapNotifier.applyAlarmMutation(confirmed);
+      if (ref.exists(sensorMapControllerProvider)) {
+        ref
+            .read(sensorMapControllerProvider.notifier)
+            .applyAlarmMutation(confirmed);
+      }
       ref.invalidate(alarmCommentsProvider(arg));
     } catch (_) {
       if (gen != client.sessionGeneration) rethrow;
       overlayNotifier.remove(arg);
+      if (_disposed) rethrow;
       ref.invalidateSelf();
       ref.invalidate(alarmsListProvider);
       rethrow;

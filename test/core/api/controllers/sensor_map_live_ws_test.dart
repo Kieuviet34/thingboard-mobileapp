@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 
 import '../../../helpers/fake_app_preferences.dart';
 import '../../../helpers/fake_secure_storage.dart';
@@ -242,6 +246,168 @@ void main() {
         expect(
           unsubTypes,
           containsAll(['ENTITY_DATA_UNSUBSCRIBE', 'ALARM_DATA_UNSUBSCRIBE']),
+        );
+      },
+    );
+
+    test(
+      'repeated SensorMapController.refresh() unsubscribes previous WS commands and mid-fetch disposal leaks zero WS subscriptions',
+      () async {
+        const validJwt =
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.'
+            'eyJzdWIiOiJ0ZW5hbnRAdGhpbmdzYm9hcmQub3JnIiwiZXhwIjo0MTAyNDQ0ODAwfQ.'
+            'sig';
+        final channels = <FakeWebSocketChannel>[];
+        Completer<void>? fetchGate;
+
+        final dioAdapter = MockDioAdapter()
+          ..on(
+            'GET',
+            '/api/v2/alarms',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 0,
+              'totalElements': 0,
+              'hasNext': false,
+            }),
+          )
+          ..on('POST', '/api/entitiesQuery/find', (_) async {
+            if (fetchGate != null) {
+              await fetchGate.future;
+            }
+            return MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 1,
+              'totalElements': 0,
+              'hasNext': false,
+            });
+          });
+
+        final container = ProviderContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(
+              FakeSecureStorage(
+                initial: {
+                  TbStorageKeys.accessToken: validJwt,
+                  TbStorageKeys.refreshToken: 'refresh-1',
+                },
+              ),
+            ),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(dioAdapter),
+            wsChannelFactoryProvider.overrideWithValue((_) {
+              final ch = FakeWebSocketChannel();
+              channels.add(ch);
+              return ch;
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final sub = container.listen(sensorMapControllerProvider, (_, _) {});
+        await container.read(sensorMapControllerProvider.future);
+        await Future<void>.delayed(Duration.zero);
+
+        // Trigger two refreshes; each refresh must clean up prior WS subs via invalidateSelf().
+        await container.read(sensorMapControllerProvider.notifier).refresh();
+        await Future<void>.delayed(Duration.zero);
+        await container.read(sensorMapControllerProvider.notifier).refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        sub.close();
+        await Future<void>.delayed(Duration.zero);
+
+        final allCmds = channels
+            .expand((c) => c.decodedSentFrames)
+            .expand((f) => (f['cmds'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        final subCount = allCmds
+            .where((c) => c['type'] == 'ENTITY_DATA' || c['type'] == 'ALARM_DATA')
+            .length;
+        final unsubCount = allCmds
+            .where(
+              (c) =>
+                  c['type'] == 'ENTITY_DATA_UNSUBSCRIBE' ||
+                  c['type'] == 'ALARM_DATA_UNSUBSCRIBE',
+            )
+            .length;
+        expect(subCount, greaterThanOrEqualTo(2));
+        expect(unsubCount, subCount);
+
+        // Mid-fetch disposal: dispose while HTTP fetch is pending -> zero new WS channels opened.
+        final channelsBeforeDisposeTest = channels.length;
+        fetchGate = Completer<void>();
+        final midFetchSub = container.listen(
+          sensorMapControllerProvider,
+          (_, _) {},
+        );
+        await Future<void>.delayed(Duration.zero);
+        midFetchSub.close();
+        fetchGate.complete();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(channels.length, channelsBeforeDisposeTest);
+      },
+    );
+
+    test(
+      'unreadNotificationsCountProvider cancels WS NOTIFICATIONS_COUNT on invalidation without hanging on silent TB 3.3 servers',
+      () async {
+        const validJwt =
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.'
+            'eyJzdWIiOiJ0ZW5hbnRAdGhpbmdzYm9hcmQub3JnIiwiZXhwIjo0MTAyNDQ0ODAwfQ.'
+            'sig';
+        final channels = <FakeWebSocketChannel>[];
+        final dioAdapter = MockDioAdapter()
+          ..on(
+            'GET',
+            '/api/notifications/unread/count',
+            (_) => MockDioAdapter.jsonResponse({'totalUnreadCount': 3}),
+          );
+
+        final container = ProviderContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(
+              FakeSecureStorage(
+                initial: {
+                  TbStorageKeys.accessToken: validJwt,
+                  TbStorageKeys.refreshToken: 'refresh-1',
+                },
+              ),
+            ),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(dioAdapter),
+            wsChannelFactoryProvider.overrideWithValue((_) {
+              final ch = FakeWebSocketChannel();
+              channels.add(ch);
+              return ch;
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final sub = container.listen(
+          unreadNotificationsCountProvider,
+          (_, _) {},
+        );
+        final count = await container.read(
+          unreadNotificationsCountProvider.future,
+        );
+        expect(count, 3);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          container.read(telemetryWsServiceProvider).currentState,
+          WsConnectionState.authenticated,
+        );
+
+        // Even with ZERO WS frames ever pushed (TB 3.3 behavior), disposing
+        // immediately cancels the WS subscription and closes the idle socket.
+        sub.close();
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          container.read(telemetryWsServiceProvider).currentState,
+          WsConnectionState.disconnected,
         );
       },
     );

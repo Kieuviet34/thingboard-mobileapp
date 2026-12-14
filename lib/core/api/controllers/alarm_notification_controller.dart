@@ -95,9 +95,12 @@ class AlarmNotificationController
   final Set<String> _acknowledgedWaterThresholdIds = <String>{};
   List<TbAlarmInfo> _latestServerAlarms = const <TbAlarmInfo>[];
   SensorMapSnapshot? _latestSensorSnapshot;
+  bool _disposed = false;
 
   @override
   Future<AlarmNotificationAuthorityState> build() async {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
     final gateway = ref.watch(alarmNotificationGatewayProvider);
     final notifRepo = ref.watch(notificationRepositoryProvider);
 
@@ -454,7 +457,6 @@ class AlarmNotificationController
     }
 
     final overlayNotifier = ref.read(alarmMutationOverlayProvider.notifier);
-    final mapNotifier = ref.read(sensorMapControllerProvider.notifier);
     final repo = ref.read(alarmRepositoryProvider);
 
     final target =
@@ -476,7 +478,11 @@ class AlarmNotificationController
     if (target != null) {
       final optimistic = target.copyWith(acknowledged: true);
       overlayNotifier.put(optimistic);
-      mapNotifier.applyAlarmMutation(optimistic);
+      if (ref.exists(sensorMapControllerProvider)) {
+        ref
+            .read(sensorMapControllerProvider.notifier)
+            .applyAlarmMutation(optimistic);
+      }
     }
 
     try {
@@ -490,10 +496,16 @@ class AlarmNotificationController
             )
           : rawConfirmed;
       overlayNotifier.put(confirmed);
-      mapNotifier.applyAlarmMutation(confirmed);
+      if (_disposed) return;
+      if (ref.exists(sensorMapControllerProvider)) {
+        ref
+            .read(sensorMapControllerProvider.notifier)
+            .applyAlarmMutation(confirmed);
+      }
       ref.invalidate(alarmDetailsProvider(alarmId));
     } catch (_) {
       overlayNotifier.remove(alarmId);
+      if (_disposed) rethrow;
       ref.invalidateSelf();
       ref.invalidate(alarmsListProvider);
       rethrow;

@@ -79,146 +79,12 @@ class _TenantPageState extends ConsumerState<TenantPage> {
     required bool isSysAdmin,
   }) async {
     final l10n = context.l10n;
-    final titleCtrl = TextEditingController(text: existing?.title ?? '');
-    final regionCtrl = TextEditingController(text: existing?.region ?? '');
-    final emailCtrl = TextEditingController(text: existing?.email ?? '');
-    final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
-    final cityCtrl = TextEditingController(text: existing?.city ?? '');
-    final countryCtrl = TextEditingController(text: existing?.country ?? '');
-
     final submitted = await showModalBottomSheet<TbTenantInfo>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (sheetCtx) {
-        final sheetL10n = sheetCtx.l10n;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            DesignTokens.spacing20,
-            DesignTokens.spacing20,
-            DesignTokens.spacing20,
-            MediaQuery.viewInsetsOf(sheetCtx).bottom + DesignTokens.spacing20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  existing == null
-                      ? sheetL10n.tr('Tạo tổ chức mới', 'New Tenant')
-                      : sheetL10n.tr('Sửa tổ chức', 'Edit Tenant'),
-                  style: Theme.of(
-                    sheetCtx,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: DesignTokens.spacing16),
-                TbSectionCard(
-                  title: sheetL10n.tr('Chi tiết', 'Details'),
-                  child: Column(
-                    children: [
-                      TextField(
-                        key: const Key('tenant_title_field'),
-                        controller: titleCtrl,
-                        decoration: InputDecoration(
-                          labelText: sheetL10n.tr('Tên tổ chức', 'Title'),
-                        ),
-                      ),
-                      const SizedBox(height: DesignTokens.spacing12),
-                      TextField(
-                        key: const Key('tenant_region_field'),
-                        controller: regionCtrl,
-                        decoration: InputDecoration(
-                          labelText: sheetL10n.tr('Khu vực', 'Region'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: DesignTokens.spacing12),
-                TbSectionCard(
-                  title: sheetL10n.tr('Liên hệ', 'Contact'),
-                  child: Column(
-                    children: [
-                      TextField(
-                        key: const Key('tenant_email_field'),
-                        controller: emailCtrl,
-                        keyboardType: TextInputType.emailAddress,
-                        decoration: const InputDecoration(labelText: 'Email'),
-                      ),
-                      const SizedBox(height: DesignTokens.spacing12),
-                      TextField(
-                        key: const Key('tenant_phone_field'),
-                        controller: phoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration: InputDecoration(
-                          labelText: sheetL10n.tr('Điện thoại', 'Phone'),
-                        ),
-                      ),
-                      const SizedBox(height: DesignTokens.spacing12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              key: const Key('tenant_city_field'),
-                              controller: cityCtrl,
-                              decoration: InputDecoration(
-                                labelText: sheetL10n.tr('Thành phố', 'City'),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: DesignTokens.spacing12),
-                          Expanded(
-                            child: TextField(
-                              key: const Key('tenant_country_field'),
-                              controller: countryCtrl,
-                              decoration: InputDecoration(
-                                labelText: sheetL10n.tr('Quốc gia', 'Country'),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: DesignTokens.spacing20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(sheetCtx).pop(),
-                      child: Text(sheetL10n.cancel),
-                    ),
-                    const SizedBox(width: DesignTokens.spacing8),
-                    FilledButton(
-                      key: const Key('save_tenant_button'),
-                      onPressed: () {
-                        final title = titleCtrl.text.trim();
-                        if (title.isEmpty) return;
-                        final base =
-                            existing ?? const TbTenantInfo(id: '', title: '');
-                        Navigator.of(sheetCtx).pop(
-                          base.copyWith(
-                            title: title,
-                            region: regionCtrl.text.trim(),
-                            email: emailCtrl.text.trim(),
-                            phone: phoneCtrl.text.trim(),
-                            city: cityCtrl.text.trim(),
-                            country: countryCtrl.text.trim(),
-                          ),
-                        );
-                      },
-                      child: Text(sheetL10n.save),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      builder: (_) => _TenantEditorSheet(existing: existing),
     );
 
     if (submitted == null || !mounted) return;
@@ -809,9 +675,45 @@ class _SysAdminTenantsList extends ConsumerWidget {
                   padding: DesignTokens.paddingZero,
                   icon: Icon(Icons.delete_outline, color: scheme.error),
                   onPressed: () async {
-                    await ref
-                        .read(tenantsListProvider(searchQuery).notifier)
-                        .deleteTenant(tenant.id);
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogCtx) => AlertDialog(
+                        title: Text(l10n.tr('Xóa tổ chức?', 'Delete tenant?')),
+                        content: Text(
+                          l10n.tr(
+                            'Xóa tổ chức "${tenant.title}"? Hành động này không thể hoàn tác.',
+                            'Delete tenant "${tenant.title}"? This cannot be undone.',
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(dialogCtx).pop(false),
+                            child: Text(l10n.cancel),
+                          ),
+                          FilledButton(
+                            key: const Key('confirm_delete_tenant_button'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: scheme.error,
+                              foregroundColor: scheme.onError,
+                            ),
+                            onPressed: () => Navigator.of(dialogCtx).pop(true),
+                            child: Text(l10n.delete),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed != true || !context.mounted) return;
+                    try {
+                      await ref
+                          .read(tenantsListProvider(searchQuery).notifier)
+                          .deleteTenant(tenant.id);
+                    } on TbFailure catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(
+                          context,
+                        ).showSnackBar(SnackBar(content: Text(e.message)));
+                      }
+                    }
                   },
                 ),
                 onTap: () => onEdit(tenant),
@@ -1088,6 +990,178 @@ class _UsageStat extends StatelessWidget {
                 accentColor: scheme.primary,
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TenantEditorSheet extends StatefulWidget {
+  const _TenantEditorSheet({this.existing});
+
+  final TbTenantInfo? existing;
+
+  @override
+  State<_TenantEditorSheet> createState() => _TenantEditorSheetState();
+}
+
+class _TenantEditorSheetState extends State<_TenantEditorSheet> {
+  late final TextEditingController _titleCtrl;
+  late final TextEditingController _regionCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _cityCtrl;
+  late final TextEditingController _countryCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _titleCtrl = TextEditingController(text: existing?.title ?? '');
+    _regionCtrl = TextEditingController(text: existing?.region ?? '');
+    _emailCtrl = TextEditingController(text: existing?.email ?? '');
+    _phoneCtrl = TextEditingController(text: existing?.phone ?? '');
+    _cityCtrl = TextEditingController(text: existing?.city ?? '');
+    _countryCtrl = TextEditingController(text: existing?.country ?? '');
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _regionCtrl.dispose();
+    _emailCtrl.dispose();
+    _phoneCtrl.dispose();
+    _cityCtrl.dispose();
+    _countryCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sheetL10n = context.l10n;
+    final existing = widget.existing;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        DesignTokens.spacing20,
+        DesignTokens.spacing20,
+        DesignTokens.spacing20,
+        MediaQuery.viewInsetsOf(context).bottom + DesignTokens.spacing20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              existing == null
+                  ? sheetL10n.tr('Tạo tổ chức mới', 'New Tenant')
+                  : sheetL10n.tr('Sửa tổ chức', 'Edit Tenant'),
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: DesignTokens.spacing16),
+            TbSectionCard(
+              title: sheetL10n.tr('Chi tiết', 'Details'),
+              child: Column(
+                children: [
+                  TextField(
+                    key: const Key('tenant_title_field'),
+                    controller: _titleCtrl,
+                    decoration: InputDecoration(
+                      labelText: sheetL10n.tr('Tên tổ chức', 'Title'),
+                    ),
+                  ),
+                  const SizedBox(height: DesignTokens.spacing12),
+                  TextField(
+                    key: const Key('tenant_region_field'),
+                    controller: _regionCtrl,
+                    decoration: InputDecoration(
+                      labelText: sheetL10n.tr('Khu vực', 'Region'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: DesignTokens.spacing12),
+            TbSectionCard(
+              title: sheetL10n.tr('Liên hệ', 'Contact'),
+              child: Column(
+                children: [
+                  TextField(
+                    key: const Key('tenant_email_field'),
+                    controller: _emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email'),
+                  ),
+                  const SizedBox(height: DesignTokens.spacing12),
+                  TextField(
+                    key: const Key('tenant_phone_field'),
+                    controller: _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: sheetL10n.tr('Điện thoại', 'Phone'),
+                    ),
+                  ),
+                  const SizedBox(height: DesignTokens.spacing12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const Key('tenant_city_field'),
+                          controller: _cityCtrl,
+                          decoration: InputDecoration(
+                            labelText: sheetL10n.tr('Thành phố', 'City'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: DesignTokens.spacing12),
+                      Expanded(
+                        child: TextField(
+                          key: const Key('tenant_country_field'),
+                          controller: _countryCtrl,
+                          decoration: InputDecoration(
+                            labelText: sheetL10n.tr('Quốc gia', 'Country'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: DesignTokens.spacing20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(sheetL10n.cancel),
+                ),
+                const SizedBox(width: DesignTokens.spacing8),
+                FilledButton(
+                  key: const Key('save_tenant_button'),
+                  onPressed: () {
+                    final title = _titleCtrl.text.trim();
+                    if (title.isEmpty) return;
+                    final base =
+                        existing ?? const TbTenantInfo(id: '', title: '');
+                    Navigator.of(context).pop(
+                      base.copyWith(
+                        title: title,
+                        region: _regionCtrl.text.trim(),
+                        email: _emailCtrl.text.trim(),
+                        phone: _phoneCtrl.text.trim(),
+                        city: _cityCtrl.text.trim(),
+                        country: _countryCtrl.text.trim(),
+                      ),
+                    );
+                  },
+                  child: Text(sheetL10n.save),
+                ),
+              ],
+            ),
           ],
         ),
       ),

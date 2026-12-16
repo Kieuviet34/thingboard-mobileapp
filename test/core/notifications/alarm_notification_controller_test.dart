@@ -762,9 +762,155 @@ void main() {
         ackGate.complete();
         await pendingAck;
         expect(
-          container.read(alarmMutationOverlayProvider)['srv-ack-1']?.acknowledged,
+          container
+              .read(alarmMutationOverlayProvider)['srv-ack-1']
+              ?.acknowledged,
           isTrue,
         );
+      },
+    );
+
+    test(
+      'notificationIdFor produces deterministic 31-bit FNV-1a IDs across restarts',
+      () {
+        expect(
+          FlutterLocalAlarmNotificationGateway.notificationIdFor(
+            '550e8400-e29b-41d4-a716-446655440000',
+          ),
+          144586024,
+        );
+        expect(
+          FlutterLocalAlarmNotificationGateway.notificationIdFor(
+            '7c9e6679-7425-40de-944b-e07fc1f90ae7',
+          ),
+          151384211,
+        );
+        expect(
+          FlutterLocalAlarmNotificationGateway.notificationIdFor(
+            'water-threshold:dev-7',
+          ),
+          805671651,
+        );
+      },
+    );
+
+    test(
+      'acknowledged water-threshold alarm stays silenced across app restarts until water recedes',
+      () async {
+        final prefs = FakeAppPreferences();
+        final gateway1 = MemoryAlarmNotificationGateway(
+          osPermissionGranted: true,
+        );
+        final dioAdapter = MockDioAdapter()
+          ..on(
+            'GET',
+            '/api/v2/alarms',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 0,
+              'totalElements': 0,
+              'hasNext': false,
+            }),
+          )
+          ..on(
+            'GET',
+            '/api/notification/settings/user',
+            (_) => MockDioAdapter.jsonResponse({'prefs': <String, dynamic>{}}),
+          )
+          ..on(
+            'POST',
+            '/api/entitiesQuery/find',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': [
+                {
+                  'entityId': {'entityType': 'DEVICE', 'id': 'flood-dev-9'},
+                  'latest': {
+                    'ENTITY_FIELD': {
+                      'name': {'ts': 1000, 'value': 'Culvert Sensor 9'},
+                      'type': {'ts': 1000, 'value': 'SmartFlood'},
+                    },
+                    'SERVER_ATTRIBUTE': {
+                      'active': {'ts': 1000, 'value': true},
+                    },
+                    'SHARED_ATTRIBUTE': {
+                      'install_height_cm': {'ts': 1000, 'value': 200},
+                      'threshold_pct': {'ts': 1000, 'value': 90},
+                    },
+                    'TIME_SERIES': {
+                      'water_level_cm': {'ts': 1000, 'value': 195},
+                    },
+                  },
+                },
+              ],
+              'totalPages': 1,
+              'totalElements': 1,
+              'hasNext': false,
+            }),
+          );
+
+        ProviderContainer makeContainer(MemoryAlarmNotificationGateway gw) {
+          return ProviderContainer(
+            overrides: [
+              tbStorageProvider.overrideWithValue(
+                FakeSecureStorage(
+                  initial: {
+                    TbStorageKeys.accessToken: _validJwt,
+                    TbStorageKeys.refreshToken: 'refresh-1',
+                  },
+                ),
+              ),
+              tbAppPreferencesProvider.overrideWithValue(prefs),
+              tbHttpClientAdapterProvider.overrideWithValue(dioAdapter),
+              alarmNotificationGatewayProvider.overrideWithValue(gw),
+              wsChannelFactoryProvider.overrideWithValue(
+                (_) => FakeWebSocketChannel(),
+              ),
+            ],
+          );
+        }
+
+        // First app session: alarm pops up, user acknowledges it.
+        final c1 = makeContainer(gateway1);
+        final m1 = c1.listen(sensorMapControllerProvider, (_, _) {});
+        final n1 = c1.listen(alarmNotificationControllerProvider, (_, _) {});
+        await c1.read(sensorMapControllerProvider.future);
+        await c1.read(alarmNotificationControllerProvider.future);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+
+        final expectedId = AlarmNotificationController.waterThresholdAlarmIdFor(
+          'flood-dev-9',
+        );
+        expect(gateway1.dispatchedAlarms.map((a) => a.id), [expectedId]);
+
+        await c1
+            .read(alarmNotificationControllerProvider.notifier)
+            .acknowledgeAlarm(expectedId);
+        await Future<void>.delayed(Duration.zero);
+        expect(prefs.silencedWaterAlarmIds, contains(expectedId));
+
+        m1.close();
+        n1.close();
+        c1.dispose();
+
+        // Second app session (fresh container, same persisted prefs): alarm stays silenced!
+        final gateway2 = MemoryAlarmNotificationGateway(
+          osPermissionGranted: true,
+        );
+        final c2 = makeContainer(gateway2);
+        addTearDown(c2.dispose);
+        final m2 = c2.listen(sensorMapControllerProvider, (_, _) {});
+        final n2 = c2.listen(alarmNotificationControllerProvider, (_, _) {});
+        addTearDown(m2.close);
+        addTearDown(n2.close);
+
+        await c2.read(sensorMapControllerProvider.future);
+        final rebootState = await c2.read(
+          alarmNotificationControllerProvider.future,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+
+        expect(rebootState.activeUnacknowledgedAlarms, isEmpty);
+        expect(gateway2.dispatchedAlarms, isEmpty);
       },
     );
   });

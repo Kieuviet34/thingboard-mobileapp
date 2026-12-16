@@ -50,26 +50,15 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
   String _searchQuery = '';
   VietnamAdminUnit? _focusedProvince;
   double _currentZoom = kMapDetailZoom;
-  TileProvider? _tileProvider;
-  TileProvider Function()? _lastTileProviderFactory;
+  final TbMapTileProviderHolder _tileProviderHolder = TbMapTileProviderHolder();
 
   static const LatLng _defaultCenter = LatLng(21.0168, 105.7960);
 
   bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
 
-  TileProvider _resolveTileProvider(TileProvider Function() factory) {
-    if (_tileProvider == null || !identical(_lastTileProviderFactory, factory)) {
-      _tileProvider?.dispose();
-      _lastTileProviderFactory = factory;
-      _tileProvider = factory();
-    }
-    return _tileProvider!;
-  }
-
   @override
   void dispose() {
-    _tileProvider?.dispose();
-    _tileProvider = null;
+    _tileProviderHolder.dispose();
     _searchController.dispose();
     _mapController.dispose();
     super.dispose();
@@ -208,6 +197,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
         ref.watch(vietnamProvinceBoundariesProvider).valueOrNull ??
         const <String, VietnamProvinceGeometry>{};
     final isOverviewMode = _isOverviewMode;
+    if (isOverviewMode) {
+      _tileProviderHolder.detach();
+    }
     final provinceClusters = isOverviewMode
         ? aggregateProvinceClusters<SensorMapNode>(
             items: mappedFiltered,
@@ -440,7 +432,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           urlTemplate: tileSpec.urlTemplate,
                           subdomains: tileSpec.subdomains,
                           userAgentPackageName: tileSpec.userAgentPackageName,
-                          tileProvider: _resolveTileProvider(
+                          tileProvider: _tileProviderHolder.acquire(
                             tileProviderFactory,
                           ),
                         ),

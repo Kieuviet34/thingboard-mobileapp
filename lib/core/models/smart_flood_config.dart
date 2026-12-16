@@ -632,6 +632,22 @@ class SmartFloodConfig {
     return payload;
   }
 
+  /// Optional `SHARED_SCOPE` keys that currently exist on the server but were
+  /// cleared in [values] and must be deleted explicitly.
+  static List<String> clearedOptionalKeys({
+    required Map<String, String> values,
+    required List<TbAttributeEntry> sharedAttributes,
+  }) {
+    final existingKeys = {for (final a in sharedAttributes) a.key};
+    return [
+      for (final spec in fields)
+        if (spec.isOptional &&
+            existingKeys.contains(spec.key) &&
+            (values[spec.key] ?? '').trim().isEmpty)
+          spec.key,
+    ];
+  }
+
   /// Builds the `SHARED_SCOPE` payload to request a device reboot by incrementing `reboot_req_id`.
   static Map<String, dynamic> buildRebootPayload({
     required int? currentRebootReqId,

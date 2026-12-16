@@ -27,6 +27,16 @@ class _DemoServerConfigController extends ServerConfigController {
   );
 }
 
+class _TrackingTileProvider extends MemoryTransparentTileProvider {
+  bool isDisposed = false;
+
+  @override
+  void dispose() {
+    isDisposed = true;
+    super.dispose();
+  }
+}
+
 void main() {
   group('TbSensorMapSection & Map Provider Config Sheet', () {
     testWidgets(
@@ -359,7 +369,7 @@ void main() {
     );
 
     testWidgets(
-      'reuses a single TileProvider instance across widget rebuilds',
+      'reuses one TileProvider across zoomed-in rebuilds and allocates a fresh one after overview zoom',
       (tester) async {
         final prefs = FakeAppPreferences(sessionMode: SessionMode.demo);
         final storage = FakeSecureStorage();
@@ -372,7 +382,7 @@ void main() {
         var factoryCalls = 0;
         TileProvider countingFactory() {
           factoryCalls += 1;
-          return MemoryTransparentTileProvider();
+          return _TrackingTileProvider();
         }
 
         await tester.pumpWidget(
@@ -404,12 +414,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final firstProvider = tester
-            .widget<TileLayer>(find.byType(TileLayer))
-            .tileProvider;
+        final firstProvider =
+            tester.widget<TileLayer>(find.byType(TileLayer)).tileProvider
+                as _TrackingTileProvider;
         expect(factoryCalls, 1);
+        expect(firstProvider.isDisposed, isFalse);
 
-        // Trigger multiple rebuilds via search text changes.
+        // Trigger multiple rebuilds while zoomed in -> same provider reused.
         final searchInput = find.byKey(const Key('sensor-map-search-input'));
         await tester.enterText(searchInput, 'ha');
         await tester.pumpAndSettle();
@@ -423,6 +434,27 @@ void main() {
             .tileProvider;
         expect(factoryCalls, 1);
         expect(identical(firstProvider, secondProvider), isTrue);
+
+        // Toggle to Vietnam overview mode -> TileLayer unmounts and disposes firstProvider.
+        final viewModeBtn = find.byKey(const Key('sensor-map-view-mode-btn'));
+        await tester.ensureVisible(viewModeBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(viewModeBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TileLayer), findsNothing);
+        expect(firstProvider.isDisposed, isTrue);
+
+        // Toggle back to street detail mode -> fresh, non-disposed TileProvider is active.
+        await tester.tap(viewModeBtn);
+        await tester.pumpAndSettle();
+
+        final thirdProvider =
+            tester.widget<TileLayer>(find.byType(TileLayer)).tileProvider
+                as _TrackingTileProvider;
+        expect(factoryCalls, 2);
+        expect(identical(firstProvider, thirdProvider), isFalse);
+        expect(thirdProvider.isDisposed, isFalse);
       },
     );
   });

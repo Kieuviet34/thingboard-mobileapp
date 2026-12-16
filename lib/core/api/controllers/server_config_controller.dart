@@ -13,6 +13,7 @@ import 'package:thingsboard_democloud_app/core/api/controllers/auth_controller.d
 import 'package:thingsboard_democloud_app/core/api/repositories/server_config_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/ws/telemetry_ws_service.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// Boundary provider for secure credential storage (`flutter_secure_storage`).
@@ -215,7 +216,9 @@ class ServerConfigController extends Notifier<ServerConfigState> {
     // Do not overwrite session mode if login/demo/server switch already ran.
     if (startGen != client.sessionGeneration) return;
 
-    final normalizedBaseUrl = _normalize(baseUrl);
+    final normalizedBaseUrl =
+        normalizeServerUrl(baseUrl) ??
+        ThingsboardAppConstants.thingsBoardApiEndpoint;
     if (client.baseUrl != normalizedBaseUrl) {
       client.switchBaseUrl(normalizedBaseUrl);
     }
@@ -290,7 +293,8 @@ class ServerConfigController extends Notifier<ServerConfigState> {
   /// Syncs [ServerConfigState.sessionGeneration] with [TbApiClient.sessionGeneration]
   /// (bumping if needed) so all session-scoped repositories and providers rebuild.
   void bumpSessionGeneration([int? generation]) {
-    final target = generation ?? ref.read(tbApiClientProvider).sessionGeneration;
+    final target =
+        generation ?? ref.read(tbApiClientProvider).sessionGeneration;
     final next = target > state.sessionGeneration
         ? target
         : state.sessionGeneration + 1;
@@ -299,7 +303,13 @@ class ServerConfigController extends Notifier<ServerConfigState> {
 
   /// Atomically switches target host URL, clearing tokens, WS, and cached host state.
   Future<void> switchServerUrl(String newUrl) async {
-    final normalized = _normalize(newUrl);
+    final normalized = normalizeServerUrl(newUrl);
+    if (normalized == null) {
+      throw const TbFailure(
+        type: TbFailureType.validation,
+        message: 'Server URL must use https://',
+      );
+    }
     final client = ref.read(tbApiClientProvider);
     final prefs = ref.read(tbAppPreferencesProvider);
     final storage = ref.read(tbStorageProvider);
@@ -355,16 +365,38 @@ class ServerConfigController extends Notifier<ServerConfigState> {
     }
   }
 
-  static String _normalize(String raw) {
+  static const Set<String> _debugLocalHosts = {
+    'localhost',
+    '127.0.0.1',
+    '10.0.2.2',
+  };
+
+  /// Validates and normalizes a ThingsBoard server URL.
+  ///
+  /// Requires `https://` in release builds; in debug/profile builds, cleartext
+  /// `http://` is permitted only for loopback/emulator hosts (`localhost`,
+  /// `127.0.0.1`, `10.0.2.2`). Returns `null` when invalid or disallowed.
+  static String? normalizeServerUrl(
+    String raw, {
+    bool allowDebugLocalHttp = !kReleaseMode,
+  }) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
       return ThingsboardAppConstants.thingsBoardApiEndpoint;
     }
-    final withScheme =
-        trimmed.startsWith('http://') || trimmed.startsWith('https://')
-        ? trimmed
-        : 'https://$trimmed';
-    return withScheme.endsWith('/') ? withScheme : '$withScheme/';
+    final candidate = trimmed.contains('://') ? trimmed : 'https://$trimmed';
+    final uri = Uri.tryParse(candidate);
+    if (uri == null || uri.host.isEmpty) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'http') {
+      if (!allowDebugLocalHttp ||
+          !_debugLocalHosts.contains(uri.host.toLowerCase())) {
+        return null;
+      }
+    } else if (scheme != 'https') {
+      return null;
+    }
+    return candidate.endsWith('/') ? candidate : '$candidate/';
   }
 }
 

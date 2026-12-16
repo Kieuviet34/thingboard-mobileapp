@@ -443,5 +443,83 @@ void main() {
         }
       },
     );
+
+    test(
+      'alarmCommentsProvider falls back to originator device audit logs around alarm time when comments are unsupported',
+      () async {
+        const alarmId = '784f394c-42b6-435a-983c-b7beff2784f9';
+        const deviceId = 'dev-flood-42';
+        const alarmStartTs = 1700005000000;
+
+        adapter
+          ..on(
+            'GET',
+            '/api/alarm/info/$alarmId',
+            (_) => MockDioAdapter.jsonResponse({
+              'id': {'entityType': 'ALARM', 'id': alarmId},
+              'type': 'High Water',
+              'severity': 'CRITICAL',
+              'status': 'ACTIVE_UNACK',
+              'createdTime': alarmStartTs,
+              'startTs': alarmStartTs,
+              'originator': {'entityType': 'DEVICE', 'id': deviceId},
+              'originatorName': 'Flood-Sensor-42',
+            }),
+          )
+          ..on(
+            'GET',
+            '/api/alarm/$alarmId/comment',
+            (_) => MockDioAdapter.jsonResponse({
+              'status': 400,
+              'message':
+                  'No enum constant org.thingsboard.server.common.data.EntityType.$alarmId',
+            }, statusCode: 400),
+          )
+          ..on('GET', '/api/audit/logs/entity/DEVICE/$deviceId', (opts) {
+            expect(opts.queryParameters['startTime'], alarmStartTs - 3600000);
+            expect(opts.queryParameters['endTime'], alarmStartTs + 3600000);
+            return MockDioAdapter.jsonResponse({
+              'data': [
+                {
+                  'id': {'entityType': 'AUDIT_LOG', 'id': 'log-1'},
+                  'entityId': {'entityType': 'DEVICE', 'id': deviceId},
+                  'entityName': 'Flood-Sensor-42',
+                  'userName': 'operator@tb.io',
+                  'actionType': 'ALARM_ACK',
+                  'actionStatus': 'SUCCESS',
+                  'createdTime': alarmStartTs + 12000,
+                },
+              ],
+              'totalPages': 1,
+              'totalElements': 1,
+              'hasNext': false,
+            });
+          });
+
+        final detailsSub = container.listen(
+          alarmDetailsProvider(alarmId),
+          (_, _) {},
+        );
+        addTearDown(detailsSub.close);
+        await container.read(alarmDetailsProvider(alarmId).future);
+
+        final commentsSub = container.listen(
+          alarmCommentsProvider(alarmId),
+          (_, _) {},
+        );
+        addTearDown(commentsSub.close);
+        final activity = await container.read(
+          alarmCommentsProvider(alarmId).future,
+        );
+
+        expect(activity.items, hasLength(1));
+        expect(activity.items.single.isSystem, isTrue);
+        expect(
+          activity.items.single.text,
+          'ALARM_ACK · Flood-Sensor-42 · operator@tb.io',
+        );
+        expect(activity.items.single.authorName, 'System');
+      },
+    );
   });
 }

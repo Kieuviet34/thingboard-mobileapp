@@ -62,8 +62,12 @@ final liveDeviceProfilesProvider =
       // Reuse SensorMapController's live device list when mounted (e.g. Home)
       // instead of opening a duplicate ENTITY_DATA WebSocket subscription.
       if (ref.exists(sensorMapControllerProvider)) {
+        final rest = ref.watch(deviceProfileCountsProvider);
+        if (rest.hasError) return AsyncError(rest.error!, rest.stackTrace!);
         final mapSnapshot = ref.watch(sensorMapControllerProvider).valueOrNull;
-        if (mapSnapshot != null && mapSnapshot.nodes.isNotEmpty) {
+        if (mapSnapshot != null &&
+            mapSnapshot.isLiveStreaming &&
+            mapSnapshot.nodes.isNotEmpty) {
           final derived = <String, ({int active, int inactive})>{};
           for (final node in mapSnapshot.nodes) {
             final type = node.device.deviceProfileName;
@@ -74,8 +78,6 @@ final liveDeviceProfilesProvider =
           }
           counts = derived;
         } else {
-          final rest = ref.watch(deviceProfileCountsProvider);
-          if (rest.hasError) return AsyncError(rest.error!, rest.stackTrace!);
           if (!rest.hasValue) return const AsyncLoading();
           counts = rest.requireValue;
         }

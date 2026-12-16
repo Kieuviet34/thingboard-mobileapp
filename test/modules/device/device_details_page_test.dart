@@ -647,6 +647,7 @@ void main() {
     ThemeData? theme,
     double textScale = 1.0,
     bool disableAnimations = true,
+    List<Override> extraOverrides = const [],
   }) {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -656,7 +657,7 @@ void main() {
     });
 
     return ProviderScope(
-      overrides: buildOverrides(),
+      overrides: [...buildOverrides(), ...extraOverrides],
       child: MediaQuery(
         data: MediaQueryData(
           size: const Size(800, 1200),
@@ -1668,6 +1669,13 @@ void main() {
       await tester.tap(find.byIcon(Icons.delete_outline));
       await tester.pumpAndSettle();
 
+      expect(
+        find.byKey(const Key('confirm-delete-attribute-btn')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('confirm-delete-attribute-btn')));
+      await tester.pumpAndSettle();
+
       expect(telemetryRepo.deletedKeys, contains('firmwareVersion'));
       expect(find.text('Deleted firmwareVersion'), findsOneWidget);
     });
@@ -2041,6 +2049,10 @@ void main() {
           // Deleting an attribute shows a floating SnackBar surface above the NavigationBar
           await tester.tap(find.byKey(const Key('attr-delete-attr_9')));
           await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(const Key('confirm-delete-attribute-btn')),
+          );
+          await tester.pumpAndSettle();
 
           final snackSurfaceFinder = find.descendant(
             of: find.byType(SnackBar),
@@ -2332,6 +2344,97 @@ void main() {
           expect(saved['deviceProfileName'], 'SmartFlood');
           expect(saved['deviceProfileId'], 'dp-sf');
           expect(saved['updateFirmware'], isTrue);
+        },
+      );
+
+      testWidgets(
+        'saving SmartFlood config deletes cleared optional SHARED_SCOPE keys on server',
+        (WidgetTester tester) async {
+          seedSmartFloodAttributes();
+          telemetryRepo.attributesByScope['SHARED_SCOPE'] = [
+            ...telemetryRepo.attributesByScope['SHARED_SCOPE']!,
+            const TbAttributeEntry(
+              key: 'watch_enter_pct_threshold_rate',
+              value: 55,
+              lastUpdateTs: 1700000000000,
+              scope: TbAttributeScope.sharedScope,
+            ),
+          ];
+
+          await tester.pumpWidget(buildTestWidget(tester));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Config'));
+          await tester.pumpAndSettle();
+
+          final optionalField = find.byKey(
+            const Key('smartflood-field-watch_enter_pct_threshold_rate'),
+          );
+          await tester.scrollUntilVisible(
+            optionalField,
+            250,
+            scrollable: configScrollable(),
+          );
+          await tester.enterText(optionalField, '');
+          await tester.pumpAndSettle();
+
+          final saveBtn = find.byKey(const Key('smartflood-save-config-btn'));
+          await tester.scrollUntilVisible(
+            saveBtn,
+            250,
+            scrollable: configScrollable(),
+          );
+          await tester.tap(saveBtn);
+          await tester.pumpAndSettle();
+
+          expect(
+            telemetryRepo.deletedKeys,
+            contains('watch_enter_pct_threshold_rate'),
+          );
+        },
+      );
+
+      testWidgets(
+        'starts live WS telemetry subscription when initial device telemetry map is empty',
+        (WidgetTester tester) async {
+          deviceRepo.device = TbDeviceInfo(
+            id: deviceRepo.device.id,
+            name: deviceRepo.device.name,
+            type: deviceRepo.device.type,
+            deviceProfileName: deviceRepo.device.deviceProfileName,
+            active: true,
+          );
+          telemetryRepo.customLatest = const {
+            'temperature': TbTsPoint(
+              ts: 1700000000000,
+              rawValue: '21.0',
+              numericValue: 21.0,
+            ),
+          };
+          final subscribedKeys = <List<String>>[];
+
+          await tester.pumpWidget(
+            buildTestWidget(
+              tester,
+              extraOverrides: [
+                liveEntityTelemetryProvider.overrideWith((ref, arg) {
+                  subscribedKeys.add(arg.keys);
+                  return Stream.value(const {
+                    'temperature': TbTsPoint(
+                      ts: 1700000005000,
+                      rawValue: '29.5',
+                      numericValue: 29.5,
+                    ),
+                  });
+                }),
+              ],
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(subscribedKeys, isNotEmpty);
+          expect(subscribedKeys.last, contains('temperature'));
+          expect(find.textContaining('29.5'), findsWidgets);
         },
       );
     });

@@ -382,7 +382,10 @@ void main() {
         final userAAlarm = TbAlarmInfo(
           id: 'alarm-user-a',
           type: 'High Water',
-          originator: const EntityId(entityType: EntityType.device, id: 'dev-a'),
+          originator: const EntityId(
+            entityType: EntityType.device,
+            id: 'dev-a',
+          ),
           originatorName: 'Sensor A',
           severity: AlarmSeverity.critical,
           status: 'ACTIVE_UNACK',
@@ -450,7 +453,10 @@ void main() {
         expect(isolatedContainer.read(tbNetworkLogProvider), isEmpty);
         expect(alarmGateway.activeNotificationIds, isEmpty);
         expect(await storage.read(TbStorageKeys.accessToken), userBToken);
-        expect(await storage.read(TbStorageKeys.refreshToken), 'user-b-refresh');
+        expect(
+          await storage.read(TbStorageKeys.refreshToken),
+          'user-b-refresh',
+        );
       },
     );
 
@@ -490,7 +496,10 @@ void main() {
         final alarm = TbAlarmInfo(
           id: 'alarm-inval',
           type: 'Flood',
-          originator: const EntityId(entityType: EntityType.device, id: 'dev-1'),
+          originator: const EntityId(
+            entityType: EntityType.device,
+            id: 'dev-1',
+          ),
           severity: AlarmSeverity.critical,
           status: 'ACTIVE_UNACK',
           acknowledged: false,
@@ -498,7 +507,9 @@ void main() {
           startTs: 1000,
           createdTime: 1000,
         );
-        isolatedContainer.read(alarmMutationOverlayProvider.notifier).put(alarm);
+        isolatedContainer
+            .read(alarmMutationOverlayProvider.notifier)
+            .put(alarm);
         isolatedContainer
             .read(tbNetworkLogProvider.notifier)
             .record(
@@ -535,6 +546,96 @@ void main() {
           ),
           isFalse,
         );
+      },
+    );
+
+    test(
+      'normalizeServerUrl enforces https:// in release mode and allows local http:// only in debug mode',
+      () async {
+        // HTTPS & bare hostnames are accepted in both modes.
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'https://tb.example.com',
+            allowDebugLocalHttp: false,
+          ),
+          'https://tb.example.com/',
+        );
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'tb.example.com',
+            allowDebugLocalHttp: false,
+          ),
+          'https://tb.example.com/',
+        );
+
+        // Release mode rejects all http:// URLs, including localhost/loopback.
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'http://tb.example.com',
+            allowDebugLocalHttp: false,
+          ),
+          isNull,
+        );
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'http://localhost:8080',
+            allowDebugLocalHttp: false,
+          ),
+          isNull,
+        );
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'http://10.0.2.2:8080',
+            allowDebugLocalHttp: false,
+          ),
+          isNull,
+        );
+
+        // Debug mode allows only localhost / 127.0.0.1 / 10.0.2.2 over http://.
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'http://localhost:8080',
+            allowDebugLocalHttp: true,
+          ),
+          'http://localhost:8080/',
+        );
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'http://127.0.0.1:8080',
+            allowDebugLocalHttp: true,
+          ),
+          'http://127.0.0.1:8080/',
+        );
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'http://10.0.2.2:8080',
+            allowDebugLocalHttp: true,
+          ),
+          'http://10.0.2.2:8080/',
+        );
+        expect(
+          ServerConfigController.normalizeServerUrl(
+            'http://remote.example.com',
+            allowDebugLocalHttp: true,
+          ),
+          isNull,
+        );
+
+        // switchServerUrl throws validation failure without mutating baseUrl.
+        final beforeUrl = container.read(serverConfigProvider).baseUrl;
+        await expectLater(
+          container
+              .read(serverConfigProvider.notifier)
+              .switchServerUrl('http://remote.example.com'),
+          throwsA(
+            isA<TbFailure>().having(
+              (f) => f.type,
+              'type',
+              TbFailureType.validation,
+            ),
+          ),
+        );
+        expect(container.read(serverConfigProvider).baseUrl, beforeUrl);
       },
     );
   });

@@ -272,10 +272,20 @@ final class RestDeviceRepository implements DeviceRepository {
           queryParameters: peParams,
           cancelToken: cancelToken,
         );
-        var page = PageData<TbDeviceInfo>.fromJson(
+        var page = await _parseAndEnrichDevicePage(
           response.data ?? const <String, dynamic>{},
-          TbDeviceInfo.fromJson,
+          cancelToken: cancelToken,
         );
+        if (page.data.isEmpty && filter.active != null && query.page == 0) {
+          final fallbackActive = await _findDevicesActiveFallback(
+            query: query,
+            filter: filter,
+            cancelToken: cancelToken,
+          );
+          if (fallbackActive.data.isNotEmpty) {
+            return fallbackActive;
+          }
+        }
         if (page.data.isEmpty && search.isNotEmpty && query.page == 0) {
           final scanParams = <String, dynamic>{
             ...PageQuery(
@@ -616,11 +626,112 @@ final class RestDeviceRepository implements DeviceRepository {
       );
     }
 
+    if (items.isEmpty && filter.active != null && query.page == 0) {
+      return _findDevicesActiveFallback(
+        query: query,
+        filter: filter,
+        cancelToken: cancelToken,
+      );
+    }
+
     return PageData<TbDeviceInfo>(
       data: items,
       totalPages: (raw['totalPages'] as num?)?.toInt() ?? 0,
       totalElements: (raw['totalElements'] as num?)?.toInt() ?? items.length,
       hasNext: raw['hasNext'] as bool? ?? false,
+    );
+  }
+
+  /// Fallback when server-side `active` filtering (`/api/deviceInfos/all?active=`
+  /// or `entitiesQuery/find` `keyFilters`) returns empty on servers where
+  /// `active` is only exposed in `SERVER_ATTRIBUTE` latest values.
+  Future<PageData<TbDeviceInfo>> _findDevicesActiveFallback({
+    required PageQuery query,
+    required TbDeviceQuery filter,
+    CancelToken? cancelToken,
+  }) async {
+    final search = (filter.textSearch ?? query.textSearch ?? '').trim();
+    final targetActive = filter.active;
+    final matched = <TbDeviceInfo>[];
+    try {
+      for (var page = 0; page < maxProfileCountPages; page++) {
+        if (cancelToken?.isCancelled ?? false) break;
+        final response = await _client.post<Map<String, dynamic>>(
+          '/api/entitiesQuery/find',
+          data: <String, dynamic>{
+            'entityFilter': const <String, dynamic>{
+              'type': 'entityType',
+              'entityType': 'DEVICE',
+            },
+            'entityFields': const <Map<String, dynamic>>[
+              {'type': 'ENTITY_FIELD', 'key': 'name'},
+              {'type': 'ENTITY_FIELD', 'key': 'type'},
+              {'type': 'ENTITY_FIELD', 'key': 'label'},
+              {'type': 'ENTITY_FIELD', 'key': 'createdTime'},
+            ],
+            'latestValues': const <Map<String, dynamic>>[
+              {'type': 'SERVER_ATTRIBUTE', 'key': 'active'},
+            ],
+            'pageLink': <String, dynamic>{
+              'pageSize': 100,
+              'page': page,
+              'sortOrder': const <String, dynamic>{
+                'key': {'type': 'ENTITY_FIELD', 'key': 'name'},
+                'direction': 'ASC',
+              },
+            },
+          },
+          cancelToken: cancelToken,
+        );
+        final raw = response.data ?? const <String, dynamic>{};
+        final rows = raw['data'] as List<dynamic>? ?? const <dynamic>[];
+        if (rows.isEmpty) break;
+        for (final row in rows.whereType<Map<String, dynamic>>()) {
+          final entityId = EntityId.maybeFromJson(row['entityId']);
+          if (entityId == null) continue;
+          final latest = row['latest'] as Map<String, dynamic>? ?? const {};
+          final fields =
+              latest['ENTITY_FIELD'] as Map<String, dynamic>? ?? const {};
+          final serverAttrs =
+              latest['SERVER_ATTRIBUTE'] as Map<String, dynamic>? ?? const {};
+          String fieldStr(String key) =>
+              (fields[key] as Map<String, dynamic>?)?['value']?.toString() ??
+              '';
+          final isActive = _parseBoolWire(
+            (serverAttrs['active'] as Map<String, dynamic>?)?['value'],
+          );
+          if (targetActive != null && isActive != targetActive) continue;
+          final type = fieldStr('type');
+          if (filter.deviceType != null &&
+              filter.deviceType!.isNotEmpty &&
+              type != filter.deviceType) {
+            continue;
+          }
+          final device = TbDeviceInfo(
+            id: entityId.id,
+            name: fieldStr('name'),
+            type: type,
+            label: fieldStr('label'),
+            deviceProfileId: filter.deviceProfileId,
+            active: isActive,
+            createdTime: int.tryParse(fieldStr('createdTime')) ?? 0,
+          );
+          if (search.isNotEmpty && !_deviceMatchesSearch(device, search)) {
+            continue;
+          }
+          matched.add(device);
+        }
+        if (raw['hasNext'] != true) break;
+      }
+    } on TbFailure catch (e) {
+      if (e.type != TbFailureType.notFound) rethrow;
+    }
+
+    return PageData<TbDeviceInfo>(
+      data: matched,
+      totalPages: matched.isEmpty ? 0 : 1,
+      totalElements: matched.length,
+      hasNext: false,
     );
   }
 

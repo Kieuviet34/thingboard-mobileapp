@@ -63,8 +63,16 @@ final class FlutterLocalAlarmNotificationGateway
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
 
-  /// Deterministic notification ID derived from [alarmId].
-  static int notificationIdFor(String alarmId) => alarmId.hashCode & 0x7fffffff;
+  /// Deterministic 31-bit FNV-1a notification ID derived from [alarmId]
+  /// (stable across app restarts, unlike `String.hashCode`).
+  static int notificationIdFor(String alarmId) {
+    var hash = 0x811c9dc5;
+    for (final unit in alarmId.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return hash & 0x7fffffff;
+  }
 
   /// Builds native device-alarm notification details for Android & Apple OSes.
   @visibleForTesting

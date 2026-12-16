@@ -44,6 +44,10 @@ abstract interface class TbAppPreferences {
   /// Optional admin device-debug mode toggle enabling `/dashboard` API routes.
   Future<bool?> getAdminDebugMode();
   Future<void> setAdminDebugMode(bool enabled);
+
+  /// Water-threshold local alarm IDs acknowledged by the user, persisted across restarts.
+  Future<Set<String>> getSilencedWaterAlarmIds();
+  Future<void> setSilencedWaterAlarmIds(Set<String> ids);
 }
 
 abstract final class TbPrefKeys {
@@ -57,6 +61,7 @@ abstract final class TbPrefKeys {
   static const mapCustomTileUrl = 'tb_map_custom_tile_url';
   static const mapCustomDarkTileUrl = 'tb_map_custom_dark_tile_url';
   static const adminDebugMode = 'tb_admin_debug_mode';
+  static const silencedWaterAlarmIds = 'tb_silenced_water_alarm_ids';
 }
 
 /// Production [TbAppPreferences] backed by `shared_preferences`.
@@ -161,6 +166,19 @@ final class SharedPreferencesImpl implements TbAppPreferences {
   @override
   Future<void> setAdminDebugMode(bool enabled) =>
       _prefs.setBool(TbPrefKeys.adminDebugMode, enabled);
+
+  @override
+  Future<Set<String>> getSilencedWaterAlarmIds() async {
+    final stored = await _prefs.getStringList(TbPrefKeys.silencedWaterAlarmIds);
+    return stored == null ? <String>{} : stored.toSet();
+  }
+
+  @override
+  Future<void> setSilencedWaterAlarmIds(Set<String> ids) =>
+      _prefs.setStringList(
+        TbPrefKeys.silencedWaterAlarmIds,
+        ids.toList(growable: false),
+      );
 }
 
 /// Parses the stored key-label JSON. Missing, corrupt or non-string data reads

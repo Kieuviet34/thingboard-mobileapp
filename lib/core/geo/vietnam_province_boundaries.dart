@@ -102,15 +102,20 @@ final vietnamProvinceBoundariesAssetLoaderProvider =
     });
 
 /// Loads and parses the 34-province Vietnam boundary polygons off the UI
-/// isolate. Transient failures surface as provider errors (never permanently
-/// caching `{}`) so callers degrade gracefully via `.valueOrNull` and can retry.
+/// isolate. Transient failures auto-dispose (never permanently caching an error
+/// or `{}`), while successful parses call `ref.keepAlive()` to cache for the
+/// session.
 final vietnamProvinceBoundariesProvider =
-    FutureProvider<Map<String, VietnamProvinceGeometry>>((ref) async {
+    FutureProvider.autoDispose<Map<String, VietnamProvinceGeometry>>((
+      ref,
+    ) async {
       final loadAsset = ref.watch(vietnamProvinceBoundariesAssetLoaderProvider);
       final raw = await loadAsset();
       // FakeAsync in widget tests does not wait for real isolates spawned by compute().
-      if (ServicesBinding.instance.runtimeType.toString().contains('Test')) {
-        return parseVietnamProvinceBoundariesJson(raw);
-      }
-      return compute(parseVietnamProvinceBoundariesJson, raw);
+      final parsed =
+          ServicesBinding.instance.runtimeType.toString().contains('Test')
+          ? parseVietnamProvinceBoundariesJson(raw)
+          : await compute(parseVietnamProvinceBoundariesJson, raw);
+      ref.keepAlive();
+      return parsed;
     });

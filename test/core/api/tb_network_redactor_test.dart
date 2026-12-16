@@ -281,7 +281,9 @@ void main() {
       () async {
         final adapter = MockDioAdapter();
         final exp =
-            DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
+            DateTime.now()
+                .add(const Duration(hours: 1))
+                .millisecondsSinceEpoch ~/
             1000;
         final token =
             '${base64Url.encode(utf8.encode('{"alg":"HS512"}'))}.'

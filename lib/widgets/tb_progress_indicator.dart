@@ -16,7 +16,7 @@ class TbProgressIndicator extends StatefulWidget {
 class _TbProgressIndicatorState extends State<TbProgressIndicator>
     with TickerProviderStateMixin {
   late final AnimationController _controller;
-  late final CurvedAnimation _rotation;
+  late final Animation<double> _rotation;
 
   @override
   void initState() {
@@ -26,7 +26,7 @@ class _TbProgressIndicatorState extends State<TbProgressIndicator>
       vsync: this,
       animationBehavior: AnimationBehavior.preserve,
     );
-    _rotation = CurvedAnimation(parent: _controller, curve: Curves.easeInOut);
+    _rotation = _controller.drive(CurveTween(curve: Curves.easeInOut));
     _controller.repeat();
   }
 

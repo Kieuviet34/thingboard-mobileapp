@@ -87,4 +87,98 @@ void main() {
     ).getDevices(const PageQuery(), const TbDeviceQuery());
     expect(deviceInfosAllCalls, 2);
   });
+
+  test(
+    'getDevices(active: true) falls back to unfiltered entitiesQuery/find when server active filter returns empty',
+    () async {
+      final adapter = MockDioAdapter()
+        ..on(
+          'GET',
+          '/api/deviceInfos/all',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': <Object>[],
+            'totalPages': 0,
+            'totalElements': 0,
+            'hasNext': false,
+          }),
+        )
+        ..on('POST', '/api/entitiesQuery/find', (opts) {
+          final body = opts.data as Map<String, dynamic>;
+          // Simulate server where keyFilters on active returns empty, while
+          // unfiltered query exposes SERVER_ATTRIBUTE.active = true.
+          if (body.containsKey('keyFilters')) {
+            return MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 0,
+              'totalElements': 0,
+              'hasNext': false,
+            });
+          }
+          return MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'entityId': {'entityType': 'DEVICE', 'id': 'dev-on-1'},
+                'latest': {
+                  'ENTITY_FIELD': {
+                    'name': {'value': 'Flood-01'},
+                    'type': {'value': 'SmartFlood'},
+                    'label': {'value': 'Bridge A'},
+                  },
+                  'SERVER_ATTRIBUTE': {
+                    'active': {'value': true},
+                  },
+                },
+              },
+              {
+                'entityId': {'entityType': 'DEVICE', 'id': 'dev-off-2'},
+                'latest': {
+                  'ENTITY_FIELD': {
+                    'name': {'value': 'Flood-02'},
+                    'type': {'value': 'SmartFlood'},
+                    'label': {'value': 'Bridge B'},
+                  },
+                  'SERVER_ATTRIBUTE': {
+                    'active': {'value': false},
+                  },
+                },
+              },
+              {
+                'entityId': {'entityType': 'DEVICE', 'id': 'dev-on-3'},
+                'latest': {
+                  'ENTITY_FIELD': {
+                    'name': {'value': 'Flood-03'},
+                    'type': {'value': 'SmartFlood'},
+                    'label': {'value': 'Bridge C'},
+                  },
+                  'SERVER_ATTRIBUTE': {
+                    'active': {'value': 'true'},
+                  },
+                },
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 3,
+            'hasNext': false,
+          });
+        });
+
+      final client = TbApiClient(
+        baseUrl: 'https://demo.tb.io/',
+        storage: FakeSecureStorage(),
+        httpClientAdapter: adapter,
+      );
+      final repo = RestDeviceRepository(
+        client: client,
+        preferences: FakeAppPreferences(),
+      );
+
+      final online = await repo.getDevices(
+        const PageQuery(),
+        const TbDeviceQuery(active: true),
+      );
+      expect(online.data.map((d) => d.id), ['dev-on-1', 'dev-on-3']);
+      expect(online.data.every((d) => d.active), isTrue);
+      expect(online.totalElements, 2);
+    },
+  );
 }

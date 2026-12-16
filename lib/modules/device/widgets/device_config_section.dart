@@ -43,6 +43,7 @@ class _DeviceConfigSectionState extends ConsumerState<DeviceConfigSection> {
   bool _isSaving = false;
   bool _isRebooting = false;
   String? _hydratedSignature;
+  String? _pendingHydrationSignature;
 
   EntityId get _entityId =>
       EntityId(entityType: EntityType.device, id: widget.deviceId);
@@ -63,35 +64,49 @@ class _DeviceConfigSectionState extends ConsumerState<DeviceConfigSection> {
     super.dispose();
   }
 
-  void _hydrateIfClean(
+  String _attributesSignature(
+    List<TbAttributeEntry> shared,
+    List<TbAttributeEntry> client,
+  ) => [
+    for (final a in shared) '${a.key}=${a.value}',
+    '|',
+    for (final a in client) '${a.key}=${a.value}',
+  ].join(';');
+
+  void _scheduleHydrationIfClean(
     List<TbAttributeEntry> shared,
     List<TbAttributeEntry> client,
   ) {
-    final sig = [
-      for (final a in shared) '${a.key}=${a.value}',
-      '|',
-      for (final a in client) '${a.key}=${a.value}',
-    ].join(';');
-
-    if (_hydratedSignature == sig) return;
+    final sig = _attributesSignature(shared, client);
+    if (_hydratedSignature == sig || _pendingHydrationSignature == sig) return;
     if (_isDirty && _hydratedSignature != null) return;
 
-    final nextValues = SmartFloodConfig.initialFormValues(
-      sharedAttributes: shared,
-      clientAttributes: client,
-    );
-    _hydratedSignature = sig;
-    _baselineValues = Map<String, String>.unmodifiable(nextValues);
-    for (final spec in SmartFloodConfig.fields) {
-      final text = nextValues[spec.key] ?? '';
-      final ctrl = _controllers[spec.key]!;
-      if (ctrl.text != text) {
-        ctrl.text = text;
+    _pendingHydrationSignature = sig;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingHydrationSignature != sig) return;
+      _pendingHydrationSignature = null;
+      if (_hydratedSignature == sig) return;
+      if (_isDirty && _hydratedSignature != null) return;
+
+      final nextValues = SmartFloodConfig.initialFormValues(
+        sharedAttributes: shared,
+        clientAttributes: client,
+      );
+      for (final spec in SmartFloodConfig.fields) {
+        final text = nextValues[spec.key] ?? '';
+        final ctrl = _controllers[spec.key]!;
+        if (ctrl.text != text) {
+          ctrl.text = text;
+        }
       }
-    }
-    _isDirty = false;
-    _fieldErrors = const {};
-    _orderingErrors = const [];
+      setState(() {
+        _hydratedSignature = sig;
+        _baselineValues = Map<String, String>.unmodifiable(nextValues);
+        _isDirty = false;
+        _fieldErrors = const {};
+        _orderingErrors = const [];
+      });
+    });
   }
 
   Map<String, String> _collectFormValues() => {
@@ -127,6 +142,7 @@ class _DeviceConfigSectionState extends ConsumerState<DeviceConfigSection> {
 
   Future<void> _saveConfiguration({
     required int? currentCfgVer,
+    required List<TbAttributeEntry> sharedAttributes,
     required TbStrings l10n,
   }) async {
     final values = _collectFormValues();
@@ -151,20 +167,27 @@ class _DeviceConfigSectionState extends ConsumerState<DeviceConfigSection> {
         values: values,
         currentCfgVer: currentCfgVer,
       );
+      final clearedKeys = SmartFloodConfig.clearedOptionalKeys(
+        values: values,
+        sharedAttributes: sharedAttributes,
+      );
       final nextVer = payload[SmartFloodConfig.cfgVerKey];
-      await ref
-          .read(
-            entityAttributesProvider((
-              id: _entityId,
-              scope: TbAttributeScope.sharedScope,
-            )).notifier,
-          )
-          .saveAttributes(payload);
+      final attrsNotifier = ref.read(
+        entityAttributesProvider((
+          id: _entityId,
+          scope: TbAttributeScope.sharedScope,
+        )).notifier,
+      );
+      await attrsNotifier.saveAttributes(payload);
+      if (clearedKeys.isNotEmpty) {
+        await attrsNotifier.deleteAttributes(clearedKeys);
+      }
       if (!mounted) return;
       setState(() {
         _isSaving = false;
         _isDirty = false;
         _hydratedSignature = null;
+        _pendingHydrationSignature = null;
         _fieldErrors = const {};
         _orderingErrors = const [];
       });
@@ -311,7 +334,7 @@ class _DeviceConfigSectionState extends ConsumerState<DeviceConfigSection> {
       },
       data: (sharedAttrs) {
         final clientAttrs = clientAsync.valueOrNull ?? const [];
-        _hydrateIfClean(sharedAttrs, clientAttrs);
+        _scheduleHydrationIfClean(sharedAttrs, clientAttrs);
 
         final cfgVer = SmartFloodConfig.readIntAttribute(
           sharedAttrs,
@@ -576,6 +599,7 @@ class _DeviceConfigSectionState extends ConsumerState<DeviceConfigSection> {
                         ? null
                         : () => _saveConfiguration(
                             currentCfgVer: cfgVer,
+                            sharedAttributes: sharedAttrs,
                             l10n: l10n,
                           ),
                     icon: _isSaving
@@ -807,7 +831,7 @@ class _EditDeviceDetailsSheetState
     super.dispose();
   }
 
-  Future<void> _submit(TbStrings l10n) async {
+  Future<void> _submit(TbStrings l10n, {String? resolvedProfileId}) async {
     final trimmedName = _nameController.text.trim();
     if (trimmedName.isEmpty) {
       setState(() {
@@ -832,7 +856,7 @@ class _EditDeviceDetailsSheetState
             widget.device.id,
             name: trimmedName,
             label: _labelController.text.trim(),
-            deviceProfileId: _selectedProfileId,
+            deviceProfileId: _selectedProfileId ?? resolvedProfileId,
             deviceProfileName: _selectedProfileName,
             firmwareId: _selectedFirmwareId,
             updateFirmware: true,
@@ -894,14 +918,18 @@ class _EditDeviceDetailsSheetState
         final idx = profileOptions.indexWhere((o) => o.name == p.name);
         if (idx >= 0 && profileOptions[idx].id == null) {
           profileOptions[idx] = (id: p.id, name: p.name);
-          if (_selectedProfileName == p.name && _selectedProfileId == null) {
-            _selectedProfileId = p.id;
-          }
         }
       } else {
         addProfileOption(p.id, p.name);
       }
     }
+
+    final effectiveProfileId =
+        _selectedProfileId ??
+        profileOptions
+            .where((o) => o.name == _selectedProfileName)
+            .firstOrNull
+            ?.id;
 
     final allFirmware =
         otaAsync.valueOrNull?.items ?? const <TbOtaPackageInfo>[];
@@ -909,11 +937,11 @@ class _EditDeviceDetailsSheetState
         .where(
           (pkg) =>
               pkg.type == OtaPackageType.firmware &&
-              (_selectedProfileId == null ||
-                  _selectedProfileId!.isEmpty ||
+              (effectiveProfileId == null ||
+                  effectiveProfileId.isEmpty ||
                   pkg.deviceProfileId == null ||
                   pkg.deviceProfileId!.isEmpty ||
-                  pkg.deviceProfileId == _selectedProfileId ||
+                  pkg.deviceProfileId == effectiveProfileId ||
                   pkg.id == _selectedFirmwareId),
         )
         .toList(growable: false);
@@ -1024,36 +1052,40 @@ class _EditDeviceDetailsSheetState
               ),
             ),
             const SizedBox(height: DesignTokens.spacing12),
-            DropdownButtonFormField<String?>(
+            KeyedSubtree(
               key: const Key('edit-device-firmware-dropdown'),
-              initialValue: effectiveFwValue,
-              isExpanded: true,
-              decoration: InputDecoration(
-                labelText: l10n.tr(
-                  'Firmware gán cho thiết bị (Assigned firmware)',
-                  'Assigned Firmware',
-                ),
-                border: const OutlineInputBorder(),
-              ),
-              items: [
-                DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text(l10n.tr('Chưa gán firmware', 'Unassigned')),
-                ),
-                for (final pkg in compatibleFirmware)
-                  DropdownMenuItem<String?>(
-                    value: pkg.id,
-                    child: Text(
-                      '${pkg.title} v${pkg.version}',
-                      overflow: TextOverflow.ellipsis,
-                    ),
+              child: DropdownButtonFormField<String?>(
+                // Key by effectiveFwValue so async-loaded firmware options update FormFieldState.
+                key: ValueKey<String?>(effectiveFwValue),
+                initialValue: effectiveFwValue,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: l10n.tr(
+                    'Firmware gán cho thiết bị (Assigned firmware)',
+                    'Assigned Firmware',
                   ),
-              ],
-              onChanged: (nextFw) {
-                setState(() {
-                  _selectedFirmwareId = nextFw;
-                });
-              },
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text(l10n.tr('Chưa gán firmware', 'Unassigned')),
+                  ),
+                  for (final pkg in compatibleFirmware)
+                    DropdownMenuItem<String?>(
+                      value: pkg.id,
+                      child: Text(
+                        '${pkg.title} v${pkg.version}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (nextFw) {
+                  setState(() {
+                    _selectedFirmwareId = nextFw;
+                  });
+                },
+              ),
             ),
             const SizedBox(height: DesignTokens.spacing20),
             Row(
@@ -1080,7 +1112,12 @@ class _EditDeviceDetailsSheetState
                       DesignTokens.minTouchTarget,
                     ),
                   ),
-                  onPressed: _isSubmitting ? null : () => _submit(l10n),
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => _submit(
+                          l10n,
+                          resolvedProfileId: effectiveProfileId,
+                        ),
                   icon: _isSubmitting
                       ? SizedBox(
                           width: 16,

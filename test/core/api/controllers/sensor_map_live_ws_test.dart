@@ -327,7 +327,9 @@ void main() {
             .whereType<Map<String, dynamic>>()
             .toList();
         final subCount = allCmds
-            .where((c) => c['type'] == 'ENTITY_DATA' || c['type'] == 'ALARM_DATA')
+            .where(
+              (c) => c['type'] == 'ENTITY_DATA' || c['type'] == 'ALARM_DATA',
+            )
             .length;
         final unsubCount = allCmds
             .where(
@@ -577,6 +579,168 @@ void main() {
           counts['SmartFlood']?.active,
           RestDeviceRepository.maxProfileCountPages,
         );
+      },
+    );
+
+    test(
+      'coalesces rapid WS frame bursts without dropping updates and cancels pending timer on dispose',
+      () async {
+        late FakeWebSocketChannel wsChannel;
+        final dioAdapter = MockDioAdapter()
+          ..on(
+            'GET',
+            '/api/v2/alarms',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': <Object>[],
+              'totalPages': 0,
+              'totalElements': 0,
+              'hasNext': false,
+            }),
+          )
+          ..on(
+            'POST',
+            '/api/entitiesQuery/find',
+            (_) => MockDioAdapter.jsonResponse({
+              'data': [
+                {
+                  'entityId': {'entityType': 'DEVICE', 'id': 'dev-1'},
+                  'latest': {
+                    'ENTITY_FIELD': {
+                      'name': {'ts': 1000, 'value': 'Sensor 1'},
+                      'type': {'ts': 1000, 'value': 'SmartFlood'},
+                    },
+                    'SERVER_ATTRIBUTE': {
+                      'active': {'ts': 1000, 'value': true},
+                    },
+                    'TIME_SERIES': {
+                      'temperature': {'ts': 1000, 'value': '20.0'},
+                    },
+                  },
+                },
+                {
+                  'entityId': {'entityType': 'DEVICE', 'id': 'dev-2'},
+                  'latest': {
+                    'ENTITY_FIELD': {
+                      'name': {'ts': 1000, 'value': 'Sensor 2'},
+                      'type': {'ts': 1000, 'value': 'SmartFlood'},
+                    },
+                    'SERVER_ATTRIBUTE': {
+                      'active': {'ts': 1000, 'value': true},
+                    },
+                    'TIME_SERIES': {
+                      'temperature': {'ts': 1000, 'value': '21.0'},
+                    },
+                  },
+                },
+              ],
+              'totalPages': 1,
+              'totalElements': 2,
+              'hasNext': false,
+            }),
+          );
+
+        const validJwt =
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.'
+            'eyJzdWIiOiJ0ZW5hbnRAdGhpbmdzYm9hcmQub3JnIiwiZXhwIjo0MTAyNDQ0ODAwfQ.'
+            'sig';
+
+        final container = ProviderContainer(
+          overrides: [
+            sensorMapWsCoalesceDurationProvider.overrideWithValue(
+              const Duration(milliseconds: 40),
+            ),
+            tbStorageProvider.overrideWithValue(
+              FakeSecureStorage(
+                initial: {
+                  TbStorageKeys.accessToken: validJwt,
+                  TbStorageKeys.refreshToken: 'refresh-1',
+                },
+              ),
+            ),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(dioAdapter),
+            wsChannelFactoryProvider.overrideWithValue((_) {
+              wsChannel = FakeWebSocketChannel();
+              return wsChannel;
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        var emissions = 0;
+        final sub = container.listen(sensorMapControllerProvider, (_, next) {
+          if (next.hasValue) emissions++;
+        });
+        await container.read(sensorMapControllerProvider.future);
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+
+        final entityCmdId =
+            wsChannel.decodedSentFrames
+                    .expand((f) => (f['cmds'] as List? ?? const <dynamic>[]))
+                    .whereType<Map<String, dynamic>>()
+                    .firstWhere((c) => c['type'] == 'ENTITY_DATA')['cmdId']
+                as int;
+
+        final emissionsBeforeBurst = emissions;
+        final initialNode2 = container
+            .read(sensorMapControllerProvider)
+            .requireValue
+            .nodes
+            .firstWhere((n) => n.device.id == 'dev-2');
+
+        // Push a burst of 6 frames updating dev-1; only 1 coalesced emit should fire.
+        for (var i = 1; i <= 6; i++) {
+          wsChannel.pushServerJson({
+            'cmdId': entityCmdId,
+            'errorCode': 0,
+            'cmdUpdateType': 'ENTITY_DATA',
+            'update': [
+              {
+                'entityId': {'entityType': 'DEVICE', 'id': 'dev-1'},
+                'latest': {
+                  'TIME_SERIES': {
+                    'temperature': {'ts': 1000 + i, 'value': '${25 + i}.0'},
+                  },
+                },
+              },
+            ],
+          });
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+
+        expect(emissions - emissionsBeforeBurst, 1);
+        final afterBurst = container
+            .read(sensorMapControllerProvider)
+            .requireValue;
+        final node1 = afterBurst.nodes.firstWhere(
+          (n) => n.device.id == 'dev-1',
+        );
+        final node2 = afterBurst.nodes.firstWhere(
+          (n) => n.device.id == 'dev-2',
+        );
+        expect(node1.badgeValue, contains('31'));
+        // Untouched dev-2 node was reused without recomposing.
+        expect(identical(initialNode2, node2), isTrue);
+
+        // Push another frame and immediately dispose before the coalesce timer fires.
+        wsChannel.pushServerJson({
+          'cmdId': entityCmdId,
+          'errorCode': 0,
+          'cmdUpdateType': 'ENTITY_DATA',
+          'update': [
+            {
+              'entityId': {'entityType': 'DEVICE', 'id': 'dev-1'},
+              'latest': {
+                'TIME_SERIES': {
+                  'temperature': {'ts': 9999, 'value': '40.0'},
+                },
+              },
+            },
+          ],
+        });
+        sub.close();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
       },
     );
   });

@@ -170,6 +170,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
 
   PagedListState<TbDeviceInfo> _applyDraftAndRegionFilter(
     PagedListState<TbDeviceInfo> source, {
+    required DeviceLiveSnapshot? live,
     required Map<String, SensorMapNode> nodesById,
     required bool isFallbackWhileLoading,
   }) {
@@ -182,8 +183,12 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
       return source;
     }
     final filtered = source.items
-        .where((d) {
-          if (_activeFilter != null && d.active != _activeFilter) return false;
+        .where((raw) {
+          final d = live?.withStatus(raw) ?? raw;
+          final effectiveActive = nodesById[d.id]?.device.active ?? d.active;
+          if (_activeFilter != null && effectiveActive != _activeFilter) {
+            return false;
+          }
           if (_profileId != null &&
               _profileId!.isNotEmpty &&
               d.deviceProfileId != null &&
@@ -664,6 +669,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
         if (_lastLoadedPage != null) {
           final preview = _applyDraftAndRegionFilter(
             _lastLoadedPage!,
+            live: live,
             nodesById: nodesById,
             isFallbackWhileLoading: true,
           );
@@ -710,6 +716,7 @@ class _DevicesListPageState extends ConsumerState<DevicesListPage> {
       data: (rawPaged) => buildFilteredBody(
         _applyDraftAndRegionFilter(
           rawPaged,
+          live: live,
           nodesById: nodesById,
           isFallbackWhileLoading: false,
         ),

@@ -20,6 +20,18 @@ import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/core/models/telemetry_models.dart';
 import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+/// Coalescing window for live WebSocket bursts in [SensorMapController].
+/// Uses 160 ms on real sockets and `Duration.zero` under fake test channels
+/// unless explicitly overridden.
+final sensorMapWsCoalesceDurationProvider = Provider<Duration>((ref) {
+  final isLiveSocket = identical(
+    ref.watch(wsChannelFactoryProvider),
+    WebSocketChannel.connect,
+  );
+  return isLiveSocket ? const Duration(milliseconds: 160) : Duration.zero;
+});
 
 /// Operational status bucket for the 4 Command Center counter cards & map pins.
 enum SensorNodeStatus { active, alarm, watch, offline }
@@ -203,10 +215,14 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
   CancelToken? _cancelToken;
   StreamSubscription<Map<String, dynamic>>? _entityDataSub;
   StreamSubscription<Map<String, dynamic>>? _alarmDataSub;
+  Timer? _wsCoalesceTimer;
   int _buildGen = 0;
 
   final Map<String, _LiveSensorRecord> _recordsById = {};
+  final Map<String, SensorMapNode> _nodesById = {};
   final Map<String, TbAlarmInfo> _activeAlarmsById = {};
+  final Set<String> _dirtyDeviceIds = {};
+  bool _alarmsDirty = false;
 
   static const Set<String> _coordinateKeys = {
     'latitude',
@@ -332,6 +348,10 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
 
   void _cleanupSubscriptions() {
     _buildGen++;
+    _wsCoalesceTimer?.cancel();
+    _wsCoalesceTimer = null;
+    _dirtyDeviceIds.clear();
+    _alarmsDirty = false;
     _cancelToken?.cancel('Rebuilding or disposing sensor map');
     _cancelToken = null;
     final eSub = _entityDataSub;
@@ -481,6 +501,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     records = results[1] as List<_LiveSensorRecord>;
 
     _recordsById.clear();
+    _nodesById.clear();
     _activeAlarmsById
       ..clear()
       ..addEntries(activeAlarms.map((a) => MapEntry(a.id, a)));
@@ -650,37 +671,58 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
 
     _entityDataSub = entityStream.listen((frame) {
       if (gen != _buildGen || state.isLoading || !state.hasValue) return;
-      if (_foldEntityDataFrame(frame)) {
-        state = AsyncData(
-          _composeSnapshot(
-            isLiveStreaming: true,
-            lastLiveUpdateMs: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
+      final dirty = _foldEntityDataFrame(frame);
+      if (dirty.isNotEmpty) {
+        _dirtyDeviceIds.addAll(dirty);
+        _scheduleWsFlush(gen);
       }
     }, onError: (_) {});
 
     _alarmDataSub = alarmStream.listen((frame) {
       if (gen != _buildGen || state.isLoading || !state.hasValue) return;
       if (_foldAlarmDataFrame(frame)) {
-        state = AsyncData(
-          _composeSnapshot(
-            isLiveStreaming: true,
-            lastLiveUpdateMs: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
+        _alarmsDirty = true;
+        _scheduleWsFlush(gen);
       }
     }, onError: (_) {});
   }
 
-  bool _foldEntityDataFrame(Map<String, dynamic> frame) {
+  void _scheduleWsFlush(int gen) {
+    final delay = ref.read(sensorMapWsCoalesceDurationProvider);
+    if (delay == Duration.zero) {
+      _flushPendingWsUpdates(gen);
+      return;
+    }
+    if (_wsCoalesceTimer != null) return;
+    _wsCoalesceTimer = Timer(delay, () {
+      _wsCoalesceTimer = null;
+      _flushPendingWsUpdates(gen);
+    });
+  }
+
+  void _flushPendingWsUpdates(int gen) {
+    if (gen != _buildGen || state.isLoading || !state.hasValue) return;
+    if (_dirtyDeviceIds.isEmpty && !_alarmsDirty) return;
+    final dirtyIds = _alarmsDirty ? null : Set<String>.of(_dirtyDeviceIds);
+    _dirtyDeviceIds.clear();
+    _alarmsDirty = false;
+    state = AsyncData(
+      _composeSnapshot(
+        isLiveStreaming: true,
+        lastLiveUpdateMs: DateTime.now().millisecondsSinceEpoch,
+        dirtyIds: dirtyIds,
+      ),
+    );
+  }
+
+  Set<String> _foldEntityDataFrame(Map<String, dynamic> frame) {
     final dataRows =
         (frame['data'] as Map<String, dynamic>?)?['data'] as List<dynamic>? ??
         const <dynamic>[];
     final updateRows = frame['update'] as List<dynamic>? ?? const <dynamic>[];
-    if (dataRows.isEmpty && updateRows.isEmpty) return false;
+    if (dataRows.isEmpty && updateRows.isEmpty) return const <String>{};
 
-    var changed = false;
+    final dirtyIds = <String>{};
     for (final row in [...dataRows, ...updateRows]) {
       if (row is! Map<String, dynamic>) continue;
       final entityObj = EntityId.maybeFromJson(row['entityId']);
@@ -690,10 +732,10 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       final parsed = _parseEntityRow(entityObj.id, row, existing: existing);
       if (parsed != null) {
         _recordsById[entityObj.id] = parsed;
-        changed = true;
+        dirtyIds.add(entityObj.id);
       }
     }
-    return changed;
+    return dirtyIds;
   }
 
   bool _foldAlarmDataFrame(Map<String, dynamic> frame) {
@@ -727,11 +769,31 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
   SensorMapSnapshot _composeSnapshot({
     required bool isLiveStreaming,
     int? lastLiveUpdateMs,
+    Set<String>? dirtyIds,
   }) {
     final activeAlarms = _activeAlarmsById.values.toList(growable: false);
+    if (dirtyIds == null) {
+      _nodesById.clear();
+      for (final record in _recordsById.values) {
+        _nodesById[record.device.id] = _buildNodeFromRecord(
+          record,
+          activeAlarms,
+        );
+      }
+    } else {
+      for (final id in dirtyIds) {
+        final record = _recordsById[id];
+        if (record != null) {
+          _nodesById[id] = _buildNodeFromRecord(record, activeAlarms);
+        }
+      }
+    }
     final nodes = <SensorMapNode>[
       for (final record in _recordsById.values)
-        _buildNodeFromRecord(record, activeAlarms),
+        _nodesById[record.device.id] ??= _buildNodeFromRecord(
+          record,
+          activeAlarms,
+        ),
     ];
     return SensorMapSnapshot(
       nodes: nodes,

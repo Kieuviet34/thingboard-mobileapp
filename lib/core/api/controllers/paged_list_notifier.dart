@@ -12,6 +12,7 @@ abstract class PagedListNotifier<T, A>
     extends AutoDisposeFamilyAsyncNotifier<PagedListState<T>, A> {
   int _requestSeq = 0;
   CancelToken? _activeCancelToken;
+  bool _disposed = false;
 
   /// Noun used in messages, e.g. 'asset' gives "Superseded by newer asset query".
   String get queryName;
@@ -21,7 +22,11 @@ abstract class PagedListNotifier<T, A>
 
   @override
   Future<PagedListState<T>> build(A arg) {
-    ref.onDispose(() => _activeCancelToken?.cancel('Disposed'));
+    _disposed = false;
+    ref.onDispose(() {
+      _disposed = true;
+      _activeCancelToken?.cancel('Disposed');
+    });
     return _fetch(page: 0, existing: <T>[]);
   }
 
@@ -32,7 +37,7 @@ abstract class PagedListNotifier<T, A>
     final next = await AsyncValue.guard(() => _fetch(page: 0, existing: <T>[]));
     // A newer request superseded this one and owns the state. Otherwise even a
     // cancel (session reset) must surface instead of spinning forever.
-    if (_requestSeq != seq) return;
+    if (_disposed || _requestSeq != seq) return;
     state = next;
   }
 
@@ -49,11 +54,12 @@ abstract class PagedListNotifier<T, A>
         page: current.page + 1,
         existing: current.items,
       );
+      if (_disposed) return;
       state = AsyncData(nextState);
     } on TbFailure catch (e) {
       // A newer request owns the state. Otherwise a cancel (session reset) must
       // still stop the load-more spinner.
-      if (_requestSeq != seq) return;
+      if (_disposed || _requestSeq != seq) return;
       state = AsyncData(
         e.isCancelled
             ? current.copyWith(isLoadingMore: false)

@@ -454,47 +454,12 @@ class ProfileSettingsPage extends ConsumerWidget {
     WidgetRef ref,
     String currentUrl,
   ) async {
-    final l10n = context.l10n;
-    final controller = TextEditingController(text: currentUrl);
-    final confirmed = await showDialog<bool>(
+    final nextUrl = await showDialog<String>(
       context: context,
-      builder: (dialogCtx) {
-        return AlertDialog(
-          title: Text(l10n.switchServerUrl),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.switchServerDesc),
-              const SizedBox(height: DesignTokens.spacing16),
-              TextField(
-                controller: controller,
-                decoration: InputDecoration(
-                  labelText: l10n.serverBaseUrlLabel,
-                  hintText: 'https://thingsboard.cloud',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(false),
-              child: Text(l10n.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(true),
-              child: Text(l10n.switchLabel),
-            ),
-          ],
-        );
-      },
+      builder: (_) => _ServerUrlDialog(initialUrl: currentUrl),
     );
-
-    if (confirmed == true && controller.text.trim().isNotEmpty) {
-      await ref
-          .read(serverConfigProvider.notifier)
-          .switchServerUrl(controller.text.trim());
+    if (nextUrl != null && nextUrl.isNotEmpty && context.mounted) {
+      await ref.read(serverConfigProvider.notifier).switchServerUrl(nextUrl);
     }
   }
 
@@ -535,7 +500,7 @@ class ProfileSettingsPage extends ConsumerWidget {
       },
     );
 
-    if (confirmed == true) {
+    if (confirmed == true && context.mounted) {
       await ref.read(serverConfigProvider.notifier).setSessionMode(targetMode);
     }
   }
@@ -566,9 +531,85 @@ class ProfileSettingsPage extends ConsumerWidget {
         );
       },
     );
-    if (confirmed == true) {
+    if (confirmed == true && context.mounted) {
       await ref.read(authProvider.notifier).logout();
     }
+  }
+}
+
+class _ServerUrlDialog extends StatefulWidget {
+  const _ServerUrlDialog({required this.initialUrl});
+
+  final String initialUrl;
+
+  @override
+  State<_ServerUrlDialog> createState() => _ServerUrlDialogState();
+}
+
+class _ServerUrlDialogState extends State<_ServerUrlDialog> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialUrl);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.switchServerUrl),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l10n.switchServerDesc),
+          const SizedBox(height: DesignTokens.spacing16),
+          TextField(
+            controller: _controller,
+            onChanged: (_) {
+              if (_errorText != null) setState(() => _errorText = null);
+            },
+            decoration: InputDecoration(
+              labelText: l10n.serverBaseUrlLabel,
+              hintText: 'https://thingsboard.cloud',
+              errorText: _errorText,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final raw = _controller.text.trim();
+            if (ServerConfigController.normalizeServerUrl(raw) == null) {
+              setState(() {
+                _errorText = l10n.tr(
+                  'Địa chỉ máy chủ phải dùng https://',
+                  'Server URL must use https://',
+                );
+              });
+              return;
+            }
+            Navigator.of(context).pop(raw);
+          },
+          child: Text(l10n.switchLabel),
+        ),
+      ],
+    );
   }
 }
 
@@ -1157,13 +1198,18 @@ class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
           .read(userProfileControllerProvider.notifier)
           .changePassword(currentPassword: current, newPassword: newPass);
       if (mounted && (route?.isCurrent ?? false)) navigator.pop();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            l10n.tr('Đổi mật khẩu thành công', 'Password changed successfully'),
+      if (messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              l10n.tr(
+                'Đổi mật khẩu thành công',
+                'Password changed successfully',
+              ),
+            ),
           ),
-        ),
-      );
+        );
+      }
     } catch (e) {
       if (mounted) _showError(e is TbFailure ? e.message : e.toString());
     } finally {

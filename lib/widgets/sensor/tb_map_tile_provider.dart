@@ -30,3 +30,30 @@ final tbMapTileProviderFactory = Provider<TileProvider Function()>((ref) {
   }
   return NetworkTileProvider.new;
 });
+
+/// Reuses one [TileProvider] across zoomed-in rebuilds and drops the reference
+/// when [TileLayer] unmounts (since `TileLayer.dispose()` closes its client).
+class TbMapTileProviderHolder {
+  TileProvider? _current;
+  TileProvider Function()? _lastFactory;
+
+  TileProvider acquire(TileProvider Function() factory) {
+    if (_current == null || !identical(_lastFactory, factory)) {
+      _current?.dispose();
+      _lastFactory = factory;
+      _current = factory();
+    }
+    return _current!;
+  }
+
+  /// Clears the reference without double-disposing after [TileLayer] unmounts.
+  void detach() {
+    _current = null;
+  }
+
+  void dispose() {
+    _current?.dispose();
+    _current = null;
+    _lastFactory = null;
+  }
+}

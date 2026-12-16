@@ -7,6 +7,7 @@ import 'package:reactive_forms/reactive_forms.dart';
 import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/constants/app_constants.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/widgets/footer/login_footer.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/widgets/full_screen_loader.dart';
@@ -18,7 +19,6 @@ import 'package:thingsboard_democloud_app/core/auth/oauth/oauth_callback_page.da
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/utils/ui/visibility_widget.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
-import 'package:toastification/toastification.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class LoginWidget extends HookConsumerWidget {
@@ -43,6 +43,7 @@ class LoginWidget extends HookConsumerWidget {
         'password': FormControl<String>(validators: [Validators.required]),
       }),
     );
+    useEffect(() => form.dispose, [form]);
 
     final oauthClients = <OAuth2ClientInfo>[
       for (final c in serverConfig.oauthClients) OAuth2ClientInfo.fromModel(c),
@@ -266,99 +267,128 @@ class LoginWidget extends HookConsumerWidget {
     WidgetRef ref,
     String currentUrl,
   ) async {
-    final l10n = context.l10n;
-    final controller = TextEditingController(text: currentUrl);
-    await showModalBottomSheet<void>(
+    final nextUrl = await showModalBottomSheet<String>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
-      builder: (sheetCtx) {
-        final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            DesignTokens.spacing20,
-            DesignTokens.spacing20,
-            DesignTokens.spacing20,
-            bottomInset + DesignTokens.spacing20,
+      builder: (_) => _ServerUrlSheet(initialUrl: currentUrl),
+    );
+    if (nextUrl == null || !context.mounted) return;
+    await ref.read(serverConfigProvider.notifier).switchServerUrl(nextUrl);
+  }
+}
+
+class _ServerUrlSheet extends StatefulWidget {
+  const _ServerUrlSheet({required this.initialUrl});
+
+  final String initialUrl;
+
+  @override
+  State<_ServerUrlSheet> createState() => _ServerUrlSheetState();
+}
+
+class _ServerUrlSheetState extends State<_ServerUrlSheet> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialUrl);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pasteClipboard() async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = clip?.text?.trim() ?? '';
+    if (text.isNotEmpty) {
+      _controller.text = text;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        DesignTokens.spacing20,
+        DesignTokens.spacing20,
+        DesignTokens.spacing20,
+        bottomInset + DesignTokens.spacing20,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: DesignTokens.spacing12,
+        children: [
+          Text(
+            l10n.thingsboardServer,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: DesignTokens.spacing12,
+          TextField(
+            key: const Key('server-url-input'),
+            controller: _controller,
+            keyboardType: TextInputType.url,
+            onChanged: (_) {
+              if (_errorText != null) setState(() => _errorText = null);
+            },
+            decoration: InputDecoration(
+              labelText: l10n.tr('Địa chỉ máy chủ', 'Server URL'),
+              hintText: 'https://thingsboard.democloud.xyz/',
+              errorText: _errorText,
+              suffixIcon: IconButton(
+                tooltip: l10n.tr('Dán từ bộ nhớ tạm', 'Paste from clipboard'),
+                icon: const Icon(Icons.content_paste_rounded),
+                onPressed: _pasteClipboard,
+              ),
+            ),
+          ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: DesignTokens.spacing8,
+            runSpacing: DesignTokens.spacing8,
             children: [
-              Text(
-                l10n.thingsboardServer,
-                style: Theme.of(
-                  sheetCtx,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.paste_rounded, size: 16),
+                label: Text(l10n.tr('Dán liên kết', 'Paste link')),
+                onPressed: _pasteClipboard,
               ),
-              TextField(
-                key: const Key('server-url-input'),
-                controller: controller,
-                keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  labelText: l10n.tr('Địa chỉ máy chủ', 'Server URL'),
-                  hintText: 'https://thingsboard.democloud.xyz/',
-                  suffixIcon: IconButton(
-                    tooltip: l10n.tr(
-                      'Dán từ bộ nhớ tạm',
-                      'Paste from clipboard',
-                    ),
-                    icon: const Icon(Icons.content_paste_rounded),
-                    onPressed: () async {
-                      final clip = await Clipboard.getData(
-                        Clipboard.kTextPlain,
-                      );
-                      final text = clip?.text?.trim() ?? '';
-                      if (text.isNotEmpty) {
-                        controller.text = text;
-                      }
-                    },
-                  ),
-                ),
+              TextButton(
+                onPressed: () {
+                  _controller.text = ThingsboardAppConstants.defaultApiEndpoint;
+                },
+                child: Text(l10n.tr('Đặt lại mặc định', 'Reset default')),
               ),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: DesignTokens.spacing8,
-                runSpacing: DesignTokens.spacing8,
-                children: [
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.paste_rounded, size: 16),
-                    label: Text(l10n.tr('Dán liên kết', 'Paste link')),
-                    onPressed: () async {
-                      final clip = await Clipboard.getData(
-                        Clipboard.kTextPlain,
+              FilledButton(
+                key: const Key('save-server-url-button'),
+                onPressed: () {
+                  final raw = _controller.text.trim();
+                  if (ServerConfigController.normalizeServerUrl(raw) == null) {
+                    setState(() {
+                      _errorText = l10n.tr(
+                        'Địa chỉ máy chủ phải dùng https://',
+                        'Server URL must use https://',
                       );
-                      final text = clip?.text?.trim() ?? '';
-                      if (text.isNotEmpty) {
-                        controller.text = text;
-                      }
-                    },
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      controller.text =
-                          ThingsboardAppConstants.defaultApiEndpoint;
-                    },
-                    child: Text(l10n.tr('Đặt lại mặc định', 'Reset default')),
-                  ),
-                  FilledButton(
-                    key: const Key('save-server-url-button'),
-                    onPressed: () async {
-                      final nextUrl = controller.text.trim();
-                      Navigator.of(sheetCtx).pop();
-                      await ref
-                          .read(serverConfigProvider.notifier)
-                          .switchServerUrl(nextUrl);
-                    },
-                    child: Text(l10n.tr('Lưu máy chủ', 'Save server')),
-                  ),
-                ],
+                    });
+                    return;
+                  }
+                  Navigator.of(context).pop(raw);
+                },
+                child: Text(l10n.tr('Lưu máy chủ', 'Save server')),
               ),
             ],
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 }
@@ -432,18 +462,19 @@ Future<void> onOauth2ButtonPressed(
   }
   if (context.mounted) {
     final l10n = context.l10n;
-    toastification.show(
-      context: context,
-      type: ToastificationType.info,
-      style: ToastificationStyle.fillColored,
-      title: Text(
-        l10n.tr(
-          'OAuth2 (${client.name}) không khả dụng',
-          'OAuth2 (${client.name}) unavailable',
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            l10n.tr(
+              'OAuth2 (${client.name}) không khả dụng',
+              'OAuth2 (${client.name}) unavailable',
+            ),
+          ),
         ),
-      ),
-      autoCloseDuration: const Duration(seconds: 2),
-    );
+      );
   }
 }
 

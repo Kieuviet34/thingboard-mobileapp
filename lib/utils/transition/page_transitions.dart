@@ -58,6 +58,14 @@ class FadeOpenPageTransition extends StatelessWidget {
   }
 }
 
+final Animatable<double> _fadeThroughOpacityTween = CurveTween(
+  curve: Curves.easeOut,
+);
+final Animatable<Offset> _fadeThroughSlideTween = Tween<Offset>(
+  begin: const Offset(0.04, 0),
+  end: Offset.zero,
+).chain(CurveTween(curve: Curves.easeOutCubic));
+
 /// GoRouter M3 fade-through / shared-axis transition page with reduced-motion fallback.
 CustomTransitionPage<T> tbFadeThroughTransitionPage<T>({
   required LocalKey key,
@@ -73,14 +81,12 @@ CustomTransitionPage<T> tbFadeThroughTransitionPage<T>({
       if (MediaQuery.disableAnimationsOf(context)) {
         return child;
       }
-      final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
-      final slide = Tween<Offset>(
-        begin: const Offset(0.04, 0),
-        end: Offset.zero,
-      ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
       return FadeTransition(
-        opacity: fade,
-        child: SlideTransition(position: slide, child: child),
+        opacity: animation.drive(_fadeThroughOpacityTween),
+        child: SlideTransition(
+          position: animation.drive(_fadeThroughSlideTween),
+          child: child,
+        ),
       );
     },
   );

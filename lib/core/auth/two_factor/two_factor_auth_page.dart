@@ -55,12 +55,19 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
   Future<void> _submitOtp(String providerType) async {
     final l10n = context.l10n;
     final code = _codeController.text.trim();
-    if (code.length < 6) {
+    final isBackupCode = providerType == 'BACKUP_CODE';
+    final minLength = isBackupCode ? 8 : 6;
+    if (code.length < minLength) {
       setState(() {
-        _errorMessage = l10n.tr(
-          'Nhập mã xác thực gồm 6 chữ số',
-          'Enter the 6-digit verification code',
-        );
+        _errorMessage = isBackupCode
+            ? l10n.tr(
+                'Nhập mã dự phòng gồm 8 ký tự',
+                'Enter the 8-character backup code',
+              )
+            : l10n.tr(
+                'Nhập mã xác thực gồm 6 chữ số',
+                'Enter the 6-digit verification code',
+              );
       });
       return;
     }
@@ -128,6 +135,7 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
     final authState = ref.watch(authSessionProvider).valueOrNull;
     final providers = _resolveProviders(authState);
     final activeProvider = _activeProvider(providers);
+    final isBackupCode = activeProvider == 'BACKUP_CODE';
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -225,8 +233,10 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
                     TextField(
                       key: const Key('two-fa-code-input'),
                       controller: _codeController,
-                      keyboardType: TextInputType.number,
-                      maxLength: 6,
+                      keyboardType: isBackupCode
+                          ? TextInputType.text
+                          : TextInputType.number,
+                      maxLength: isBackupCode ? 8 : 6,
                       textAlign: TextAlign.center,
                       onSubmitted: (_) => _submitOtp(activeProvider),
                       decoration: InputDecoration(
@@ -234,7 +244,7 @@ class _TwoFactorAuthPageState extends ConsumerState<TwoFactorAuthPage> {
                           'Mã $activeProvider',
                           '$activeProvider code',
                         ),
-                        hintText: '000000',
+                        hintText: isBackupCode ? 'ABCD1234' : '000000',
                       ),
                     ),
                     FilledButton(

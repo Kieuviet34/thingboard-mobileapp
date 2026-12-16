@@ -266,9 +266,7 @@ class TbAuthSessionCoordinator {
           (error is DioException && error.type == DioExceptionType.cancel) ||
           (error is TbFailure && error.isCancelled);
 
-      if (!isCancelled &&
-          gen == _sessionGeneration &&
-          isAuthRejection(error)) {
+      if (!isCancelled && gen == _sessionGeneration && isAuthRejection(error)) {
         bumpSessionGeneration();
         await _storage.delete(TbStorageKeys.accessToken);
         await _storage.delete(TbStorageKeys.refreshToken);

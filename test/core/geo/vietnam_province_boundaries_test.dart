@@ -75,7 +75,7 @@ void main() {
     );
 
     test(
-      'vietnamProvinceBoundariesProvider does not cache empty map on transient failure and retries after invalidation',
+      'vietnamProvinceBoundariesProvider auto-disposes on transient failure, retries on next read, and keeps alive on success',
       () async {
         final realJson = await rootBundle.loadString(
           kVietnamProvinceBoundariesAsset,
@@ -97,18 +97,38 @@ void main() {
         );
         addTearDown(container.dispose);
 
+        // First read fails; closing listener auto-disposes the failed provider.
+        final sub1 = container.listen(
+          vietnamProvinceBoundariesProvider,
+          (_, _) {},
+        );
         await expectLater(
           container.read(vietnamProvinceBoundariesProvider.future),
           throwsA(isA<StateError>()),
         );
         expect(attempts, 1);
+        sub1.close();
+        await Future<void>.delayed(Duration.zero);
 
-        container.invalidate(vietnamProvinceBoundariesProvider);
+        // Next read automatically retries without manual invalidation and succeeds.
+        final sub2 = container.listen(
+          vietnamProvinceBoundariesProvider,
+          (_, _) {},
+        );
         final geometries = await container.read(
           vietnamProvinceBoundariesProvider.future,
         );
         expect(attempts, 2);
         expect(geometries.length, 34);
+
+        // Closing listener after success keeps the parsed map cached via keepAlive().
+        sub2.close();
+        await Future<void>.delayed(Duration.zero);
+        final cached = await container.read(
+          vietnamProvinceBoundariesProvider.future,
+        );
+        expect(attempts, 2);
+        expect(identical(geometries, cached), isTrue);
       },
     );
 

@@ -5,6 +5,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/notification_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
 import 'package:thingsboard_democloud_app/core/models/entity_id.dart';
 import 'package:thingsboard_democloud_app/core/models/notification_models.dart';
@@ -103,6 +104,12 @@ class AlarmNotificationController
     ref.onDispose(() => _disposed = true);
     final gateway = ref.watch(alarmNotificationGatewayProvider);
     final notifRepo = ref.watch(notificationRepositoryProvider);
+    try {
+      final persistedSilenced = await ref
+          .read(tbAppPreferencesProvider)
+          .getSilencedWaterAlarmIds();
+      _acknowledgedWaterThresholdIds.addAll(persistedSilenced);
+    } catch (_) {}
 
     ref.listen<Map<String, TbAlarmInfo>>(alarmMutationOverlayProvider, (
       _,
@@ -221,17 +228,19 @@ class AlarmNotificationController
     }
 
     final currentOverThresholdIds = <String>{};
+    final seenWithWaterReading = <String>{};
     final derived = <TbAlarmInfo>[];
 
     for (final node in snapshot.nodes) {
       final water = node.snapshot.waterLevel;
       if (water == null) continue;
+      final alarmId = waterThresholdAlarmIdFor(node.device.id);
+      seenWithWaterReading.add(alarmId);
       final overThreshold =
           water.levelValue >= water.dangerThreshold &&
           water.tone == SensorReadingTone.critical;
       if (!overThreshold) continue;
 
-      final alarmId = waterThresholdAlarmIdFor(node.device.id);
       currentOverThresholdIds.add(alarmId);
 
       // Avoid duplicating an active critical/major ThingsBoard server alarm for the same device.
@@ -281,12 +290,30 @@ class AlarmNotificationController
       );
     }
 
-    // Re-arm any previously silenced device once its water level drops back below threshold.
+    // Re-arm a silenced device only once its water reading is present and back
+    // below threshold (never wipe persisted silences on empty/partial snapshots).
+    final beforeCount = _acknowledgedWaterThresholdIds.length;
     _acknowledgedWaterThresholdIds.removeWhere(
-      (id) => !currentOverThresholdIds.contains(id),
+      (id) =>
+          seenWithWaterReading.contains(id) &&
+          !currentOverThresholdIds.contains(id),
     );
+    if (_acknowledgedWaterThresholdIds.length != beforeCount) {
+      unawaited(_persistSilencedWaterAlarms());
+    }
 
     return derived;
+  }
+
+  Future<void> _persistSilencedWaterAlarms() async {
+    if (_disposed) return;
+    try {
+      await ref
+          .read(tbAppPreferencesProvider)
+          .setSilencedWaterAlarmIds(_acknowledgedWaterThresholdIds);
+    } catch (_) {
+      // Best-effort persistence; in-memory set remains authoritative for this run.
+    }
   }
 
   List<TbAlarmInfo> _recomputeAndSyncAlarms({
@@ -444,6 +471,7 @@ class AlarmNotificationController
 
     if (isWaterThresholdAlarmId(alarmId)) {
       _acknowledgedWaterThresholdIds.add(alarmId);
+      unawaited(_persistSilencedWaterAlarms());
       if (prev != null && !state.isLoading && state.hasValue) {
         state = AsyncData(
           prev.copyWith(
@@ -476,6 +504,13 @@ class AlarmNotificationController
     }
 
     if (target != null) {
+      final origDeviceId = target.originator?.id;
+      if (origDeviceId != null && origDeviceId.isNotEmpty) {
+        _acknowledgedWaterThresholdIds.add(
+          waterThresholdAlarmIdFor(origDeviceId),
+        );
+        unawaited(_persistSilencedWaterAlarms());
+      }
       final optimistic = target.copyWith(acknowledged: true);
       overlayNotifier.put(optimistic);
       if (ref.exists(sensorMapControllerProvider)) {

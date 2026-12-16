@@ -32,15 +32,16 @@ class _TbStaggeredEntryState extends State<TbStaggeredEntry>
       vsync: this,
       duration: DesignTokens.motionMedium,
     );
-    final curved = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
+    final easeOutCubic = CurveTween(curve: Curves.easeOutCubic);
+    _opacity = _controller.drive(
+      Tween<double>(begin: 0.0, end: 1.0).chain(easeOutCubic),
     );
-    _opacity = Tween<double>(begin: 0.0, end: 1.0).animate(curved);
-    _slide = Tween<Offset>(
-      begin: const Offset(0, 0.06),
-      end: Offset.zero,
-    ).animate(curved);
+    _slide = _controller.drive(
+      Tween<Offset>(
+        begin: const Offset(0, 0.06),
+        end: Offset.zero,
+      ).chain(easeOutCubic),
+    );
   }
 
   @override
@@ -109,10 +110,12 @@ class _TbPressScaleState extends State<TbPressScale>
       vsync: this,
       duration: DesignTokens.motionFast,
     );
-    _scale = Tween<double>(
-      begin: 1.0,
-      end: 0.98,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+    _scale = _controller.drive(
+      Tween<double>(
+        begin: 1.0,
+        end: 0.98,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+    );
   }
 
   @override
@@ -174,14 +177,13 @@ class _LivePulseDotState extends State<LivePulseDot>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     );
-    _scale = Tween<double>(
-      begin: 1.0,
-      end: 1.9,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
-    _opacity = Tween<double>(
-      begin: 0.55,
-      end: 0.0,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+    final easeOut = CurveTween(curve: Curves.easeOut);
+    _scale = _controller.drive(
+      Tween<double>(begin: 1.0, end: 1.9).chain(easeOut),
+    );
+    _opacity = _controller.drive(
+      Tween<double>(begin: 0.55, end: 0.0).chain(easeOut),
+    );
   }
 
   @override

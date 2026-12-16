@@ -1,4 +1,3 @@
-import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
@@ -78,12 +77,15 @@ class TbAppBar extends StatelessWidget implements PreferredSizeWidget {
     if (title is Text) {
       final text = title! as Text;
       final baseStyle = text.style ?? Theme.of(context).textTheme.titleLarge;
-      return AutoSizeText(
-        text.data ?? '',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: baseStyle,
-        minFontSize: 12,
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          text.data ?? '',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: baseStyle,
+        ),
       );
     }
     return title;

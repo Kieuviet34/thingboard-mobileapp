@@ -784,5 +784,92 @@ void main() {
         );
       },
     );
+
+    test(
+      'PagedListNotifier refresh() and loadNextPage() do not throw when disposed mid-request',
+      () async {
+        // 1) Dispose mid-refresh()
+        final refreshStarted = Completer<void>();
+        final refreshGate = Completer<void>();
+        var callCount = 0;
+        adapter.on('GET', _listPath, (opts) async {
+          callCount++;
+          if (callCount == 1) {
+            return MockDioAdapter.jsonResponse(
+              _pageJson(
+                [_assetJson('asset-1', 'Alpha')],
+                hasNext: true,
+                totalElements: 2,
+              ),
+            );
+          }
+          if (!refreshStarted.isCompleted) refreshStarted.complete();
+          await refreshGate.future;
+          return MockDioAdapter.jsonResponse(
+            _pageJson(
+              [_assetJson('asset-2', 'Beta')],
+              hasNext: false,
+              totalElements: 2,
+            ),
+          );
+        });
+
+        final sub1 = container.listen(
+          assetsListProvider(_defaultQuery),
+          (_, _) {},
+        );
+        await container.read(assetsListProvider(_defaultQuery).future);
+
+        final pendingRefresh = container
+            .read(assetsListProvider(_defaultQuery).notifier)
+            .refresh();
+        await refreshStarted.future;
+        sub1.close();
+        await Future<void>.delayed(Duration.zero);
+        refreshGate.complete();
+        await expectLater(pendingRefresh, completes);
+
+        // 2) Dispose mid-loadNextPage()
+        final page2Started = Completer<void>();
+        final page2Gate = Completer<void>();
+        callCount = 0;
+        adapter.on('GET', _listPath, (opts) async {
+          callCount++;
+          if (callCount == 1) {
+            return MockDioAdapter.jsonResponse(
+              _pageJson(
+                [_assetJson('asset-1', 'Alpha')],
+                hasNext: true,
+                totalElements: 2,
+              ),
+            );
+          }
+          if (!page2Started.isCompleted) page2Started.complete();
+          await page2Gate.future;
+          return MockDioAdapter.jsonResponse(
+            _pageJson(
+              [_assetJson('asset-2', 'Beta')],
+              hasNext: false,
+              totalElements: 2,
+            ),
+          );
+        });
+
+        final sub2 = container.listen(
+          assetsListProvider(_defaultQuery),
+          (_, _) {},
+        );
+        await container.read(assetsListProvider(_defaultQuery).future);
+
+        final pendingNext = container
+            .read(assetsListProvider(_defaultQuery).notifier)
+            .loadNextPage();
+        await page2Started.future;
+        sub2.close();
+        await Future<void>.delayed(Duration.zero);
+        page2Gate.complete();
+        await expectLater(pendingNext, completes);
+      },
+    );
   });
 }

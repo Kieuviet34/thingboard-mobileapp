@@ -11,7 +11,6 @@ import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/utils/ui/visibility_widget.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 import 'package:thingsboard_democloud_app/widgets/tb_app_bar.dart';
-import 'package:toastification/toastification.dart';
 
 class ResetPasswordRequestPage extends HookConsumerWidget {
   const ResetPasswordRequestPage({super.key});
@@ -26,6 +25,7 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
         ),
       }),
     );
+    useEffect(() => form.dispose, [form]);
     final isLoading = useState(false);
     final sent = useState(false);
     final errorText = useState<String?>(null);
@@ -165,24 +165,26 @@ class ResetPasswordRequestPage extends HookConsumerWidget {
       await ref
           .read(authSessionProvider.notifier)
           .requestPasswordReset(formValue);
+      if (!context.mounted) return;
       sent.value = true;
-      if (context.mounted) {
-        final l10n = context.l10n;
-        toastification.show(
-          context: context,
-          type: ToastificationType.success,
-          style: ToastificationStyle.fillColored,
-          title: Text(
-            l10n.tr(
-              'Đã gửi liên kết đặt lại mật khẩu thành công!',
-              'Password reset link was successfully sent!',
+      final l10n = context.l10n;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 3),
+            content: Text(
+              l10n.tr(
+                'Đã gửi liên kết đặt lại mật khẩu thành công!',
+                'Password reset link was successfully sent!',
+              ),
             ),
           ),
-          autoCloseDuration: const Duration(seconds: 3),
         );
-      }
     } catch (e) {
-      errorText.value = e is TbFailure ? e.message : e.toString();
+      if (context.mounted) {
+        errorText.value = e is TbFailure ? e.message : e.toString();
+      }
     } finally {
       if (context.mounted) {
         isLoading.value = false;

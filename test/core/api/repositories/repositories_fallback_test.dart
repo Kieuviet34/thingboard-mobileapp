@@ -879,5 +879,37 @@ void main() {
         );
       },
     );
+
+    test(
+      'RestAlarmRepository.getComments returns empty page on TB 3.x EntityType 400 collision and local water-threshold IDs',
+      () async {
+        final repo = RestAlarmRepository(client: client);
+        adapter.on(
+          'GET',
+          '/api/alarm/784f394c-42b6-435a-983c-b7beff2784f9/comment',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 400,
+            'message':
+                'No enum constant org.thingsboard.server.common.data.EntityType.784f394c-42b6-435a-983c-b7beff2784f9',
+            'errorCode': 31,
+          }, statusCode: 400),
+        );
+
+        final page = await repo.getComments(
+          '784f394c-42b6-435a-983c-b7beff2784f9',
+          const PageQuery(),
+        );
+        expect(page.data, isEmpty);
+        expect(page.totalElements, 0);
+
+        final before = adapter.capturedRequests.length;
+        final localPage = await repo.getComments(
+          'water-threshold:dev-7',
+          const PageQuery(),
+        );
+        expect(localPage.data, isEmpty);
+        expect(adapter.capturedRequests.length, before);
+      },
+    );
   });
 }

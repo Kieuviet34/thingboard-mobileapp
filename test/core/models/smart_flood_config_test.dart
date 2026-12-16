@@ -199,6 +199,37 @@ void main() {
     });
 
     test(
+      'clearedOptionalKeys returns only optional keys present on server and cleared in form',
+      () {
+        const shared = [
+          TbAttributeEntry(
+            key: 'watch_enter_pct_threshold_rate',
+            value: 50,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+          TbAttributeEntry(
+            key: 'watch_exit_pct_threshold_rate',
+            value: 40,
+            lastUpdateTs: 1700000000000,
+            scope: TbAttributeScope.sharedScope,
+          ),
+        ];
+        final values = _validSampleForm()
+          ..['watch_enter_pct_threshold_rate'] = '   '
+          ..['watch_exit_pct_threshold_rate'] = '40';
+
+        expect(
+          SmartFloodConfig.clearedOptionalKeys(
+            values: values,
+            sharedAttributes: shared,
+          ),
+          const ['watch_enter_pct_threshold_rate'],
+        );
+      },
+    );
+
+    test(
       'activeValueFor maps active_type, active_watch_stay_pct_threshold_rate, and standard active_* keys',
       () {
         const clientAttrs = [

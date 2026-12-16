@@ -237,6 +237,49 @@ void main() {
 
       expect(find.byKey(_errorBannerKey), findsNothing);
     });
+
+    testWidgets(
+      'BACKUP_CODE allows 8-character alphanumeric input and submits it',
+      (tester) async {
+        final container = await pumpPage(
+          tester,
+          seed: _mfaState(
+            providers: const [
+              TwoFaProviderInfo(type: 'TOTP', isDefault: true),
+              TwoFaProviderInfo(type: 'BACKUP_CODE'),
+            ],
+          ),
+        );
+
+        await tester.tap(find.byKey(const Key('two-fa-provider-BACKUP_CODE')));
+        await tester.pumpAndSettle();
+
+        final field = tester.widget<TextField>(find.byKey(_codeFieldKey));
+        expect(field.keyboardType, TextInputType.text);
+        expect(field.maxLength, 8);
+
+        // 6 characters is too short for a backup code.
+        await enterCode(tester, 'AB12CD');
+        await tapVerify(tester);
+        expect(find.text('Enter the 8-character backup code'), findsOneWidget);
+        expect(_requestsTo(adapter, _checkPath), isEmpty);
+
+        // Full 8-character alphanumeric backup code succeeds.
+        await enterCode(tester, 'AB12CD34');
+        await tapVerify(tester);
+
+        final requests = _requestsTo(adapter, _checkPath);
+        expect(requests, hasLength(1));
+        expect(requests.single.queryParameters, {
+          'providerType': 'BACKUP_CODE',
+          'verificationCode': 'AB12CD34',
+        });
+        expect(
+          container.read(authProvider).valueOrNull,
+          isA<AuthAuthenticated>(),
+        );
+      },
+    );
   });
 
   group('verifying a code', () {

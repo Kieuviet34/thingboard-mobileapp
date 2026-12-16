@@ -295,6 +295,7 @@ class AuthController extends AsyncNotifier<AuthState> {
     ref.read(tbNetworkLogProvider.notifier).clear();
     await ref.read(telemetryWsServiceProvider).resetSession();
     await ref.read(tbStorageProvider).clearAuthCredentials();
+    await ref.read(tbAppPreferencesProvider).setSilencedWaterAlarmIds(const {});
     await ref
         .read(alarmNotificationGatewayProvider)
         .cancelAllAlarmNotifications();

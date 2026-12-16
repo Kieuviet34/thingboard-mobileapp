@@ -463,5 +463,90 @@ void main() {
         await tester.pump();
       },
     );
+
+    testWidgets(
+      'QrCodeScannerPage preserves active session on random QR and surfaces login errors when signed out',
+      (WidgetTester tester) async {
+        // 1) Signed-out QR login error surfaces in the scanner error banner.
+        adapter.on(
+          'GET',
+          '/api/noauth/qr/demo-qr-login-secret',
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 400,
+            'message': 'QR secret expired',
+          }, statusCode: 400),
+        );
+
+        final signedOutContainer = ProviderContainer(
+          overrides: buildOverrides(),
+        );
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: signedOutContainer,
+            child: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: MaterialApp(
+                theme: tbLightTheme(),
+                home: const QrCodeScannerPage(enableCamera: false),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('qr-simulate-login-button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('qr-status-banner')), findsOneWidget);
+        expect(find.text('QR secret expired'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        signedOutContainer.dispose();
+        await tester.pump();
+
+        // 2) Signed-in user scanning a non-claim QR keeps their active session.
+        await storage.write(TbStorageKeys.accessToken, _testJwt());
+        await storage.write(TbStorageKeys.refreshToken, 'ref-1');
+        final signedInContainer = ProviderContainer(
+          overrides: buildOverrides(),
+        );
+        signedInContainer.read(authProvider);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: signedInContainer,
+            child: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: MaterialApp(
+                theme: tbLightTheme(),
+                home: const QrCodeScannerPage(enableCamera: false),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          signedInContainer.read(authProvider).valueOrNull,
+          isA<AuthAuthenticated>(),
+        );
+        final requestsBefore = adapter.capturedRequests.length;
+
+        await tester.tap(find.byKey(const Key('qr-simulate-login-button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('qr-status-banner')), findsOneWidget);
+        expect(
+          find.text('QR code is not a valid device claim code'),
+          findsOneWidget,
+        );
+        expect(
+          signedInContainer.read(authProvider).valueOrNull,
+          isA<AuthAuthenticated>(),
+        );
+        expect(adapter.capturedRequests.length, requestsBefore);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        signedInContainer.dispose();
+        await tester.pump();
+      },
+    );
   });
 }

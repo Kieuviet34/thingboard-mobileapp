@@ -193,10 +193,7 @@ void main() {
         );
 
         // Unsolicited callback without an in-app pending OAuth flow is rejected.
-        expect(
-          tbAuthRedirect(auth: unauth, uri: callbackUri),
-          AppRoutes.login,
-        );
+        expect(tbAuthRedirect(auth: unauth, uri: callbackUri), AppRoutes.login);
 
         // Pending in-app OAuth flow is normalized onto /oauth2/callback.
         final redirected = tbAuthRedirect(

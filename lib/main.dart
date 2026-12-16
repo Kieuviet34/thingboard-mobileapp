@@ -11,7 +11,6 @@ import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_network_inspector.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/perf/frame_probe.dart';
-import 'package:toastification/toastification.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,10 +34,16 @@ class _ThingsboardDemoCloudAppState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    TbNetworkLog.registerSink((entry) {
+      if (mounted) {
+        ref.read(tbNetworkLogProvider.notifier).record(entry);
+      }
+    });
   }
 
   @override
   void dispose() {
+    TbNetworkLog.registerSink(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -52,32 +57,25 @@ class _ThingsboardDemoCloudAppState
 
   @override
   Widget build(BuildContext context) {
-    TbNetworkLog.registerSink((entry) {
-      if (context.mounted) {
-        ref.read(tbNetworkLogProvider.notifier).record(entry);
-      }
-    });
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
     final appLanguage = ref.watch(appLanguageProvider);
 
-    return ToastificationWrapper(
-      child: MaterialApp.router(
-        debugShowCheckedModeBanner: false,
-        title: 'ThingsBoard PE',
-        locale: appLanguage.locale,
-        supportedLocales: TbStrings.supportedLocales,
-        localizationsDelegates: const [
-          TbStrings.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        themeMode: themeMode,
-        theme: tbLightTheme(),
-        darkTheme: tbDarkTheme(),
-        routerConfig: router,
-      ),
+    return MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      title: 'ThingsBoard PE',
+      locale: appLanguage.locale,
+      supportedLocales: TbStrings.supportedLocales,
+      localizationsDelegates: const [
+        TbStrings.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      themeMode: themeMode,
+      theme: tbLightTheme(),
+      darkTheme: tbDarkTheme(),
+      routerConfig: router,
     );
   }
 }

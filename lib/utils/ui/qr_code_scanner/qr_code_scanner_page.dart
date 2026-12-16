@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +10,7 @@ import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
+import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
 
@@ -49,13 +51,12 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
-    _laserSlide =
-        Tween<Offset>(
-          begin: const Offset(0, -0.42),
-          end: const Offset(0, 0.42),
-        ).animate(
-          CurvedAnimation(parent: _laserController, curve: Curves.easeInOut),
-        );
+    _laserSlide = _laserController.drive(
+      Tween<Offset>(
+        begin: const Offset(0, -0.42),
+        end: const Offset(0, 0.42),
+      ).chain(CurveTween(curve: Curves.easeInOut)),
+    );
   }
 
   @override
@@ -108,7 +109,29 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
         return;
       }
 
+      if (ref.read(authSessionProvider).valueOrNull is AuthAuthenticated) {
+        setState(() {
+          _statusMessage = l10n.tr(
+            'Mã QR không phải mã nhận thiết bị hợp lệ',
+            'QR code is not a valid device claim code',
+          );
+          _isError = true;
+        });
+        return;
+      }
+
       await ref.read(authSessionProvider.notifier).loginWithQrSecret(trimmed);
+      if (!mounted) return;
+      final authAfter = ref.read(authSessionProvider);
+      if (authAfter.hasError) {
+        final error = authAfter.error;
+        setState(() {
+          _statusMessage = error is TbFailure
+              ? error.message
+              : error.toString();
+          _isError = true;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -238,9 +261,6 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                         children: [
                           Container(
                             decoration: BoxDecoration(
-                              color: scheme.surfaceContainerLow.withValues(
-                                alpha: 0.72,
-                              ),
                               border: Border.all(
                                 color: scheme.primary,
                                 width: 2.5,
@@ -318,6 +338,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                                   final clip = await Clipboard.getData(
                                     Clipboard.kTextPlain,
                                   );
+                                  if (!mounted) return;
                                   final text = clip?.text?.trim() ?? '';
                                   if (text.isNotEmpty) {
                                     handleScannedPayload(text);
@@ -336,41 +357,43 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                             l10n.tr('Dán liên kết / mã', 'Paste link / code'),
                           ),
                         ),
-                        FilledButton.tonalIcon(
-                          key: const Key('qr-simulate-login-button'),
-                          onPressed: _processing
-                              ? null
-                              : () => handleScannedPayload(
-                                  'demo-qr-login-secret',
-                                ),
-                          icon: TbIcon(
-                            TbIconKind.qrFrame,
-                            size: DesignTokens.iconSmall,
-                            color: scheme.onSecondaryContainer,
-                          ),
-                          label: Text(
-                            l10n.tr(
-                              'Mô phỏng đăng nhập QR',
-                              'Simulate QR login',
+                        if (!kReleaseMode) ...[
+                          FilledButton.tonalIcon(
+                            key: const Key('qr-simulate-login-button'),
+                            onPressed: _processing
+                                ? null
+                                : () => handleScannedPayload(
+                                    'demo-qr-login-secret',
+                                  ),
+                            icon: TbIcon(
+                              TbIconKind.qrFrame,
+                              size: DesignTokens.iconSmall,
+                              color: scheme.onSecondaryContainer,
+                            ),
+                            label: Text(
+                              l10n.tr(
+                                'Mô phỏng đăng nhập QR',
+                                'Simulate QR login',
+                              ),
                             ),
                           ),
-                        ),
-                        OutlinedButton.icon(
-                          key: const Key('qr-simulate-claim-button'),
-                          onPressed: _processing
-                              ? null
-                              : () => handleScannedPayload(
-                                  'claim:SN-001:secret-key',
-                                ),
-                          icon: TbIcon(
-                            TbIconKind.sensorNode,
-                            size: DesignTokens.iconSmall,
-                            color: scheme.primary,
+                          OutlinedButton.icon(
+                            key: const Key('qr-simulate-claim-button'),
+                            onPressed: _processing
+                                ? null
+                                : () => handleScannedPayload(
+                                    'claim:SN-001:secret-key',
+                                  ),
+                            icon: TbIcon(
+                              TbIconKind.sensorNode,
+                              size: DesignTokens.iconSmall,
+                              color: scheme.primary,
+                            ),
+                            label: Text(
+                              l10n.tr('Nhận thiết bị mẫu', 'Claim demo device'),
+                            ),
                           ),
-                          label: Text(
-                            l10n.tr('Nhận thiết bị mẫu', 'Claim demo device'),
-                          ),
-                        ),
+                        ],
                       ],
                     ),
                   ],

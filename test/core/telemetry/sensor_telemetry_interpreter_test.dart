@@ -524,7 +524,11 @@ void main() {
         // Dead battery 1500 mV -> 0% / critical (not clamped to 100%)
         final deadBatt = SensorTelemetryInterpreter.interpret(
           latest: const {
-            'battery_mv': TbTsPoint(ts: now, rawValue: 1500, numericValue: 1500),
+            'battery_mv': TbTsPoint(
+              ts: now,
+              rawValue: 1500,
+              numericValue: 1500,
+            ),
           },
         );
         expect(deadBatt.battery, isNotNull);
@@ -612,7 +616,11 @@ void main() {
         // Stale attribute report_type='event' is overridden by live report_type='periodic'
         final clearedMode = SensorTelemetryInterpreter.interpret(
           latest: const {
-            'water_level_cm': TbTsPoint(ts: now, rawValue: 10, numericValue: 10),
+            'water_level_cm': TbTsPoint(
+              ts: now,
+              rawValue: 10,
+              numericValue: 10,
+            ),
             'report_type': TbTsPoint(ts: now, rawValue: 'periodic'),
           },
           attributes: const {
@@ -667,8 +675,16 @@ void main() {
             telemetryRepositoryProvider.overrideWithValue(
               _StubTelemetryRepo(
                 latest: const {
-                  'xpos': TbTsPoint(ts: 2000, rawValue: 105.85, numericValue: 105.85),
-                  'ypos': TbTsPoint(ts: 2000, rawValue: 21.03, numericValue: 21.03),
+                  'xpos': TbTsPoint(
+                    ts: 2000,
+                    rawValue: 105.85,
+                    numericValue: 105.85,
+                  ),
+                  'ypos': TbTsPoint(
+                    ts: 2000,
+                    rawValue: 21.03,
+                    numericValue: 21.03,
+                  ),
                 },
                 serverAttrs: const [
                   TbAttributeEntry(
@@ -760,10 +776,7 @@ class _StubDashboardRepo extends Fake implements DashboardRepository {
 }
 
 class _StubTelemetryRepo extends Fake implements TelemetryRepository {
-  _StubTelemetryRepo({
-    required this.latest,
-    this.serverAttrs = const [],
-  });
+  _StubTelemetryRepo({required this.latest, this.serverAttrs = const []});
 
   final Map<String, TbTsPoint> latest;
   final List<TbAttributeEntry> serverAttrs;

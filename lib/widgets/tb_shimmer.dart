@@ -30,10 +30,12 @@ class _TbShimmerState extends State<TbShimmer>
       vsync: this,
       duration: const Duration(milliseconds: 1100),
     );
-    _opacity = Tween<double>(
-      begin: 0.45,
-      end: 0.9,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+    _opacity = _controller.drive(
+      Tween<double>(
+        begin: 0.45,
+        end: 0.9,
+      ).chain(CurveTween(curve: Curves.easeInOut)),
+    );
   }
 
   @override

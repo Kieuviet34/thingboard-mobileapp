@@ -25,6 +25,7 @@ class FakeAppPreferences implements TbAppPreferences {
   String? mapCustomDarkTileUrl;
   bool? adminDebugMode;
   final Set<String> deviceInfosAllMissingHosts = {};
+  final Set<String> silencedWaterAlarmIds = {};
   Map<String, String> keyLabels = {};
   bool failKeyLabelWrites = false;
 
@@ -108,5 +109,16 @@ class FakeAppPreferences implements TbAppPreferences {
   @override
   Future<void> setAdminDebugMode(bool enabled) async {
     adminDebugMode = enabled;
+  }
+
+  @override
+  Future<Set<String>> getSilencedWaterAlarmIds() async =>
+      Set<String>.of(silencedWaterAlarmIds);
+
+  @override
+  Future<void> setSilencedWaterAlarmIds(Set<String> ids) async {
+    silencedWaterAlarmIds
+      ..clear()
+      ..addAll(ids);
   }
 }

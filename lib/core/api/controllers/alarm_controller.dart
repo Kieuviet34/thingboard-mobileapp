@@ -1,10 +1,12 @@
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/audit_log_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/alarm_models.dart';
+import 'package:thingsboard_democloud_app/core/models/audit_log_models.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/core/models/pagination.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
@@ -410,9 +412,7 @@ class AlarmDetailsNotifier
       }
       overlayNotifier.put(opt);
       if (ref.exists(sensorMapControllerProvider)) {
-        ref
-            .read(sensorMapControllerProvider.notifier)
-            .applyAlarmMutation(opt);
+        ref.read(sensorMapControllerProvider.notifier).applyAlarmMutation(opt);
       }
     }
     try {
@@ -454,11 +454,73 @@ final alarmDetailsProvider = AsyncNotifierProvider.autoDispose
 class AlarmCommentsNotifier
     extends
         AutoDisposeFamilyAsyncNotifier<PagedListState<TbAlarmComment>, String> {
+  static const int _activityWindowMs = 60 * 60 * 1000; // ±1h around alarm
+
   @override
   Future<PagedListState<TbAlarmComment>> build(String arg) async {
     final page = await ref
         .watch(alarmRepositoryProvider)
         .getComments(arg, const PageQuery(pageSize: 50));
+    if (page.data.isNotEmpty) {
+      return PagedListState<TbAlarmComment>(
+        items: page.data,
+        hasNext: page.hasNext,
+        totalElements: page.totalElements,
+      );
+    }
+
+    // When alarm comments are empty/unsupported (e.g. TB 3.x), fall back to
+    // the originator entity's audit logs around the moment the alarm happened.
+    final alarm = ref.watch(alarmDetailsProvider(arg)).valueOrNull;
+    final originator = alarm?.originator;
+    if (originator != null && originator.id.isNotEmpty) {
+      final startRef = alarm!.startTs > 0 ? alarm.startTs : alarm.createdTime;
+      final endRef = alarm.endTs > startRef ? alarm.endTs : startRef;
+      final startTime = startRef > _activityWindowMs
+          ? startRef - _activityWindowMs
+          : null;
+      final endTime = endRef > 0 ? endRef + _activityWindowMs : null;
+      try {
+        final logs = await ref
+            .read(auditLogRepositoryProvider)
+            .getAuditLogs(
+              const PageQuery(pageSize: 50),
+              TbAuditLogQuery(
+                scope: AuditLogScope.entity,
+                entityType: originator.entityType,
+                targetId: originator.id,
+                startTime: startTime,
+                endTime: endTime,
+              ),
+            );
+        if (logs.data.isNotEmpty) {
+          final mapped = [
+            for (final log in logs.data)
+              TbAlarmComment(
+                id: log.id,
+                alarmId: arg,
+                userId: log.userId,
+                type: AlarmCommentType.system,
+                text: [
+                  log.actionType,
+                  if (log.entityName.isNotEmpty) log.entityName,
+                  if (log.userName.isNotEmpty) log.userName,
+                ].join(' · '),
+                firstName: log.userName.isNotEmpty ? log.userName : null,
+                createdTime: log.createdTime,
+              ),
+          ];
+          return PagedListState<TbAlarmComment>(
+            items: mapped,
+            hasNext: logs.hasNext,
+            totalElements: logs.totalElements,
+          );
+        }
+      } catch (_) {
+        // Non-admin roles may lack audit-log permission; degrade to empty cleanly.
+      }
+    }
+
     return PagedListState<TbAlarmComment>(
       items: page.data,
       hasNext: page.hasNext,

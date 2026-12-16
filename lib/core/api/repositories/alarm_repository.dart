@@ -151,10 +151,14 @@ final class RestAlarmRepository implements AlarmRepository {
       data: filteredData,
       totalPages: filteredData.isEmpty
           ? 0
-          : (hasMore ? (lastRawPage?.totalPages ?? currentPage + 1) : currentPage + 1),
+          : (hasMore
+                ? (lastRawPage?.totalPages ?? currentPage + 1)
+                : currentPage + 1),
       totalElements: filteredData.isEmpty
           ? 0
-          : (hasMore ? (lastRawPage?.totalElements ?? filteredData.length) : filteredData.length),
+          : (hasMore
+                ? (lastRawPage?.totalElements ?? filteredData.length)
+                : filteredData.length),
       hasNext: hasMore,
     );
   }
@@ -289,11 +293,26 @@ final class RestAlarmRepository implements AlarmRepository {
     }
   }
 
+  static bool _isUnsupportedCommentsRoute(TbFailure e) {
+    if (e.type == TbFailureType.notFound) return true;
+    final msg = e.message.toLowerCase();
+    return (e.statusCode == 400 || e.type == TbFailureType.validation) &&
+        msg.contains('entitytype');
+  }
+
   @override
   Future<PageData<TbAlarmComment>> getComments(
     String alarmId,
     PageQuery query,
   ) async {
+    if (alarmId.isEmpty || alarmId.startsWith('water-threshold:')) {
+      return const PageData<TbAlarmComment>(
+        data: [],
+        totalPages: 0,
+        totalElements: 0,
+        hasNext: false,
+      );
+    }
     try {
       final response = await _client.get<Map<String, dynamic>>(
         '/api/alarm/$alarmId/comment',
@@ -304,7 +323,7 @@ final class RestAlarmRepository implements AlarmRepository {
         TbAlarmComment.fromJson,
       );
     } on TbFailure catch (e) {
-      if (e.type == TbFailureType.notFound) {
+      if (_isUnsupportedCommentsRoute(e)) {
         return const PageData<TbAlarmComment>(
           data: [],
           totalPages: 0,

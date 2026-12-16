@@ -47,14 +47,58 @@ ThemeData _buildM3Theme({
 }) {
   final isDark = brightness == Brightness.dark;
   final baseScheme = ColorScheme.fromSeed(
-    seedColor: primaryColor,
+    seedColor: isDark ? AppColors.darkPrimaryBlue : primaryColor,
     brightness: brightness,
   );
-  final scheme = baseScheme.copyWith(
-    primary: isDark ? baseScheme.primary : primaryColor,
-    secondary: isDark ? baseScheme.secondary : secondaryColor,
-    tertiary: isDark ? baseScheme.tertiary : tertiaryColor,
-  );
+  // Apply XSmartBin's explicit navy/slate surface and border hierarchy so cards,
+  // inputs, and app bars match https://xsmartpin.h2qsolution.com/#dieu-hanh.
+  final scheme = isDark
+      ? baseScheme.copyWith(
+          primary: AppColors.darkPrimaryBlue,
+          onPrimary: AppColors.darkAccentInk,
+          primaryContainer: AppColors.darkAccentSoft,
+          onPrimaryContainer: AppColors.darkFg,
+          secondary: AppColors.darkSecondaryTeal,
+          onSecondary: AppColors.darkAccentInk,
+          secondaryContainer: AppColors.darkSurface3,
+          onSecondaryContainer: AppColors.darkFg,
+          tertiary: AppColors.darkAccentOrange,
+          surface: AppColors.darkBg,
+          surfaceContainerLowest: const Color(0xFF070D17),
+          surfaceContainerLow: AppColors.darkSurface,
+          surfaceContainer: AppColors.darkSurface2,
+          surfaceContainerHigh: AppColors.darkSurface2,
+          surfaceContainerHighest: AppColors.darkSurface3,
+          onSurface: AppColors.darkFg,
+          onSurfaceVariant: AppColors.darkFg2,
+          outline: AppColors.darkLine2,
+          outlineVariant: AppColors.darkLine,
+          error: const Color(0xFFF05D5D),
+          onError: const Color(0xFF2B0707),
+        )
+      : baseScheme.copyWith(
+          primary: primaryColor,
+          onPrimary: AppColors.white,
+          primaryContainer: AppColors.lightAccentSoft,
+          onPrimaryContainer: AppColors.lightFg,
+          secondary: secondaryColor,
+          onSecondary: AppColors.white,
+          secondaryContainer: AppColors.lightSurface3,
+          onSecondaryContainer: AppColors.lightFg,
+          tertiary: tertiaryColor,
+          surface: AppColors.scaffoldBackground,
+          surfaceContainerLowest: AppColors.surfaceLight,
+          surfaceContainerLow: AppColors.surfaceLight,
+          surfaceContainer: AppColors.lightSurface2,
+          surfaceContainerHigh: AppColors.surfaceLight,
+          surfaceContainerHighest: AppColors.lightSurface3,
+          onSurface: AppColors.lightFg,
+          onSurfaceVariant: AppColors.lightFg2,
+          outline: AppColors.lightLine2,
+          outlineVariant: AppColors.lightLine,
+          error: const Color(0xFFD63A3A),
+          onError: AppColors.white,
+        );
   final statusColors = isDark ? TbStatusColors.dark() : TbStatusColors.light();
   final baseTextTheme = (isDark ? tbTypography.white : tbTypography.black)
       .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
@@ -122,11 +166,12 @@ AppBarTheme _appBarTheme(ColorScheme scheme, TextTheme textTheme, bool isDark) {
     systemOverlayStyle: isDark
         ? SystemUiOverlayStyle.light
         : SystemUiOverlayStyle.dark,
-    backgroundColor: scheme.surface,
+    backgroundColor: scheme.surfaceContainerLow,
     foregroundColor: scheme.onSurface,
     surfaceTintColor: Colors.transparent,
-    scrolledUnderElevation: 2,
+    scrolledUnderElevation: 0,
     elevation: 0,
+    shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
     centerTitle: false,
     iconTheme: IconThemeData(
       color: scheme.onSurfaceVariant,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
@@ -15,6 +16,7 @@ import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_map_section.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_vietnam_choropleth_layer.dart';
 
 import '../../helpers/fake_app_preferences.dart';
 import '../../helpers/fake_secure_storage.dart';
@@ -339,7 +341,7 @@ void main() {
         expect(find.byKey(const Key('sensor-pin-dev-7')), findsNothing);
         expect(tester.takeException(), isNull);
 
-        // Tapping Hanoi province cluster zooms back into detailed street view
+        // Tapping Hanoi province cluster with an active alarm jumps directly to the alarming sensor (dev-2).
         final hanoiCluster = find.byKey(const Key('province-cluster-HN'));
         await tester.ensureVisible(hanoiCluster);
         await tester.pumpAndSettle();
@@ -347,7 +349,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(TileLayer), findsOneWidget);
-        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
+        expect(find.byKey(const Key('sensor-pin-dev-2')), findsOneWidget);
         expect(
           find.byKey(const Key('vietnam-province-cluster-layer')),
           findsNothing,
@@ -455,6 +457,137 @@ void main() {
         expect(factoryCalls, 2);
         expect(identical(firstProvider, thirdProvider), isFalse);
         expect(thirdProvider.isDisposed, isFalse);
+      },
+    );
+
+    test(
+      'aggregateWardClusters & aggregateProvinceClusters record exact alarmFocusPoint and leave healthy clusters null',
+      () {
+        const normalPt = LatLng(21.0100, 105.8000);
+        const alarmPt = LatLng(21.0285, 105.8412);
+        final items = [
+          (
+            id: 's1',
+            ward: 'Phường Cửa Nam',
+            pt: normalPt,
+            alarm: false,
+            watch: false,
+            offline: false,
+          ),
+          (
+            id: 's2',
+            ward: 'Phường Cửa Nam',
+            pt: alarmPt,
+            alarm: true,
+            watch: false,
+            offline: false,
+          ),
+          (
+            id: 's3',
+            ward: 'Phường Bến Nghé',
+            pt: const LatLng(10.7769, 106.7009),
+            alarm: false,
+            watch: false,
+            offline: false,
+          ),
+        ];
+
+        final wards = aggregateWardClusters(
+          items: items,
+          pointOf: (i) => i.pt,
+          wardLabelOf: (i) => i.ward,
+          provinceOf: (_) => null,
+          isAlarm: (i) => i.alarm,
+          isWatch: (i) => i.watch,
+          isOffline: (i) => i.offline,
+        );
+
+        final cuaNam = wards.firstWhere((w) => w.label == 'Phường Cửa Nam');
+        expect(cuaNam.totalCount, 2);
+        expect(cuaNam.alarmCount, 1);
+        expect(cuaNam.alarmFocusPoint, alarmPt);
+
+        final benNghe = wards.firstWhere((w) => w.label == 'Phường Bến Nghé');
+        expect(benNghe.totalCount, 1);
+        expect(benNghe.alarmCount, 0);
+        expect(benNghe.alarmFocusPoint, isNull);
+      },
+    );
+
+    testWidgets(
+      'zooming out shows ward clusters first and recenter jumps directly to filtered sensor',
+      (WidgetTester tester) async {
+        final prefs = FakeAppPreferences(sessionMode: SessionMode.demo);
+        final storage = FakeSecureStorage();
+        final seedContainer = ProviderContainer();
+        final mockDevices = seedContainer.read(devicesProvider);
+        final mockAlarms = seedContainer.read(alarmsProvider);
+        seedContainer.dispose();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              tbMapTileProviderFactory.overrideWithValue(
+                () => _TrackingTileProvider(),
+              ),
+              tbAppPreferencesProvider.overrideWithValue(prefs),
+              tbStorageProvider.overrideWithValue(storage),
+              serverConfigProvider.overrideWith(
+                _DemoServerConfigController.new,
+              ),
+              deviceRepositoryProvider.overrideWithValue(
+                DemoDeviceRepository(mockDevices),
+              ),
+              telemetryRepositoryProvider.overrideWithValue(
+                DemoTelemetryRepository(mockDevices),
+              ),
+              alarmRepositoryProvider.overrideWithValue(
+                DemoAlarmRepository(mockAlarms),
+              ),
+            ],
+            child: MaterialApp(
+              theme: tbLightTheme(),
+              home: const Scaffold(
+                body: SingleChildScrollView(child: TbSensorMapSection()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Zoom out 1 step from 12.8 -> 11.3: shows ward cluster layer before province overview.
+        final zoomOutBtn = find.byKey(const Key('sensor-map-zoom-out-btn'));
+        await tester.ensureVisible(zoomOutBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(zoomOutBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('vietnam-ward-cluster-layer')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('vietnam-province-cluster-layer')),
+          findsNothing,
+        );
+
+        // Filter to a specific sensor and tap Fit sensors -> jumps directly to it at street zoom.
+        final searchInput = find.byKey(const Key('sensor-map-search-input'));
+        await tester.enterText(searchInput, 'SmartFlood-Station-02');
+        await tester.pumpAndSettle();
+
+        final recenterBtn = find.byKey(const Key('sensor-map-recenter-btn'));
+        await tester.ensureVisible(recenterBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(recenterBtn);
+        await tester.pumpAndSettle();
+
+        // Now zoomed in to street level showing the individual filtered sensor pin.
+        expect(
+          find.byKey(const Key('vietnam-ward-cluster-layer')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('sensor-pin-dev-6')), findsOneWidget);
       },
     );
   });

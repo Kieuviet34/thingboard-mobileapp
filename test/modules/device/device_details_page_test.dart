@@ -141,6 +141,15 @@ class _ControlledDeviceDetailsRepo implements DeviceRepository {
   }
 
   @override
+  Future<TbDeviceInfo> importDeviceByAccessToken({
+    required String accessToken,
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+  }) async => TbDeviceInfo(id: 'imported-1', name: name, type: 'SmartFlood');
+
+  @override
   Future<TbDeviceInfo> updateDeviceFirmware(
     String deviceId, {
     String? firmwareId,

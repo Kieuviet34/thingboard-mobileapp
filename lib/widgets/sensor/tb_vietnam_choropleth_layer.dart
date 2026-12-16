@@ -7,6 +7,16 @@ import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/geo/vietnam_province_boundaries.dart';
 
+/// Zoom threshold below which individual pins collapse into ward/commune clusters
+/// (while `>= kMapProvinceOverviewThreshold` stays above province-level overview).
+const double kMapWardClusterThreshold = 12.2;
+
+/// Mid-level zoom showing ward/commune sensor counts before individual pins.
+const double kMapWardClusterZoom = 11.3;
+
+/// Street-level zoom used when jumping directly to an alarming sensor.
+const double kMapAlarmFocusZoom = 15.5;
+
 /// Aggregated sensor statistics for a single consolidated Vietnam province
 /// shown in zoomed-out provincial choropleth overview mode.
 @immutable
@@ -20,6 +30,7 @@ class ProvinceClusterSummary {
     required this.activeCount,
     required this.anchor,
     required this.focusCenter,
+    this.alarmFocusPoint,
   });
 
   final VietnamAdminUnit unit;
@@ -35,10 +46,162 @@ class ProvinceClusterSummary {
   /// Mean coordinate of sensors in this province for zooming smoothly into detail.
   final LatLng focusCenter;
 
-  /// Combined attention count (`alarm + watch`) surfaced in the companion dark badge.
+  /// Exact coordinate of the highest-priority alarming (or watch) sensor in this
+  /// province so tapping an alarming badge jumps straight to that sensor.
+  final LatLng? alarmFocusPoint;
+
+  /// Combined attention count (`alarm + watch`) surfaced in the companion alert badge.
   int get alertCount => alarmCount + watchCount;
 
   bool get hasSensors => totalCount > 0;
+}
+
+/// Aggregated sensor statistics for a single ward/commune shown when zoomed out
+/// one step from street-level pins (`10.5 <= zoom < 12.2`).
+@immutable
+class WardClusterSummary {
+  const WardClusterSummary({
+    required this.key,
+    required this.label,
+    required this.totalCount,
+    required this.alarmCount,
+    required this.watchCount,
+    required this.offlineCount,
+    required this.activeCount,
+    required this.focusCenter,
+    this.provinceUnit,
+    this.alarmFocusPoint,
+  });
+
+  final String key;
+  final String label;
+  final int totalCount;
+  final int alarmCount;
+  final int watchCount;
+  final int offlineCount;
+  final int activeCount;
+  final LatLng focusCenter;
+  final VietnamAdminUnit? provinceUnit;
+  final LatLng? alarmFocusPoint;
+
+  int get alertCount => alarmCount + watchCount;
+  bool get hasSensors => totalCount > 0;
+}
+
+final RegExp _wardPrefixRegex = RegExp(
+  r'(phường|phuong|xã|xa|thị trấn|thi tran|đặc khu|dac khu|ward|commune|town)\b',
+  caseSensitive: false,
+);
+final RegExp _codedDeviceNameRegex = RegExp(
+  r'^([A-Z]{2,4}-[A-Z0-9]{1,5})-\d+$',
+  caseSensitive: false,
+);
+
+/// Extracts a human-readable ward/commune label for mid-zoom clustering from
+/// address text, `<PROVINCE>-<WARD>-<COUNTER>` device names, or province fallback.
+String extractWardLabel({
+  String? address,
+  String? deviceName,
+  VietnamAdminUnit? provinceUnit,
+  bool isVi = true,
+}) {
+  final trimmedAddr = address?.trim() ?? '';
+  if (trimmedAddr.isNotEmpty) {
+    final segments = trimmedAddr
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+    for (final seg in segments) {
+      if (_wardPrefixRegex.hasMatch(seg)) return seg;
+    }
+    if (segments.length >= 2) return segments.first;
+  }
+
+  final trimmedName = deviceName?.trim() ?? '';
+  final coded = _codedDeviceNameRegex.firstMatch(trimmedName);
+  if (coded != null) {
+    return coded.group(1)!.toUpperCase();
+  }
+
+  if (provinceUnit != null) {
+    return compactProvinceMapLabel(provinceUnit, isVi: isVi);
+  }
+  return trimmedAddr.isNotEmpty
+      ? trimmedAddr
+      : (isVi ? 'Khu vực khác' : 'Other area');
+}
+
+/// Aggregates mapped items into per-ward [WardClusterSummary] buckets.
+List<WardClusterSummary> aggregateWardClusters<T>({
+  required Iterable<T> items,
+  required LatLng Function(T item) pointOf,
+  required String Function(T item) wardLabelOf,
+  required VietnamAdminUnit? Function(T item) provinceOf,
+  required bool Function(T item) isAlarm,
+  required bool Function(T item) isWatch,
+  required bool Function(T item) isOffline,
+}) {
+  final buckets = <String, List<T>>{};
+  final labelByKey = <String, String>{};
+  final provinceByKey = <String, VietnamAdminUnit?>{};
+
+  for (final item in items) {
+    final label = wardLabelOf(item).trim();
+    final prov = provinceOf(item);
+    final key =
+        '${prov?.code ?? 'VN'}:${normalizeVietnameseForSearch(label)}';
+    labelByKey[key] = label;
+    provinceByKey[key] = prov;
+    (buckets[key] ??= <T>[]).add(item);
+  }
+
+  final out = <WardClusterSummary>[];
+  for (final entry in buckets.entries) {
+    final key = entry.key;
+    final list = entry.value;
+    var alarm = 0;
+    var watch = 0;
+    var offline = 0;
+    var active = 0;
+    var sumLat = 0.0;
+    var sumLon = 0.0;
+    LatLng? firstAlarmPt;
+    LatLng? firstWatchPt;
+
+    for (final item in list) {
+      final pt = pointOf(item);
+      sumLat += pt.latitude;
+      sumLon += pt.longitude;
+      if (isAlarm(item)) {
+        alarm++;
+        firstAlarmPt ??= pt;
+      } else if (isWatch(item)) {
+        watch++;
+        firstWatchPt ??= pt;
+      } else if (isOffline(item)) {
+        offline++;
+      } else {
+        active++;
+      }
+    }
+
+    out.add(
+      WardClusterSummary(
+        key: key,
+        label: labelByKey[key]!,
+        totalCount: list.length,
+        alarmCount: alarm,
+        watchCount: watch,
+        offlineCount: offline,
+        activeCount: active,
+        focusCenter: LatLng(sumLat / list.length, sumLon / list.length),
+        provinceUnit: provinceByKey[key],
+        alarmFocusPoint: firstAlarmPt ?? firstWatchPt,
+      ),
+    );
+  }
+  return List<WardClusterSummary>.unmodifiable(out);
 }
 
 /// Aggregates arbitrary mapped items into per-province [ProvinceClusterSummary]
@@ -75,6 +238,8 @@ Map<String, ProvinceClusterSummary> aggregateProvinceClusters<T>({
     var active = 0;
     var sumLat = 0.0;
     var sumLon = 0.0;
+    LatLng? firstAlarmPt;
+    LatLng? firstWatchPt;
 
     for (final item in list) {
       final pt = pointOf(item);
@@ -82,8 +247,10 @@ Map<String, ProvinceClusterSummary> aggregateProvinceClusters<T>({
       sumLon += pt.longitude;
       if (isAlarm(item)) {
         alarm++;
+        firstAlarmPt ??= pt;
       } else if (isWatch(item)) {
         watch++;
+        firstWatchPt ??= pt;
       } else if (isOffline(item)) {
         offline++;
       } else {
@@ -104,6 +271,7 @@ Map<String, ProvinceClusterSummary> aggregateProvinceClusters<T>({
       activeCount: active,
       anchor: anchor,
       focusCenter: focusCenter,
+      alarmFocusPoint: firstAlarmPt ?? firstWatchPt,
     );
   }
   return Map<String, ProvinceClusterSummary>.unmodifiable(out);
@@ -115,7 +283,12 @@ final Paint _provinceTextStrokePaint = Paint()
   ..style = PaintingStyle.stroke
   ..strokeWidth = 3.2
   ..strokeJoin = StrokeJoin.round
-  ..color = const Color(0xE6081629);
+  ..color = const Color(0xE6081423);
+final Paint _provinceTextStrokePaintLight = Paint()
+  ..style = PaintingStyle.stroke
+  ..strokeWidth = 3.2
+  ..strokeJoin = StrokeJoin.round
+  ..color = const Color(0xE6FFFFFF);
 
 ({
   Map<String, VietnamProvinceGeometry> geometries,
@@ -145,9 +318,10 @@ String _clusterStyleSignature(
   return buf.toString();
 }
 
-/// Ocean/canvas backdrop color for the zoomed-out regional choropleth map.
+/// Ocean/canvas backdrop color for the zoomed-out regional choropleth map
+/// (matches XSmartBin `--map-sea`).
 Color vietnamOverviewBackdropColor({required bool isDark}) =>
-    isDark ? const Color(0xFF102A49) : const Color(0xFF1A4370);
+    isDark ? const Color(0xFF081423) : const Color(0xFFCFE2F2);
 
 /// Builds the Vietnam 34-province [PolygonLayer].
 ///
@@ -179,20 +353,30 @@ PolygonLayer buildVietnamChoroplethPolygonLayer({
 
   final polygons = <Polygon<Object>>[];
 
-  final baseFill = isDark ? const Color(0xFF1E4B7A) : const Color(0xFF235689);
+  final baseFill = isDark ? const Color(0xFF1A2940) : const Color(0xFFF8FAFC);
+  // Green-tinted fill for provinces with healthy sensors; red-tinted when alarming.
   final activeProvinceFill = isDark
-      ? const Color(0xFF53599F)
-      : const Color(0xFF5A61AD);
+      ? const Color(0xFF15382B)
+      : const Color(0xFFD9F3E7);
   final alertProvinceFill = isDark
-      ? const Color(0xFF5B55A6)
-      : const Color(0xFF635CB5);
-  final baseBorder = const Color(0xFFA5D8FF).withValues(alpha: 0.78);
-  final activeBorder = const Color(0xFFC4B5FD).withValues(alpha: 0.92);
-  const focusedBorder = Color(0xFF38BDF8);
+      ? const Color(0xFF471B22)
+      : const Color(0xFFFCE2E2);
+  final baseBorder = isDark
+      ? const Color(0xFF3B4F73).withValues(alpha: 0.9)
+      : const Color(0xFF9AACC4).withValues(alpha: 0.9);
+  final activeBorder = isDark
+      ? const Color(0xFF3FBF8A).withValues(alpha: 0.92)
+      : const Color(0xFF1C9A68).withValues(alpha: 0.92);
+  final alertBorder = isDark
+      ? const Color(0xFFF05D5D).withValues(alpha: 0.95)
+      : const Color(0xFFD63A3A).withValues(alpha: 0.95);
+  final focusedBorder = isDark
+      ? const Color(0xFF4CC3FF)
+      : const Color(0xFF0A74C4);
 
   final detailBaseBorder = isDark
-      ? const Color(0xFF93C5FD).withValues(alpha: 0.34)
-      : const Color(0xFF1D4ED8).withValues(alpha: 0.24);
+      ? const Color(0xFF8FC4F0).withValues(alpha: 0.34)
+      : const Color(0xFF0A74C4).withValues(alpha: 0.24);
 
   // Draw non-focused provinces first, then focused province on top so its
   // bright highlight border is never occluded by adjacent neighbors.
@@ -223,7 +407,9 @@ PolygonLayer buildVietnamChoroplethPolygonLayer({
           : (hasSensors ? activeProvinceFill : baseFill);
       borderColor = isFocused
           ? focusedBorder
-          : (hasSensors ? activeBorder : baseBorder);
+          : (hasAlert
+                ? alertBorder
+                : (hasSensors ? activeBorder : baseBorder));
       strokeWidth = isFocused ? 2.4 : (hasSensors ? 1.5 : 1.0);
     } else {
       fillColor = Colors.transparent;
@@ -311,7 +497,8 @@ MarkerLayer buildVietnamProvinceClusterLayer({
         geometries[unit.code]?.labelPoint ??
         LatLng(unit.latitude, unit.longitude);
     final label = compactProvinceMapLabel(unit, isVi: isVi);
-    final targetCenter = cluster?.focusCenter ?? anchor;
+    final targetCenter =
+        cluster?.alarmFocusPoint ?? cluster?.focusCenter ?? anchor;
 
     if (hasSensors) {
       markers.add(
@@ -351,6 +538,121 @@ MarkerLayer buildVietnamProvinceClusterLayer({
     key: const Key('vietnam-province-cluster-layer'),
     markers: markers,
   );
+}
+
+/// Builds the mid-zoom ward/commune cluster layer (`10.5 <= zoom < 12.2`).
+///
+/// Shows total installed sensors per ward in green when healthy, or red/amber
+/// when any sensor is in alarm/watch mode; tapping an alarming ward jumps
+/// directly to that sensor.
+MarkerLayer buildWardClusterLayer({
+  required BuildContext context,
+  required List<WardClusterSummary> clusters,
+  required void Function(WardClusterSummary cluster) onSelectWard,
+}) {
+  final markers = <Marker>[
+    for (final cluster in clusters)
+      Marker(
+        point: cluster.focusCenter,
+        width: 156,
+        height: 76,
+        alignment: Alignment.center,
+        child: _WardClusterMarker(
+          key: Key('ward-cluster-${cluster.key}'),
+          cluster: cluster,
+          onTap: () => onSelectWard(cluster),
+        ),
+      ),
+  ];
+
+  return MarkerLayer(
+    key: const Key('vietnam-ward-cluster-layer'),
+    markers: markers,
+  );
+}
+
+class _WardClusterMarker extends StatelessWidget {
+  const _WardClusterMarker({
+    super.key,
+    required this.cluster,
+    required this.onTap,
+  });
+
+  final WardClusterSummary cluster;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final alertCount = cluster.alertCount;
+    final totalCount = cluster.totalCount;
+    final hasCritical = cluster.alarmCount > 0;
+    final semantic = alertCount > 0
+        ? l10n.tr(
+            '${cluster.label}: $totalCount cảm biến, $alertCount cảnh báo. Chạm để tới cảm biến cảnh báo',
+            '${cluster.label}: $totalCount sensors, $alertCount alerts. Tap to jump to alarming sensor',
+          )
+        : l10n.tr(
+            '${cluster.label}: $totalCount cảm biến hoạt động bình thường. Chạm để phóng to',
+            '${cluster.label}: $totalCount sensors normal. Tap to zoom in',
+          );
+
+    return Semantics(
+      button: true,
+      label: semantic,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: 156,
+          height: 76,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.center,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (alertCount > 0) ...[
+                      _ClusterCountCircle(
+                        key: Key('ward-alert-badge-${cluster.key}'),
+                        count: alertCount,
+                        fillColor: hasCritical
+                            ? const Color(0xFFD63A3A)
+                            : const Color(0xFFDF7618),
+                        outerRingColor: hasCritical
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFFFDE68A),
+                        innerBorderColor: Colors.white,
+                        size: 34,
+                      ),
+                      const SizedBox(width: DesignTokens.spacing4),
+                    ],
+                    _ClusterCountCircle(
+                      key: Key('ward-total-badge-${cluster.key}'),
+                      count: totalCount,
+                      fillColor: alertCount > 0
+                          ? const Color(0xFF18243A)
+                          : const Color(0xFF1C9A68),
+                      outerRingColor: alertCount > 0
+                          ? const Color(0xFF8FC4F0)
+                          : const Color(0xFF86EFAC),
+                      innerBorderColor: Colors.white,
+                      size: 32,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: DesignTokens.spacing2),
+                _OutlinedProvinceText(label: cluster.label, highlighted: true),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ProvinceClusterMarker extends StatelessWidget {
@@ -404,10 +706,12 @@ class _ProvinceClusterMarker extends StatelessWidget {
                       _ClusterCountCircle(
                         key: Key('province-alert-badge-${cluster.unit.code}'),
                         count: alertCount,
-                        fillColor: const Color(0xFF151226),
+                        fillColor: cluster.alarmCount > 0
+                            ? const Color(0xFFD63A3A)
+                            : const Color(0xFFDF7618),
                         outerRingColor: cluster.alarmCount > 0
-                            ? const Color(0xFFC084FC)
-                            : const Color(0xFFFBBF24),
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFFFDE68A),
                         innerBorderColor: Colors.white,
                         size: 34,
                       ),
@@ -416,8 +720,12 @@ class _ProvinceClusterMarker extends StatelessWidget {
                     _ClusterCountCircle(
                       key: Key('province-total-badge-${cluster.unit.code}'),
                       count: totalCount,
-                      fillColor: const Color(0xFFA855F7),
-                      outerRingColor: const Color(0xFFE9D5FF),
+                      fillColor: alertCount > 0
+                          ? const Color(0xFF18243A)
+                          : const Color(0xFF1C9A68),
+                      outerRingColor: alertCount > 0
+                          ? const Color(0xFF8FC4F0)
+                          : const Color(0xFF86EFAC),
                       innerBorderColor: Colors.white,
                       size: 32,
                     ),
@@ -539,12 +847,16 @@ class _OutlinedProvinceText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final baseStyle =
         (Theme.of(context).textTheme.labelSmall ?? const TextStyle()).copyWith(
           fontSize: highlighted ? 12.0 : 11.0,
           fontWeight: highlighted ? FontWeight.w800 : FontWeight.w700,
           letterSpacing: 0.1,
         );
+    final fillColor = isDark
+        ? (highlighted ? const Color(0xFFE9EFF9) : const Color(0xEBE9EFF9))
+        : (highlighted ? const Color(0xFF122034) : const Color(0xEB122034));
 
     return Stack(
       alignment: Alignment.center,
@@ -553,17 +865,17 @@ class _OutlinedProvinceText extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: baseStyle.copyWith(foreground: _provinceTextStrokePaint),
+          style: baseStyle.copyWith(
+            foreground: isDark
+                ? _provinceTextStrokePaint
+                : _provinceTextStrokePaintLight,
+          ),
         ),
         Text(
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: baseStyle.copyWith(
-            color: highlighted
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.92),
-          ),
+          style: baseStyle.copyWith(color: fillColor),
         ),
       ],
     );

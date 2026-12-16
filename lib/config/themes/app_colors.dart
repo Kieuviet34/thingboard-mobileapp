@@ -1,20 +1,42 @@
 import 'package:flutter/material.dart';
 
-/// Brand and semantic color tokens for ThingsBoard PE Light & Dark M3 themes.
+/// Brand and semantic color tokens aligned with XSmartBin (`#dieu-hanh`) Light & Dark M3 themes.
 class AppColors {
   AppColors._();
 
-  // Primary Brand Colors (ThingsBoard PE Blue + High-Contrast Accent)
-  static const primaryBlue = Color(0xFF305680);
-  static const secondaryBlue = Color(0xFF527DAD);
-  static const accentOrange = Color(0xFFE65100);
-  static const darkPrimaryBlue = Color(0xFFA4C8FF);
+  // Primary Brand Colors (XSmartBin Light & Dark Accents)
+  static const primaryBlue = Color(0xFF0A74C4);
+  static const secondaryBlue = Color(0xFF0A8F97);
+  static const accentOrange = Color(0xFFDF7618);
+  static const darkPrimaryBlue = Color(0xFF4CC3FF);
+  static const darkAccentInk = Color(0xFF04212F);
+  static const darkAccentSoft = Color(0xFF123049);
+  static const darkSecondaryTeal = Color(0xFF36C2C9);
+  static const darkAccentOrange = Color(0xFFF59342);
+  static const lightAccentSoft = Color(0xFFDCECF9);
 
-  // Surface Colors
+  // Surface & Border Hierarchy (XSmartBin `--bg`, `--surface*`, `--line*`, `--fg*`)
   static const white = Color(0xFFFFFFFF);
-  static const scaffoldBackground = Color(0xFFF8FAFC);
-  static const surfaceLight = Color(0xFFF1F5F9);
-  static const surfaceDark = Color(0xFF0F141A);
+  static const scaffoldBackground = Color(0xFFEEF2F7);
+  static const surfaceLight = Color(0xFFFFFFFF);
+  static const lightSurface2 = Color(0xFFF1F5FA);
+  static const lightSurface3 = Color(0xFFE4EBF4);
+  static const lightLine = Color(0xFFD3DCE9);
+  static const lightLine2 = Color(0xFFB9C6D8);
+  static const lightFg = Color(0xFF122034);
+  static const lightFg2 = Color(0xFF42516A);
+  static const lightFg3 = Color(0xFF66758D);
+
+  static const surfaceDark = Color(0xFF0A111E);
+  static const darkBg = surfaceDark;
+  static const darkSurface = Color(0xFF111B2D);
+  static const darkSurface2 = Color(0xFF18243A);
+  static const darkSurface3 = Color(0xFF1F2E49);
+  static const darkLine = Color(0xFF26364F);
+  static const darkLine2 = Color(0xFF33466A);
+  static const darkFg = Color(0xFFE9EFF9);
+  static const darkFg2 = Color(0xFFB4C1D8);
+  static const darkFg3 = Color(0xFF8291AD);
   static const black = Color(0xFF000000);
 
   // Legacy / Compatibility Text Colors (prefer Theme.of(context).colorScheme in new code)
@@ -23,7 +45,7 @@ class AppColors {
   static const textTertiary = Color(0x8A000000);
   static const textDisabled = Color(0x61000000);
   static const textWhite = Color(0xFFFFFFFF);
-  static const textDark = Color(0xFF282828);
+  static const textDark = Color(0xFF122034);
 
   // Legacy / Compatibility Icon Colors
   static const iconSecondary = Color(0xC2000000);
@@ -31,62 +53,62 @@ class AppColors {
   static const iconDisabled = Color(0x61000000);
 
   // Border Colors
-  static const bordersLight = Color(0x1F000000);
-  static const borderError = Color(0xFFBA1A1A);
+  static const bordersLight = lightLine;
+  static const borderError = Color(0xFFD63A3A);
 
   // State Colors
-  static const textError = Color(0xFFBA1A1A);
-  static const notificationInfo = Color(0xFF305680);
-  static const notificationWarning = Color(0xFFC43E00);
-  static const notificationSuccess = Color(0xFF0F6D31);
-  static const notificationError = Color(0xFFBA1A1A);
+  static const textError = Color(0xFFD63A3A);
+  static const notificationInfo = primaryBlue;
+  static const notificationWarning = accentOrange;
+  static const notificationSuccess = Color(0xFF1C9A68);
+  static const notificationError = Color(0xFFD63A3A);
 
   // Overlay Colors
   static const bgOverlay = Color(0x61000000);
-  static const cameraBackground = Color(0xFF14181F);
+  static const cameraBackground = Color(0xFF0A111E);
 
   // Selection and Focus Colors
-  static const selectionColor = Color(0x33305680);
+  static const selectionColor = Color(0x330A74C4);
   static const focusColor = primaryBlue;
 
   // Dedicated IoT Metric Colors for Telemetry Data Visualization
-  static const metricVoltage = Color(0xFFF59E0B); // Amber 500
-  static const metricCurrent = Color(0xFFEAB308); // Yellow 500
-  static const metricTemperature = Color(0xFFEF4444); // Coral Red 500
-  static const metricHumidity = Color(0xFF06B6D4); // Cyan 500
-  static const metricPressure = Color(0xFF3B82F6); // Blue 500
-  static const metricPower = Color(0xFF8B5CF6); // Purple 500
-  static const metricFlow = Color(0xFF10B981); // Emerald 500
-  static const metricRssi = Color(0xFF6366F1); // Indigo 500
+  static const metricVoltage = Color(0xFFF2C94C); // XSmartBin lv1
+  static const metricCurrent = Color(0xFFF59342); // XSmartBin lv2
+  static const metricTemperature = Color(0xFFF05D5D); // XSmartBin lv3
+  static const metricHumidity = Color(0xFF4CC3FF); // XSmartBin accent
+  static const metricPressure = Color(0xFF0A74C4); // XSmartBin light accent
+  static const metricPower = Color(0xFFC274F2); // XSmartBin lv4
+  static const metricFlow = Color(0xFF3FBF8A); // XSmartBin lv0
+  static const metricRssi = Color(0xFF36C2C9); // XSmartBin maint
 
-  // Material Color Swatch for Primary Blue
+  // Material Color Swatch for Primary Accent
   static const MaterialColor primarySwatch =
-      MaterialColor(0xFF305680, <int, Color>{
-        50: Color(0xFFE8EEF5),
-        100: Color(0xFFC6D5E6),
-        200: Color(0xFFA0B9D6),
-        300: Color(0xFF7A9DC6),
-        400: Color(0xFF5D88B9),
+      MaterialColor(0xFF0A74C4, <int, Color>{
+        50: Color(0xFFE3F2FD),
+        100: Color(0xFFDCECF9),
+        200: Color(0xFF9CD0F5),
+        300: Color(0xFF63B6EE),
+        400: Color(0xFF3495DC),
         500: primaryBlue,
-        600: secondaryBlue,
-        700: Color(0xFF27476B),
-        800: Color(0xFF1E3856),
-        900: Color(0xFF122338),
+        600: Color(0xFF0863A8),
+        700: Color(0xFF07518B),
+        800: Color(0xFF053F6E),
+        900: Color(0xFF04212F),
       });
 
   // Dark Theme Material Color Swatch
   static const MaterialColor darkPrimarySwatch =
-      MaterialColor(0xFFA4C8FF, <int, Color>{
-        50: Color(0xFFE8F1FF),
-        100: Color(0xFFC7DDFF),
-        200: darkPrimaryBlue,
-        300: Color(0xFF7BB0FF),
-        400: Color(0xFF5C9BFF),
+      MaterialColor(0xFF4CC3FF, <int, Color>{
+        50: Color(0xFFE5F6FF),
+        100: Color(0xFFC4EBFF),
+        200: Color(0xFF8FD9FF),
+        300: Color(0xFF6BCEFF),
+        400: darkPrimaryBlue,
         500: darkPrimaryBlue,
-        600: secondaryBlue,
-        700: Color(0xFF27476B),
-        800: primaryBlue,
-        900: Color(0xFF122338),
+        600: Color(0xFF2AA7E6),
+        700: primaryBlue,
+        800: Color(0xFF123049),
+        900: darkAccentInk,
       });
 
   static Color get appPrimaryColor => primaryBlue;

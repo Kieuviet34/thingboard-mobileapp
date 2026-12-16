@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -7,16 +8,105 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:thingsboard_democloud_app/config/l10n/tb_localizations.dart';
+import 'package:thingsboard_democloud_app/config/routes/router.dart';
 import 'package:thingsboard_democloud_app/config/themes/design_tokens.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/auth/login/provider/auth_provider.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/models/tb_failure.dart';
 import 'package:thingsboard_democloud_app/widgets/icons/tb_icons.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_location_sheet.dart';
 
-/// Live QR code scanner for ThingsBoard PE QR login (`GET /api/noauth/qr/{secret}`)
-/// and device claiming (`POST /api/customer/device/{name}/claim`), with
-/// GPU-safe laser scan animation and Demo/test simulation actions.
+/// Parsed device action from a scanned QR code.
+@immutable
+sealed class QrDeviceAction {
+  const QrDeviceAction();
+}
+
+/// Hardware device import QR containing an `ACCESS_TOKEN` (e.g. `9310A0EF99EEE02E`).
+@immutable
+final class QrImportByToken extends QrDeviceAction {
+  const QrImportByToken({
+    required this.accessToken,
+    required this.suggestedName,
+    this.label,
+  });
+
+  final String accessToken;
+  final String suggestedName;
+  final String? label;
+}
+
+/// Legacy customer device-claim QR (`claim:<name>:<secret>` or JSON `deviceName`).
+@immutable
+final class QrClaimDevice extends QrDeviceAction {
+  const QrClaimDevice({required this.deviceName, this.secretKey});
+
+  final String deviceName;
+  final String? secretKey;
+}
+
+final RegExp _hexAccessTokenPattern = RegExp(r'^[0-9a-fA-F]{16,32}$');
+
+/// Parses hardware SmartFlood QR stickers (`9310A0EF99EEE02E`), JSON import/claim
+/// payloads, and `claim:<name>:<secret>` codes. Returns `null` for non-device codes
+/// (such as ThingsBoard QR login secrets).
+QrDeviceAction? parseDeviceImportQr(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+
+  if (_hexAccessTokenPattern.hasMatch(trimmed)) {
+    final token = trimmed.toUpperCase();
+    return QrImportByToken(accessToken: token, suggestedName: 'FLD-$token');
+  }
+
+  if (trimmed.startsWith('claim:')) {
+    final parts = trimmed.substring('claim:'.length).split(':');
+    final name = parts.first.trim();
+    final secret = parts.length > 1 ? parts[1].trim() : null;
+    if (name.isNotEmpty) {
+      return QrClaimDevice(deviceName: name, secretKey: secret);
+    }
+  }
+
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map<String, dynamic>) {
+        final token =
+            (decoded['accessToken'] as String?)?.trim() ??
+            (decoded['token'] as String?)?.trim();
+        final name =
+            (decoded['deviceName'] as String?)?.trim() ??
+            (decoded['name'] as String?)?.trim();
+        final label = (decoded['label'] as String?)?.trim();
+        if (token != null && token.isNotEmpty) {
+          return QrImportByToken(
+            accessToken: token,
+            suggestedName: (name != null && name.isNotEmpty)
+                ? name
+                : 'FLD-${token.toUpperCase()}',
+            label: label,
+          );
+        }
+        final secret = (decoded['secretKey'] as String?)?.trim();
+        if (name != null && name.isNotEmpty) {
+          return QrClaimDevice(deviceName: name, secretKey: secret);
+        }
+      }
+    } catch (_) {
+      // Not JSON; fall through to QR login handling.
+    }
+  }
+
+  return null;
+}
+
+/// Live QR code scanner for hardware device import (`POST /api/device?accessToken=...`),
+/// customer device claiming (`POST /api/customer/device/{name}/claim`), and
+/// ThingsBoard PE QR login (`GET /api/noauth/qr/{secret}`).
 class QrCodeScannerPage extends ConsumerStatefulWidget {
   const QrCodeScannerPage({
     super.key,
@@ -40,6 +130,8 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
   bool _torchOn = false;
   String? _statusMessage;
   bool _isError = false;
+  TbDeviceInfo? _importedDevice;
+  String? _importedToken;
 
   @override
   void initState() {
@@ -80,6 +172,8 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
     final trimmed = rawCode.trim();
     if (_processing || trimmed.isEmpty) return;
     final l10n = context.l10n;
+    final isSignedIn =
+        ref.read(authSessionProvider).valueOrNull is AuthAuthenticated;
 
     setState(() {
       _processing = true;
@@ -93,13 +187,50 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
         return;
       }
 
-      final claimTarget = _tryParseClaimPayload(trimmed);
-      if (claimTarget != null) {
+      final action = parseDeviceImportQr(trimmed);
+      if (action is QrImportByToken) {
+        if (!isSignedIn) {
+          setState(() {
+            _statusMessage = l10n.tr(
+              'Vui lòng đăng nhập để nhập thiết bị từ mã QR',
+              'Please sign in before importing a device from QR',
+            );
+            _isError = true;
+          });
+          return;
+        }
+        final created = await ref
+            .read(deviceRepositoryProvider)
+            .importDeviceByAccessToken(
+              accessToken: action.accessToken,
+              name: action.suggestedName,
+              label: action.label,
+            );
+        if (!mounted) return;
+        ref.invalidate(devicesListProvider);
+        ref.invalidate(deviceProfilesListProvider);
+        ref.invalidate(deviceProfileCountsProvider);
+        unawaited(ref.read(sensorMapControllerProvider.notifier).refresh());
+        setState(() {
+          _importedDevice = created;
+          _importedToken = action.accessToken;
+          _statusMessage = l10n.tr(
+            'Đã nhập thiết bị ${created.name}. Hãy lấy vị trí để tự động đặt tên.',
+            'Imported device ${created.name}. Set location to auto-rename.',
+          );
+          _isError = false;
+        });
+        return;
+      }
+
+      if (action is QrClaimDevice) {
         final result = await ref
             .read(deviceRepositoryProvider)
-            .claimDevice(claimTarget.$1, secretKey: claimTarget.$2);
+            .claimDevice(action.deviceName, secretKey: action.secretKey);
         if (!mounted) return;
         setState(() {
+          _importedDevice = result.device;
+          _importedToken = null;
           _statusMessage = l10n.tr(
             'Đã nhận thiết bị (${result.response})',
             'Device claimed (${result.response})',
@@ -109,7 +240,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
         return;
       }
 
-      if (ref.read(authSessionProvider).valueOrNull is AuthAuthenticated) {
+      if (isSignedIn) {
         setState(() {
           _statusMessage = l10n.tr(
             'Mã QR không phải mã nhận thiết bị hợp lệ',
@@ -147,28 +278,49 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
     }
   }
 
-  (String, String?)? _tryParseClaimPayload(String raw) {
-    if (raw.startsWith('claim:')) {
-      final parts = raw.substring('claim:'.length).split(':');
-      final name = parts.first.trim();
-      final secret = parts.length > 1 ? parts[1].trim() : null;
-      if (name.isNotEmpty) return (name, secret);
+  Future<void> _openLocationSetup() async {
+    final device = _importedDevice;
+    if (device == null) return;
+    final saved = await showTbSensorLocationSheet(
+      context,
+      deviceId: device.id,
+      deviceName: device.name,
+    );
+    if (!mounted || saved != true) return;
+
+    final l10n = context.l10n;
+    try {
+      final updated = await ref
+          .read(deviceRepositoryProvider)
+          .getDeviceInfo(device.id);
+      if (!mounted) return;
+      setState(() {
+        _importedDevice = updated;
+        _statusMessage = l10n.tr(
+          'Đã cập nhật vị trí và tên thiết bị: ${updated.name}',
+          'Updated device location & name: ${updated.name}',
+        );
+        _isError = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = l10n.tr(
+          'Đã lưu vị trí thiết bị',
+          'Device location saved',
+        );
+        _isError = false;
+      });
     }
-    if (raw.startsWith('{') && raw.endsWith('}')) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          final name = decoded['deviceName'] as String?;
-          final secret = decoded['secretKey'] as String?;
-          if (name != null && name.isNotEmpty) {
-            return (name, secret);
-          }
-        }
-      } catch (_) {
-        // Not a JSON claim payload; treat as QR login secret.
-      }
-    }
-    return null;
+  }
+
+  void _resetForNextScan() {
+    setState(() {
+      _importedDevice = null;
+      _importedToken = null;
+      _statusMessage = null;
+      _isError = false;
+    });
   }
 
   Future<void> _toggleTorch() async {
@@ -192,6 +344,8 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final isSignedIn =
+        ref.watch(authSessionProvider).valueOrNull is AuthAuthenticated;
 
     return Scaffold(
       appBar: AppBar(
@@ -207,11 +361,15 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
             if (router != null && router.canPop()) {
               router.pop();
             } else if (router != null) {
-              router.go('/login');
+              router.go(isSignedIn ? AppRoutes.devices : AppRoutes.login);
             }
           },
         ),
-        title: Text(l10n.tr('Quét mã QR', 'Scan QR code')),
+        title: Text(
+          isSignedIn
+              ? l10n.tr('Quét QR nhập thiết bị', 'Scan QR to Import Device')
+              : l10n.tr('Quét mã QR', 'Scan QR code'),
+        ),
         actions: [
           IconButton(
             tooltip: _torchOn
@@ -234,6 +392,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                 child: MobileScanner(
                   controller: _scannerController,
                   onDetect: (capture) {
+                    if (_importedDevice != null || _processing) return;
                     for (final barcode in capture.barcodes) {
                       final raw = barcode.rawValue;
                       if (raw != null && raw.isNotEmpty) {
@@ -276,7 +435,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                               ),
                             ),
                           ),
-                          if (!disableAnimations)
+                          if (!disableAnimations && _importedDevice == null)
                             SlideTransition(
                               position: _laserSlide,
                               child: Container(
@@ -293,10 +452,15 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                     ),
                     const SizedBox(height: DesignTokens.spacing16),
                     Text(
-                      l10n.tr(
-                        'Căn chỉnh mã QR để đăng nhập hoặc nhận thiết bị',
-                        'Align QR code to sign in or claim device',
-                      ),
+                      isSignedIn
+                          ? l10n.tr(
+                              'Quét mã QR trên tem thiết bị để nhập vào hệ thống',
+                              'Scan the device sticker QR code to import it',
+                            )
+                          : l10n.tr(
+                              'Căn chỉnh mã QR để đăng nhập hoặc nhận thiết bị',
+                              'Align QR code to sign in or claim device',
+                            ),
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -320,6 +484,76 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                             color: _isError
                                 ? scheme.onErrorContainer
                                 : scheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (_importedDevice != null) ...[
+                      const SizedBox(height: DesignTokens.spacing16),
+                      Card(
+                        key: const Key('qr-imported-device-card'),
+                        child: Padding(
+                          padding: DesignTokens.cardPadding,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                _importedDevice!.name,
+                                style: textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (_importedToken != null) ...[
+                                const SizedBox(height: DesignTokens.spacing4),
+                                Text(
+                                  'Token: $_importedToken',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: DesignTokens.spacing12),
+                              FilledButton.icon(
+                                key: const Key('qr-set-location-button'),
+                                onPressed: _openLocationSetup,
+                                icon: const Icon(Icons.my_location),
+                                label: Text(
+                                  l10n.tr(
+                                    'Lấy vị trí & Đặt tên tự động',
+                                    'Set Location & Auto-Rename',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: DesignTokens.spacing8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      key: const Key('qr-open-device-button'),
+                                      onPressed: () {
+                                        final id = _importedDevice!.id;
+                                        GoRouter.maybeOf(context)?.push(
+                                          AppRoutes.deviceDetailsPath(id),
+                                        );
+                                      },
+                                      child: Text(
+                                        l10n.tr('Mở thiết bị', 'Open Device'),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: DesignTokens.spacing8),
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      key: const Key('qr-scan-another-button'),
+                                      onPressed: _resetForNextScan,
+                                      child: Text(
+                                        l10n.tr('Quét tiếp', 'Scan Another'),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -354,7 +588,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                                 },
                           icon: const Icon(Icons.paste_rounded, size: 16),
                           label: Text(
-                            l10n.tr('Dán liên kết / mã', 'Paste link / code'),
+                            l10n.tr('Dán mã / token', 'Paste token / code'),
                           ),
                         ),
                         if (!kReleaseMode) ...[

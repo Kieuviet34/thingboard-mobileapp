@@ -8,6 +8,7 @@ import 'package:thingsboard_democloud_app/config/themes/tb_status_colors.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/config/themes/tb_theme_utils.dart';
+import 'package:thingsboard_democloud_app/widgets/sensor/tb_vietnam_choropleth_layer.dart';
 
 void main() {
   setUpAll(() {
@@ -34,6 +35,20 @@ void main() {
           isNot(equals(dark.colorScheme.onSurface)),
         );
         expect(light.colorScheme.primary, AppColors.primaryBlue);
+        expect(light.colorScheme.surface, AppColors.scaffoldBackground);
+        expect(light.colorScheme.surfaceContainerLow, AppColors.surfaceLight);
+        expect(dark.colorScheme.primary, AppColors.darkPrimaryBlue);
+        expect(dark.colorScheme.surface, AppColors.darkBg);
+        expect(dark.colorScheme.surfaceContainerLow, AppColors.darkSurface);
+        expect(dark.colorScheme.outlineVariant, AppColors.darkLine);
+        expect(
+          vietnamOverviewBackdropColor(isDark: true),
+          const Color(0xFF081423),
+        );
+        expect(
+          vietnamOverviewBackdropColor(isDark: false),
+          const Color(0xFFCFE2F2),
+        );
       },
     );
 

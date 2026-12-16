@@ -63,7 +63,7 @@ class _ThingsboardDemoCloudAppState
 
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      title: 'ThingsBoard PE',
+      title: 'XSmartBin · Giám sát ngập úng',
       locale: appLanguage.locale,
       supportedLocales: TbStrings.supportedLocales,
       localizationsDelegates: const [

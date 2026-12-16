@@ -32,6 +32,13 @@ abstract interface class DeviceRepository {
   Future<TbDeviceInfo> getDeviceInfo(String deviceId);
   Future<TbDeviceCredentials> getDeviceCredentials(String deviceId);
   Future<TbClaimResult> claimDevice(String deviceName, {String? secretKey});
+  Future<TbDeviceInfo> importDeviceByAccessToken({
+    required String accessToken,
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+  });
   Future<TbDeviceInfo> updateDeviceFirmware(
     String deviceId, {
     String? firmwareId,
@@ -846,6 +853,64 @@ final class RestDeviceRepository implements DeviceRepository {
   }
 
   @override
+  Future<TbDeviceInfo> importDeviceByAccessToken({
+    required String accessToken,
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+  }) async {
+    final trimmedToken = accessToken.trim();
+    final trimmedName = name.trim();
+    if (trimmedToken.isEmpty || trimmedName.isEmpty) {
+      throw const TbFailure(
+        type: TbFailureType.validation,
+        message: 'Device name and access token are required',
+      );
+    }
+
+    var resolvedProfileId = deviceProfileId?.trim();
+    var resolvedProfileName = deviceProfileName?.trim();
+    if (resolvedProfileId == null || resolvedProfileId.isEmpty) {
+      try {
+        final profiles = await getDeviceProfiles(
+          const PageQuery(page: 0, pageSize: 50),
+          withCounts: false,
+        );
+        for (final profile in profiles.data) {
+          final lower = profile.name.trim().toLowerCase();
+          if (lower == 'smartflood' || lower.contains('smartflood')) {
+            resolvedProfileId = profile.id;
+            resolvedProfileName = profile.name;
+            break;
+          }
+        }
+      } catch (_) {
+        // Best-effort profile resolution; ThingsBoard assigns the default profile if omitted.
+      }
+    }
+
+    final trimmedLabel = label?.trim();
+    final response = await _client.post<Map<String, dynamic>>(
+      '/api/device',
+      queryParameters: <String, dynamic>{'accessToken': trimmedToken},
+      data: <String, dynamic>{
+        'name': trimmedName,
+        if (trimmedLabel != null && trimmedLabel.isNotEmpty)
+          'label': trimmedLabel,
+        if (resolvedProfileName != null && resolvedProfileName.isNotEmpty)
+          'type': resolvedProfileName,
+        if (resolvedProfileId != null && resolvedProfileId.isNotEmpty)
+          'deviceProfileId': <String, dynamic>{
+            'entityType': 'DEVICE_PROFILE',
+            'id': resolvedProfileId,
+          },
+      },
+    );
+    return TbDeviceInfo.fromJson(response.data ?? const <String, dynamic>{});
+  }
+
+  @override
   Future<TbDeviceInfo> updateDeviceFirmware(
     String deviceId, {
     String? firmwareId,
@@ -1076,6 +1141,32 @@ final class DemoDeviceRepository implements DeviceRepository {
     String? secretKey,
   }) async {
     return TbClaimResult(response: 'CLAIMED', device: _devices.first);
+  }
+
+  @override
+  Future<TbDeviceInfo> importDeviceByAccessToken({
+    required String accessToken,
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+  }) async {
+    final trimmedName = name.trim();
+    final profileName =
+        (deviceProfileName != null && deviceProfileName.trim().isNotEmpty)
+        ? deviceProfileName.trim()
+        : 'SmartFlood';
+    final created = TbDeviceInfo(
+      id: 'dev-import-${_devices.length + 1}',
+      name: trimmedName,
+      type: profileName,
+      label: label?.trim() ?? '',
+      deviceProfileId: deviceProfileId ?? _profileIdForType(profileName),
+      deviceProfileName: profileName,
+      active: false,
+    );
+    _devices.insert(0, created);
+    return created;
   }
 
   @override

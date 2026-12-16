@@ -55,6 +55,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
   static const LatLng _defaultCenter = LatLng(21.0168, 105.7960);
 
   bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
+  bool get _isWardClusterMode =>
+      _currentZoom >= kMapProvinceOverviewThreshold &&
+      _currentZoom < kMapWardClusterThreshold;
 
   @override
   void dispose() {
@@ -68,9 +71,16 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final nextZoom = camera.zoom;
     final prevOverview = _currentZoom < kMapProvinceOverviewThreshold;
     final nextOverview = nextZoom < kMapProvinceOverviewThreshold;
+    final prevWard =
+        _currentZoom >= kMapProvinceOverviewThreshold &&
+        _currentZoom < kMapWardClusterThreshold;
+    final nextWard =
+        nextZoom >= kMapProvinceOverviewThreshold &&
+        nextZoom < kMapWardClusterThreshold;
     final prevDense = _currentZoom >= 6.4;
     final nextDense = nextZoom >= 6.4;
     if (prevOverview != nextOverview ||
+        prevWard != nextWard ||
         (nextOverview && prevDense != nextDense)) {
       if (mounted) {
         setState(() => _currentZoom = nextZoom);
@@ -124,14 +134,59 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     );
   }
 
+  void _fitSensorNodes(List<SensorMapNode> mappedFiltered) {
+    if (mappedFiltered.isEmpty) return;
+    final inFocused = _focusedProvince == null
+        ? const <SensorMapNode>[]
+        : mappedFiltered
+              .where((n) => n.provinceUnit?.code == _focusedProvince!.code)
+              .toList(growable: false);
+    final targets = inFocused.isNotEmpty ? inFocused : mappedFiltered;
+    final points = [
+      for (final n in targets)
+        LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
+    ];
+
+    var minLat = points.first.latitude;
+    var maxLat = points.first.latitude;
+    var minLon = points.first.longitude;
+    var maxLon = points.first.longitude;
+    for (final p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLon) minLon = p.longitude;
+      if (p.longitude > maxLon) maxLon = p.longitude;
+    }
+
+    if (points.length == 1 ||
+        ((maxLat - minLat).abs() < 1e-5 && (maxLon - minLon).abs() < 1e-5)) {
+      _moveCamera(points.first, kMapAlarmFocusZoom);
+      return;
+    }
+
+    _mapController.fitCamera(
+      CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints(points),
+        padding: const EdgeInsets.all(40),
+        maxZoom: kMapAlarmFocusZoom,
+      ),
+    );
+    if (mounted) {
+      setState(() => _currentZoom = _mapController.camera.zoom);
+    }
+  }
+
   void _focusSensorNode(SensorMapNode node) {
     final geo = node.geoPoint;
     if (geo == null) return;
     setState(() {
       _focusedProvince = node.provinceUnit;
-      _currentZoom = 15.0;
+      _currentZoom = kMapAlarmFocusZoom;
     });
-    _mapController.move(LatLng(geo.latitude, geo.longitude), 15.0);
+    _mapController.move(
+      LatLng(geo.latitude, geo.longitude),
+      kMapAlarmFocusZoom,
+    );
   }
 
   Future<void> _openProvincePicker(BuildContext context) async {
@@ -197,6 +252,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
         ref.watch(vietnamProvinceBoundariesProvider).valueOrNull ??
         const <String, VietnamProvinceGeometry>{};
     final isOverviewMode = _isOverviewMode;
+    final isWardClusterMode = _isWardClusterMode;
     if (isOverviewMode) {
       _tileProviderHolder.detach();
     }
@@ -211,6 +267,22 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
             geometries: provinceGeometries,
           )
         : const <String, ProvinceClusterSummary>{};
+    final wardClusters = isWardClusterMode
+        ? aggregateWardClusters<SensorMapNode>(
+            items: mappedFiltered,
+            pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
+            wardLabelOf: (n) => extractWardLabel(
+              address: n.geoPoint?.address,
+              deviceName: n.device.name,
+              provinceUnit: n.provinceUnit,
+              isVi: l10n.isVi,
+            ),
+            provinceOf: (n) => n.provinceUnit,
+            isAlarm: (n) => n.status == SensorNodeStatus.alarm,
+            isWatch: (n) => n.status == SensorNodeStatus.watch,
+            isOffline: (n) => n.status == SensorNodeStatus.offline,
+          )
+        : const <WardClusterSummary>[];
     final sessionMode = ref.watch(serverConfigProvider.select((s) => s.mode));
     final isWsStableLive = ref.watch(wsStableLiveProvider);
     final isLiveConnected =
@@ -236,9 +308,29 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
           selectedStatus: _statusFilter,
           textScale: textScale,
           onToggleStatus: (status) {
+            final nextFilter = _statusFilter == status ? null : status;
             setState(() {
-              _statusFilter = _statusFilter == status ? null : status;
+              _statusFilter = nextFilter;
             });
+            if (nextFilter != null) {
+              final nextMapped = snapshot.nodes
+                  .where((node) {
+                    if (node.status != nextFilter) return false;
+                    if (_selectedType != null &&
+                        node.device.type != _selectedType) {
+                      return false;
+                    }
+                    if (_searchQuery.isNotEmpty &&
+                        !node.matchesSearch(_searchQuery)) {
+                      return false;
+                    }
+                    return node.hasCoordinates;
+                  })
+                  .toList(growable: false);
+              if (nextMapped.isNotEmpty) {
+                _fitSensorNodes(nextMapped);
+              }
+            }
           },
         ),
         const SizedBox(height: DesignTokens.spacing12),
@@ -452,16 +544,34 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           currentZoom: _currentZoom,
                           focusedProvinceCode: _focusedProvince?.code,
                           onSelectProvince: (unit, targetCenter) {
-                            final hasSensors =
-                                provinceClusters[unit.code]?.hasSensors ??
-                                false;
+                            final cluster = provinceClusters[unit.code];
+                            final hasAlarm = cluster?.alarmFocusPoint != null;
+                            final hasSensors = cluster?.hasSensors ?? false;
                             _focusProvince(
                               unit,
                               center: targetCenter,
-                              zoom: hasSensors
-                                  ? kMapDetailZoom
-                                  : unit.defaultZoom.clamp(11.0, 13.0),
+                              zoom: hasAlarm
+                                  ? kMapAlarmFocusZoom
+                                  : (hasSensors
+                                        ? kMapDetailZoom
+                                        : unit.defaultZoom.clamp(11.0, 13.0)),
                             );
+                          },
+                        )
+                      else if (isWardClusterMode)
+                        buildWardClusterLayer(
+                          context: context,
+                          clusters: wardClusters,
+                          onSelectWard: (cluster) {
+                            final target =
+                                cluster.alarmFocusPoint ?? cluster.focusCenter;
+                            final targetZoom = cluster.alarmFocusPoint != null
+                                ? kMapAlarmFocusZoom
+                                : 14.2;
+                            setState(() {
+                              _focusedProvince = cluster.provinceUnit;
+                            });
+                            _moveCamera(target, targetZoom);
                           },
                         )
                       else
@@ -601,13 +711,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                             key: const Key('sensor-map-recenter-btn'),
                             tooltip: l10n.tr('Căn vừa cảm biến', 'Fit sensors'),
                             icon: Icons.center_focus_strong_outlined,
-                            onPressed: () {
-                              setState(() => _focusedProvince = null);
-                              _moveCamera(
-                                _computeCenter(mappedFiltered),
-                                kMapDetailZoom,
-                              );
-                            },
+                            onPressed: () => _fitSensorNodes(mappedFiltered),
                           ),
                           const SizedBox(width: DesignTokens.spacing4),
                         ],

@@ -540,13 +540,16 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
     );
   }
 
-  /// Saves `SERVER_SCOPE` `latitude`, `longitude`, and optional `address`/`province` for a device.
+  /// Saves `SERVER_SCOPE` `latitude`, `longitude`, and optional `address`/`province`/`ward`
+  /// for a device, and optionally renames the device (e.g. `HN-CN-001`).
   Future<void> saveSensorCoordinates({
     required String deviceId,
     required double latitude,
     required double longitude,
     String? address,
     String? province,
+    String? ward,
+    String? renameTo,
   }) async {
     final entityId = EntityId(entityType: EntityType.device, id: deviceId);
     final payload = <String, dynamic>{
@@ -556,18 +559,30 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
         'address': address.trim(),
       if (province != null && province.trim().isNotEmpty)
         'province': province.trim(),
+      if (ward != null && ward.trim().isNotEmpty) 'ward': ward.trim(),
     };
     await ref
         .read(telemetryRepositoryProvider)
         .saveAttributes(entityId, TbAttributeScope.serverScope, payload);
 
-    ref.invalidate(
-      entityAttributesProvider((
-        id: entityId,
-        scope: TbAttributeScope.serverScope,
-      )),
-    );
-    await refresh();
+    try {
+      final trimmedName = renameTo?.trim();
+      if (trimmedName != null && trimmedName.isNotEmpty) {
+        await ref
+            .read(deviceRepositoryProvider)
+            .updateDeviceDetails(deviceId, name: trimmedName);
+        ref.invalidate(deviceDetailsProvider(deviceId));
+        ref.invalidate(devicesListProvider);
+      }
+    } finally {
+      ref.invalidate(
+        entityAttributesProvider((
+          id: entityId,
+          scope: TbAttributeScope.serverScope,
+        )),
+      );
+      await refresh();
+    }
   }
 
   static const int _maxEntityQueryPages = 20;

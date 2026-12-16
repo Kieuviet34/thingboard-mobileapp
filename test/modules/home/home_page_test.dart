@@ -159,6 +159,21 @@ class _ControlledDeviceRepo implements DeviceRepository {
       _inner.claimDevice(deviceName, secretKey: secretKey);
 
   @override
+  Future<TbDeviceInfo> importDeviceByAccessToken({
+    required String accessToken,
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+  }) => _inner.importDeviceByAccessToken(
+    accessToken: accessToken,
+    name: name,
+    label: label,
+    deviceProfileId: deviceProfileId,
+    deviceProfileName: deviceProfileName,
+  );
+
+  @override
   Future<TbDeviceInfo> updateDeviceFirmware(
     String deviceId, {
     String? firmwareId,

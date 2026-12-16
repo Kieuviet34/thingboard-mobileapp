@@ -162,6 +162,15 @@ class _FleetDeviceRepo implements DeviceRepository {
   }) async => const TbClaimResult(response: 'SUCCESS');
 
   @override
+  Future<TbDeviceInfo> importDeviceByAccessToken({
+    required String accessToken,
+    required String name,
+    String? label,
+    String? deviceProfileId,
+    String? deviceProfileName,
+  }) async => TbDeviceInfo(id: 'imported-1', name: name, type: 'SmartFlood');
+
+  @override
   Future<TbDeviceInfo> updateDeviceFirmware(
     String deviceId, {
     String? firmwareId,

@@ -40,6 +40,9 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
   final TbMapTileProviderHolder _tileProviderHolder = TbMapTileProviderHolder();
 
   bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
+  bool get _isWardClusterMode =>
+      _currentZoom >= kMapProvinceOverviewThreshold &&
+      _currentZoom < kMapWardClusterThreshold;
 
   @override
   void initState() {
@@ -58,15 +61,55 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
     final nextZoom = camera.zoom;
     final prevOverview = _currentZoom < kMapProvinceOverviewThreshold;
     final nextOverview = nextZoom < kMapProvinceOverviewThreshold;
+    final prevWard =
+        _currentZoom >= kMapProvinceOverviewThreshold &&
+        _currentZoom < kMapWardClusterThreshold;
+    final nextWard =
+        nextZoom >= kMapProvinceOverviewThreshold &&
+        nextZoom < kMapWardClusterThreshold;
     final prevDense = _currentZoom >= 6.4;
     final nextDense = nextZoom >= 6.4;
     if (prevOverview != nextOverview ||
+        prevWard != nextWard ||
         (nextOverview && prevDense != nextDense)) {
       if (mounted) {
         setState(() => _currentZoom = nextZoom);
       }
     } else {
       _currentZoom = nextZoom;
+    }
+  }
+
+  void _fitPins() {
+    if (widget.pins.isEmpty) return;
+    final points = [
+      for (final pin in widget.pins)
+        LatLng(pin.geoPoint.latitude, pin.geoPoint.longitude),
+    ];
+    var minLat = points.first.latitude;
+    var maxLat = points.first.latitude;
+    var minLon = points.first.longitude;
+    var maxLon = points.first.longitude;
+    for (final p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLon) minLon = p.longitude;
+      if (p.longitude > maxLon) maxLon = p.longitude;
+    }
+    if (points.length == 1 ||
+        ((maxLat - minLat).abs() < 1e-5 && (maxLon - minLon).abs() < 1e-5)) {
+      _moveCamera(points.first, kMapAlarmFocusZoom);
+      return;
+    }
+    _mapController.fitCamera(
+      CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints(points),
+        padding: const EdgeInsets.all(36),
+        maxZoom: kMapAlarmFocusZoom,
+      ),
+    );
+    if (mounted) {
+      setState(() => _currentZoom = _mapController.camera.zoom);
     }
   }
 
@@ -127,6 +170,7 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
         ref.watch(vietnamProvinceBoundariesProvider).valueOrNull ??
         const <String, VietnamProvinceGeometry>{};
     final isOverviewMode = _isOverviewMode;
+    final isWardClusterMode = _isWardClusterMode;
     if (isOverviewMode) {
       _tileProviderHolder.detach();
     }
@@ -145,6 +189,29 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
             geometries: provinceGeometries,
           )
         : const <String, ProvinceClusterSummary>{};
+    final wardClusters = isWardClusterMode
+        ? aggregateWardClusters<DashboardMapPin>(
+            items: widget.pins,
+            pointOf: (p) => LatLng(p.geoPoint.latitude, p.geoPoint.longitude),
+            wardLabelOf: (p) => extractWardLabel(
+              address: p.geoPoint.address,
+              deviceName: p.label,
+              provinceUnit: nearestVietnamAdminUnit(
+                p.geoPoint.latitude,
+                p.geoPoint.longitude,
+              ),
+              isVi: l10n.isVi,
+            ),
+            provinceOf: (p) => nearestVietnamAdminUnit(
+              p.geoPoint.latitude,
+              p.geoPoint.longitude,
+            ),
+            isAlarm: (p) => p.isActive && p.tone == SensorReadingTone.critical,
+            isWatch: (p) => p.isActive && p.tone == SensorReadingTone.watch,
+            isOffline: (p) =>
+                !p.isActive || p.tone == SensorReadingTone.offline,
+          )
+        : const <WardClusterSummary>[];
     final badgeText = _headerBadgeText(l10n);
 
     return TbSectionCard(
@@ -222,10 +289,29 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
                       currentZoom: _currentZoom,
                       focusedProvinceCode: _focusedProvinceCode,
                       onSelectProvince: (unit, targetCenter) {
+                        final hasAlarm =
+                            provinceClusters[unit.code]?.alarmFocusPoint !=
+                            null;
                         _moveCamera(
                           targetCenter,
-                          _defaultZoom,
+                          hasAlarm ? kMapAlarmFocusZoom : _defaultZoom,
                           provinceCode: unit.code,
+                        );
+                      },
+                    )
+                  else if (isWardClusterMode)
+                    buildWardClusterLayer(
+                      context: context,
+                      clusters: wardClusters,
+                      onSelectWard: (cluster) {
+                        final target =
+                            cluster.alarmFocusPoint ?? cluster.focusCenter;
+                        _moveCamera(
+                          target,
+                          cluster.alarmFocusPoint != null
+                              ? kMapAlarmFocusZoom
+                              : 14.2,
+                          provinceCode: cluster.provinceUnit?.code,
                         );
                       },
                     )
@@ -281,9 +367,7 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
                       key: const Key('dashboard-map-recenter-btn'),
                       tooltip: l10n.tr('Về trung tâm', 'Recenter map'),
                       icon: Icons.center_focus_strong_outlined,
-                      onPressed: () {
-                        _moveCamera(_computeCenter(), _defaultZoom);
-                      },
+                      onPressed: _fitPins,
                     ),
                     const SizedBox(width: DesignTokens.spacing4),
                     _DashboardMapControlButton(

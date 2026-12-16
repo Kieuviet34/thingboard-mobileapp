@@ -119,8 +119,8 @@ class DevicesMainPage extends ConsumerWidget {
           IconButton(
             key: const Key('devices-main-qr-button'),
             tooltip: l10n.isVi
-                ? 'Quét QR nhận thiết bị'
-                : 'Scan QR to claim device',
+                ? 'Quét QR nhập thiết bị'
+                : 'Scan QR to import device',
             constraints: const BoxConstraints(
               minWidth: DesignTokens.minTouchTarget,
               minHeight: DesignTokens.minTouchTarget,

@@ -12,8 +12,10 @@ import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_control
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/device_repository.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_repository.dart';
+import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_map_section.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_vietnam_choropleth_layer.dart';
@@ -588,6 +590,118 @@ void main() {
           findsNothing,
         );
         expect(find.byKey(const Key('sensor-pin-dev-6')), findsOneWidget);
+      },
+    );
+
+    test(
+      'sensor with saved ward attribute and plain street address clusters under saved ward',
+      () {
+        final hanoi = findVietnamAdminUnit('Hà Nội')!;
+        final geo = SensorTelemetryInterpreter.extractGeoPoint(
+          attributes: const <String, Object?>{
+            'latitude': 21.0245,
+            'longitude': 105.8412,
+            'address': '15 Tran Hung Dao',
+            'ward': 'Phường Cửa Nam',
+          },
+        );
+        expect(geo, isNotNull);
+        expect(geo!.ward, 'Phường Cửa Nam');
+        expect(geo.address, '15 Tran Hung Dao');
+
+        final clusters = aggregateWardClusters<SensorGeoPoint>(
+          items: [geo],
+          pointOf: (g) => LatLng(g.latitude, g.longitude),
+          wardLabelOf: (g) => extractWardLabel(
+            ward: g.ward,
+            address: g.address,
+            deviceName: 'FLD-9310A0EF99EEE02E',
+            provinceUnit: hanoi,
+          ),
+          provinceOf: (_) => hanoi,
+          isAlarm: (_) => false,
+          isWatch: (_) => false,
+          isOffline: (_) => false,
+        );
+
+        expect(clusters, hasLength(1));
+        expect(clusters.single.label, 'Phường Cửa Nam');
+        expect(clusters.single.totalCount, 1);
+      },
+    );
+
+    testWidgets(
+      'Fit Sensors clears stale focused province chip when filtered sensor is in another province',
+      (WidgetTester tester) async {
+        final prefs = FakeAppPreferences(sessionMode: SessionMode.demo);
+        final storage = FakeSecureStorage();
+        final seedContainer = ProviderContainer();
+        final mockDevices = seedContainer.read(devicesProvider);
+        final mockAlarms = seedContainer.read(alarmsProvider);
+        seedContainer.dispose();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              tbMapTileProviderFactory.overrideWithValue(
+                () => _TrackingTileProvider(),
+              ),
+              tbAppPreferencesProvider.overrideWithValue(prefs),
+              tbStorageProvider.overrideWithValue(storage),
+              serverConfigProvider.overrideWith(
+                _DemoServerConfigController.new,
+              ),
+              deviceRepositoryProvider.overrideWithValue(
+                DemoDeviceRepository(mockDevices),
+              ),
+              telemetryRepositoryProvider.overrideWithValue(
+                DemoTelemetryRepository(mockDevices),
+              ),
+              alarmRepositoryProvider.overrideWithValue(
+                DemoAlarmRepository(mockAlarms),
+              ),
+            ],
+            child: MaterialApp(
+              theme: tbLightTheme(),
+              home: const Scaffold(
+                body: SingleChildScrollView(child: TbSensorMapSection()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final caMau = findVietnamAdminUnit('Cà Mau')!;
+        final searchInput = find.byKey(const Key('sensor-map-search-input'));
+        await tester.enterText(searchInput, 'Ca Mau');
+        await tester.pumpAndSettle();
+
+        final provinceSuggestion = find.byKey(
+          Key('map-province-suggestion-${caMau.code}'),
+        );
+        expect(provinceSuggestion, findsOneWidget);
+        await tester.tap(provinceSuggestion);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('sensor-map-focused-province-chip')),
+          findsOneWidget,
+        );
+
+        // Filter to a sensor outside Cà Mau and tap Fit Sensors.
+        await tester.enterText(searchInput, 'SmartFlood-Station-02');
+        await tester.pumpAndSettle();
+
+        final recenterBtn = find.byKey(const Key('sensor-map-recenter-btn'));
+        await tester.ensureVisible(recenterBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(recenterBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('sensor-map-focused-province-chip')),
+          findsNothing,
+        );
       },
     );
   });

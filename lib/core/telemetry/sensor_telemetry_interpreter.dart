@@ -12,11 +12,13 @@ class SensorGeoPoint {
     required this.latitude,
     required this.longitude,
     this.address,
+    this.ward,
   });
 
   final double latitude;
   final double longitude;
   final String? address;
+  final String? ward;
 
   String get formattedCoordinates =>
       '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
@@ -300,7 +302,23 @@ abstract final class SensorTelemetryInterpreter {
       address = fallbackLabel.trim();
     }
 
-    return SensorGeoPoint(latitude: lat, longitude: lon, address: address);
+    String? ward;
+    for (final entry in attributes.entries) {
+      if (entry.key.toLowerCase() == 'ward') {
+        final str = entry.value?.toString().trim();
+        if (str != null && str.isNotEmpty) {
+          ward = str;
+          break;
+        }
+      }
+    }
+
+    return SensorGeoPoint(
+      latitude: lat,
+      longitude: lon,
+      address: address,
+      ward: ward,
+    );
   }
 
   /// Interprets latest telemetry, historical series, and attributes into a clean UI model.

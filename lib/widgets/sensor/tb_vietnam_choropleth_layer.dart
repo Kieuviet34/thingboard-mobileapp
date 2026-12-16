@@ -98,13 +98,18 @@ final RegExp _codedDeviceNameRegex = RegExp(
 );
 
 /// Extracts a human-readable ward/commune label for mid-zoom clustering from
-/// address text, `<PROVINCE>-<WARD>-<COUNTER>` device names, or province fallback.
+/// a saved `ward` attribute, address text, `<PROVINCE>-<WARD>-<COUNTER>` device names,
+/// or province fallback.
 String extractWardLabel({
+  String? ward,
   String? address,
   String? deviceName,
   VietnamAdminUnit? provinceUnit,
   bool isVi = true,
 }) {
+  final trimmedWard = ward?.trim() ?? '';
+  if (trimmedWard.isNotEmpty) return trimmedWard;
+
   final trimmedAddr = address?.trim() ?? '';
   if (trimmedAddr.isNotEmpty) {
     final segments = trimmedAddr

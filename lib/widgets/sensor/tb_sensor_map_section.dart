@@ -142,6 +142,9 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
               .where((n) => n.provinceUnit?.code == _focusedProvince!.code)
               .toList(growable: false);
     final targets = inFocused.isNotEmpty ? inFocused : mappedFiltered;
+    if (_focusedProvince != null && inFocused.isEmpty) {
+      _focusedProvince = null;
+    }
     final points = [
       for (final n in targets)
         LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
@@ -272,6 +275,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
             items: mappedFiltered,
             pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
             wardLabelOf: (n) => extractWardLabel(
+              ward: n.geoPoint?.ward,
               address: n.geoPoint?.address,
               deviceName: n.device.name,
               provinceUnit: n.provinceUnit,

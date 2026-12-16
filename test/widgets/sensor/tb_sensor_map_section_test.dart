@@ -7,6 +7,7 @@ import 'package:thingsboard_democloud_app/config/themes/tb_theme.dart';
 import 'package:thingsboard_democloud_app/core/api/client/tb_secure_storage.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/alarm_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/device_controller.dart';
+import 'package:thingsboard_democloud_app/core/api/controllers/sensor_map_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/server_config_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/controllers/telemetry_controller.dart';
 import 'package:thingsboard_democloud_app/core/api/repositories/alarm_repository.dart';
@@ -15,6 +16,7 @@ import 'package:thingsboard_democloud_app/core/api/repositories/telemetry_reposi
 import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/mock/mock_data.dart';
 import 'package:thingsboard_democloud_app/core/models/auth_models.dart';
+import 'package:thingsboard_democloud_app/core/models/device_models.dart';
 import 'package:thingsboard_democloud_app/core/telemetry/sensor_telemetry_interpreter.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_map_tile_provider.dart';
 import 'package:thingsboard_democloud_app/widgets/sensor/tb_sensor_map_section.dart';
@@ -704,5 +706,108 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'tapping an alarming ward-cluster badge jumps to the alarming sensor',
+      (WidgetTester tester) async {
+        final prefs = FakeAppPreferences(sessionMode: SessionMode.demo);
+        final storage = FakeSecureStorage();
+        final hanoi = findVietnamAdminUnit('Hà Nội')!;
+        const alarmPt = LatLng(21.0285, 105.8412);
+        final nodes = <SensorMapNode>[
+          SensorMapNode(
+            device: const TbDeviceInfo(
+              id: 'dev-normal',
+              name: 'HN-CN-001',
+              type: 'SmartFlood',
+            ),
+            status: SensorNodeStatus.active,
+            snapshot: const SimplifiedTelemetrySnapshot(),
+            geoPoint: const SensorGeoPoint(
+              latitude: 21.0100,
+              longitude: 105.8000,
+              address: '10 Tran Hung Dao',
+              ward: 'Phường Cửa Nam',
+            ),
+            provinceUnit: hanoi,
+          ),
+          SensorMapNode(
+            device: const TbDeviceInfo(
+              id: 'dev-alarm',
+              name: 'HN-CN-002',
+              type: 'SmartFlood',
+            ),
+            status: SensorNodeStatus.alarm,
+            snapshot: const SimplifiedTelemetrySnapshot(
+              overallTone: SensorReadingTone.critical,
+            ),
+            geoPoint: SensorGeoPoint(
+              latitude: alarmPt.latitude,
+              longitude: alarmPt.longitude,
+              address: '15 Tran Hung Dao',
+              ward: 'Phường Cửa Nam',
+            ),
+            provinceUnit: hanoi,
+          ),
+        ];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              tbMapTileProviderFactory.overrideWithValue(
+                () => _TrackingTileProvider(),
+              ),
+              tbAppPreferencesProvider.overrideWithValue(prefs),
+              tbStorageProvider.overrideWithValue(storage),
+              serverConfigProvider.overrideWith(
+                _DemoServerConfigController.new,
+              ),
+              sensorMapControllerProvider.overrideWith(
+                () => _StaticSensorMapController(nodes),
+              ),
+            ],
+            child: MaterialApp(
+              theme: tbLightTheme(),
+              home: const Scaffold(
+                body: SingleChildScrollView(child: TbSensorMapSection()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Zoom out once to enter ward-cluster mode.
+        final zoomOutBtn = find.byKey(const Key('sensor-map-zoom-out-btn'));
+        await tester.ensureVisible(zoomOutBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(zoomOutBtn);
+        await tester.pumpAndSettle();
+
+        final wardBadge = find.byKey(
+          Key('ward-cluster-${hanoi.code}:phuong cua nam'),
+        );
+        expect(wardBadge, findsOneWidget);
+
+        await tester.tap(wardBadge);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('vietnam-ward-cluster-layer')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('sensor-pin-dev-alarm')), findsOneWidget);
+      },
+    );
   });
+}
+
+final class _StaticSensorMapController extends SensorMapController {
+  _StaticSensorMapController(this.nodes);
+  final List<SensorMapNode> nodes;
+
+  @override
+  Future<SensorMapSnapshot> build() async => SensorMapSnapshot(nodes: nodes);
+
+  @override
+  Future<void> refresh() async {}
 }

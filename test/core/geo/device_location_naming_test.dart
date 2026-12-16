@@ -601,6 +601,98 @@ void main() {
         expect(find.text('FLD-9310A0EF99EEE02E'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'surfaces 400 duplicate-token error from POST /api/device cleanly without crashing',
+      (WidgetTester tester) async {
+        final adapter = MockDioAdapter();
+        final storage = FakeSecureStorage();
+        await storage.write(TbStorageKeys.accessToken, _testJwt());
+        await storage.write(TbStorageKeys.refreshToken, 'ref-1');
+
+        adapter.on(
+          'GET',
+          '/api/system/info',
+          (_) => MockDioAdapter.jsonResponse({'version': '4.4.1PE'}),
+        );
+        adapter.on(
+          'GET',
+          '/api/auth/user',
+          (_) => MockDioAdapter.jsonResponse({
+            'id': {'entityType': 'USER', 'id': 'u-tech'},
+            'email': 'tech@xsmartbin.vn',
+            'authority': 'TENANT_ADMIN',
+            'firstName': 'Field',
+            'lastName': 'Tech',
+          }),
+        );
+        adapter.on(
+          'GET',
+          '/api/deviceProfileInfos',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'id': {'entityType': 'DEVICE_PROFILE', 'id': 'dp-sf'},
+                'name': 'SmartFlood',
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 1,
+            'hasNext': false,
+          }),
+        );
+        const duplicateMsg =
+            'Device credentials with such token already exists';
+        adapter.on(
+          'POST',
+          '/api/device',
+          (_) => MockDioAdapter.jsonResponse(
+            {'status': 400, 'errorCode': 31, 'message': duplicateMsg},
+            statusCode: 400,
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(storage),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(adapter),
+            wsChannelFactoryProvider.overrideWithValue(
+              (_) => FakeWebSocketChannel(),
+            ),
+            serverConfigProvider.overrideWith(() => _StaticLiveServerConfig()),
+            authProvider.overrideWith(() => _StaticAuthenticatedAuth()),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: MaterialApp(
+                theme: tbLightTheme(),
+                home: const QrCodeScannerPage(enableCamera: false),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final state = tester.state(find.byType(QrCodeScannerPage)) as dynamic;
+        final scanFuture = state.handleScannedPayload('9310A0EF99EEE02E');
+        await tester.pumpAndSettle();
+        await scanFuture;
+        await tester.pumpAndSettle();
+
+        expect(find.text(duplicateMsg), findsOneWidget);
+        expect(
+          find.byKey(const Key('qr-imported-device-card')),
+          findsNothing,
+        );
+      },
+    );
   });
 }
 

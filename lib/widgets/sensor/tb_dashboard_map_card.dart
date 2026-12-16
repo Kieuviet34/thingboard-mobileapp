@@ -82,34 +82,19 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
 
   void _fitPins() {
     if (widget.pins.isEmpty) return;
-    final points = [
-      for (final pin in widget.pins)
-        LatLng(pin.geoPoint.latitude, pin.geoPoint.longitude),
-    ];
-    var minLat = points.first.latitude;
-    var maxLat = points.first.latitude;
-    var minLon = points.first.longitude;
-    var maxLon = points.first.longitude;
-    for (final p in points) {
-      if (p.latitude < minLat) minLat = p.latitude;
-      if (p.latitude > maxLat) maxLat = p.latitude;
-      if (p.longitude < minLon) minLon = p.longitude;
-      if (p.longitude > maxLon) maxLon = p.longitude;
-    }
-    if (points.length == 1 ||
-        ((maxLat - minLat).abs() < 1e-5 && (maxLon - minLon).abs() < 1e-5)) {
-      _moveCamera(points.first, kMapAlarmFocusZoom);
-      return;
-    }
-    _mapController.fitCamera(
-      CameraFit.bounds(
-        bounds: LatLngBounds.fromPoints(points),
-        padding: const EdgeInsets.all(36),
-        maxZoom: kMapAlarmFocusZoom,
-      ),
+    final zoom = fitMapToPoints(
+      _mapController,
+      [
+        for (final pin in widget.pins)
+          LatLng(pin.geoPoint.latitude, pin.geoPoint.longitude),
+      ],
+      padding: const EdgeInsets.all(36),
     );
-    if (mounted) {
-      setState(() => _currentZoom = _mapController.camera.zoom);
+    if (zoom != null && mounted) {
+      setState(() {
+        _currentZoom = zoom;
+        if (widget.pins.length == 1) _focusedProvinceCode = null;
+      });
     }
   }
 

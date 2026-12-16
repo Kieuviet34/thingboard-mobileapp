@@ -145,37 +145,12 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     if (_focusedProvince != null && inFocused.isEmpty) {
       _focusedProvince = null;
     }
-    final points = [
+    final zoom = fitMapToPoints(_mapController, [
       for (final n in targets)
         LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
-    ];
-
-    var minLat = points.first.latitude;
-    var maxLat = points.first.latitude;
-    var minLon = points.first.longitude;
-    var maxLon = points.first.longitude;
-    for (final p in points) {
-      if (p.latitude < minLat) minLat = p.latitude;
-      if (p.latitude > maxLat) maxLat = p.latitude;
-      if (p.longitude < minLon) minLon = p.longitude;
-      if (p.longitude > maxLon) maxLon = p.longitude;
-    }
-
-    if (points.length == 1 ||
-        ((maxLat - minLat).abs() < 1e-5 && (maxLon - minLon).abs() < 1e-5)) {
-      _moveCamera(points.first, kMapAlarmFocusZoom);
-      return;
-    }
-
-    _mapController.fitCamera(
-      CameraFit.bounds(
-        bounds: LatLngBounds.fromPoints(points),
-        padding: const EdgeInsets.all(40),
-        maxZoom: kMapAlarmFocusZoom,
-      ),
-    );
-    if (mounted) {
-      setState(() => _currentZoom = _mapController.camera.zoom);
+    ]);
+    if (zoom != null && mounted) {
+      setState(() => _currentZoom = zoom);
     }
   }
 

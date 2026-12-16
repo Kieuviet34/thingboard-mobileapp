@@ -471,7 +471,8 @@ MarkerLayer buildVietnamProvinceClusterLayer({
   onSelectProvince,
   String? focusedProvinceCode,
 }) {
-  final isVi = context.l10n.isVi;
+  final l10n = context.l10n;
+  final isVi = l10n.isVi;
   final markers = <Marker>[];
 
   // At very wide zoom (< 6.4), render sensor-bearing provinces, the 6 central
@@ -506,17 +507,33 @@ MarkerLayer buildVietnamProvinceClusterLayer({
         cluster?.alarmFocusPoint ?? cluster?.focusCenter ?? anchor;
 
     if (hasSensors) {
+      final alertCount = cluster.alertCount;
+      final totalCount = cluster.totalCount;
+      final semantic = alertCount > 0
+          ? l10n.tr(
+              '$label: $totalCount cảm biến, $alertCount cảnh báo. Chạm để phóng to',
+              '$label: $totalCount sensors, $alertCount alerts. Tap to zoom in',
+            )
+          : l10n.tr(
+              '$label: $totalCount cảm biến. Chạm để phóng to',
+              '$label: $totalCount sensors. Tap to zoom in',
+            );
       markers.add(
         Marker(
           point: anchor,
           width: 144,
           height: 76,
           alignment: Alignment.center,
-          child: _ProvinceClusterMarker(
+          child: _AreaClusterMarker(
             key: Key('province-cluster-${unit.code}'),
             label: label,
-            cluster: cluster,
-            isFocused: isFocused,
+            totalCount: totalCount,
+            alertCount: alertCount,
+            hasCritical: cluster.alarmCount > 0,
+            badgeKeyPrefix: 'province',
+            badgeKeySuffix: unit.code,
+            semanticLabel: semantic,
+            width: 144,
             onTap: () => onSelectProvince(unit, targetCenter),
           ),
         ),
@@ -545,6 +562,45 @@ MarkerLayer buildVietnamProvinceClusterLayer({
   );
 }
 
+/// Fits [mapController] to [points], zooming directly to [singlePointZoom] when
+/// all points coincide, and returns the resulting zoom level (or `null` when
+/// [points] is empty).
+double? fitMapToPoints(
+  MapController mapController,
+  List<LatLng> points, {
+  EdgeInsets padding = const EdgeInsets.all(40),
+  double singlePointZoom = kMapAlarmFocusZoom,
+  double maxZoom = kMapAlarmFocusZoom,
+}) {
+  if (points.isEmpty) return null;
+  var minLat = points.first.latitude;
+  var maxLat = points.first.latitude;
+  var minLon = points.first.longitude;
+  var maxLon = points.first.longitude;
+  for (final p in points) {
+    if (p.latitude < minLat) minLat = p.latitude;
+    if (p.latitude > maxLat) maxLat = p.latitude;
+    if (p.longitude < minLon) minLon = p.longitude;
+    if (p.longitude > maxLon) maxLon = p.longitude;
+  }
+
+  if (points.length == 1 ||
+      ((maxLat - minLat).abs() < 1e-5 && (maxLon - minLon).abs() < 1e-5)) {
+    final clamped = singlePointZoom.clamp(4.0, 18.0);
+    mapController.move(points.first, clamped);
+    return clamped;
+  }
+
+  mapController.fitCamera(
+    CameraFit.bounds(
+      bounds: LatLngBounds.fromPoints(points),
+      padding: padding,
+      maxZoom: maxZoom,
+    ),
+  );
+  return mapController.camera.zoom;
+}
+
 /// Builds the mid-zoom ward/commune cluster layer (`10.5 <= zoom < 12.2`).
 ///
 /// Shows total installed sensors per ward in green when healthy, or red/amber
@@ -555,6 +611,7 @@ MarkerLayer buildWardClusterLayer({
   required List<WardClusterSummary> clusters,
   required void Function(WardClusterSummary cluster) onSelectWard,
 }) {
+  final l10n = context.l10n;
   final markers = <Marker>[
     for (final cluster in clusters)
       Marker(
@@ -562,9 +619,24 @@ MarkerLayer buildWardClusterLayer({
         width: 156,
         height: 76,
         alignment: Alignment.center,
-        child: _WardClusterMarker(
+        child: _AreaClusterMarker(
           key: Key('ward-cluster-${cluster.key}'),
-          cluster: cluster,
+          label: cluster.label,
+          totalCount: cluster.totalCount,
+          alertCount: cluster.alertCount,
+          hasCritical: cluster.alarmCount > 0,
+          badgeKeyPrefix: 'ward',
+          badgeKeySuffix: cluster.key,
+          semanticLabel: cluster.alertCount > 0
+              ? l10n.tr(
+                  '${cluster.label}: ${cluster.totalCount} cảm biến, ${cluster.alertCount} cảnh báo. Chạm để tới cảm biến cảnh báo',
+                  '${cluster.label}: ${cluster.totalCount} sensors, ${cluster.alertCount} alerts. Tap to jump to alarming sensor',
+                )
+              : l10n.tr(
+                  '${cluster.label}: ${cluster.totalCount} cảm biến hoạt động bình thường. Chạm để phóng to',
+                  '${cluster.label}: ${cluster.totalCount} sensors normal. Tap to zoom in',
+                ),
+          width: 156,
           onTap: () => onSelectWard(cluster),
         ),
       ),
@@ -576,40 +648,40 @@ MarkerLayer buildWardClusterLayer({
   );
 }
 
-class _WardClusterMarker extends StatelessWidget {
-  const _WardClusterMarker({
+class _AreaClusterMarker extends StatelessWidget {
+  const _AreaClusterMarker({
     super.key,
-    required this.cluster,
+    required this.label,
+    required this.totalCount,
+    required this.alertCount,
+    required this.hasCritical,
+    required this.badgeKeyPrefix,
+    required this.badgeKeySuffix,
+    required this.semanticLabel,
+    required this.width,
     required this.onTap,
   });
 
-  final WardClusterSummary cluster;
+  final String label;
+  final int totalCount;
+  final int alertCount;
+  final bool hasCritical;
+  final String badgeKeyPrefix;
+  final String badgeKeySuffix;
+  final String semanticLabel;
+  final double width;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final alertCount = cluster.alertCount;
-    final totalCount = cluster.totalCount;
-    final hasCritical = cluster.alarmCount > 0;
-    final semantic = alertCount > 0
-        ? l10n.tr(
-            '${cluster.label}: $totalCount cảm biến, $alertCount cảnh báo. Chạm để tới cảm biến cảnh báo',
-            '${cluster.label}: $totalCount sensors, $alertCount alerts. Tap to jump to alarming sensor',
-          )
-        : l10n.tr(
-            '${cluster.label}: $totalCount cảm biến hoạt động bình thường. Chạm để phóng to',
-            '${cluster.label}: $totalCount sensors normal. Tap to zoom in',
-          );
-
     return Semantics(
       button: true,
-      label: semantic,
+      label: semanticLabel,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: SizedBox(
-          width: 156,
+          width: width,
           height: 76,
           child: FittedBox(
             fit: BoxFit.scaleDown,
@@ -622,7 +694,7 @@ class _WardClusterMarker extends StatelessWidget {
                   children: [
                     if (alertCount > 0) ...[
                       _ClusterCountCircle(
-                        key: Key('ward-alert-badge-${cluster.key}'),
+                        key: Key('$badgeKeyPrefix-alert-badge-$badgeKeySuffix'),
                         count: alertCount,
                         fillColor: hasCritical
                             ? const Color(0xFFD63A3A)
@@ -636,94 +708,7 @@ class _WardClusterMarker extends StatelessWidget {
                       const SizedBox(width: DesignTokens.spacing4),
                     ],
                     _ClusterCountCircle(
-                      key: Key('ward-total-badge-${cluster.key}'),
-                      count: totalCount,
-                      fillColor: alertCount > 0
-                          ? const Color(0xFF18243A)
-                          : const Color(0xFF1C9A68),
-                      outerRingColor: alertCount > 0
-                          ? const Color(0xFF8FC4F0)
-                          : const Color(0xFF86EFAC),
-                      innerBorderColor: Colors.white,
-                      size: 32,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: DesignTokens.spacing2),
-                _OutlinedProvinceText(label: cluster.label, highlighted: true),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ProvinceClusterMarker extends StatelessWidget {
-  const _ProvinceClusterMarker({
-    super.key,
-    required this.label,
-    required this.cluster,
-    required this.isFocused,
-    required this.onTap,
-  });
-
-  final String label;
-  final ProvinceClusterSummary cluster;
-  final bool isFocused;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final alertCount = cluster.alertCount;
-    final totalCount = cluster.totalCount;
-    final semantic = alertCount > 0
-        ? l10n.tr(
-            '$label: $totalCount cảm biến, $alertCount cảnh báo. Chạm để phóng to',
-            '$label: $totalCount sensors, $alertCount alerts. Tap to zoom in',
-          )
-        : l10n.tr(
-            '$label: $totalCount cảm biến. Chạm để phóng to',
-            '$label: $totalCount sensors. Tap to zoom in',
-          );
-
-    return Semantics(
-      button: true,
-      label: semantic,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: SizedBox(
-          width: 144,
-          height: 76,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.center,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (alertCount > 0) ...[
-                      _ClusterCountCircle(
-                        key: Key('province-alert-badge-${cluster.unit.code}'),
-                        count: alertCount,
-                        fillColor: cluster.alarmCount > 0
-                            ? const Color(0xFFD63A3A)
-                            : const Color(0xFFDF7618),
-                        outerRingColor: cluster.alarmCount > 0
-                            ? const Color(0xFFFCA5A5)
-                            : const Color(0xFFFDE68A),
-                        innerBorderColor: Colors.white,
-                        size: 34,
-                      ),
-                      const SizedBox(width: DesignTokens.spacing4),
-                    ],
-                    _ClusterCountCircle(
-                      key: Key('province-total-badge-${cluster.unit.code}'),
+                      key: Key('$badgeKeyPrefix-total-badge-$badgeKeySuffix'),
                       count: totalCount,
                       fillColor: alertCount > 0
                           ? const Color(0xFF18243A)

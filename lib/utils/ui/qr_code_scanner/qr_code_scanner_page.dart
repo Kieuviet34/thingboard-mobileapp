@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -210,7 +209,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
         ref.invalidate(devicesListProvider);
         ref.invalidate(deviceProfilesListProvider);
         ref.invalidate(deviceProfileCountsProvider);
-        unawaited(ref.read(sensorMapControllerProvider.notifier).refresh());
+        ref.invalidate(sensorMapControllerProvider);
         setState(() {
           _importedDevice = created;
           _importedToken = action.accessToken;

@@ -119,25 +119,31 @@ void main() {
       expect(abbreviateVietnamAdminName('Phường 12', isProvince: false), '12');
     });
 
-    test('abbreviateVietnamAdminName strips trailing English admin suffixes', () {
-      expect(
-        abbreviateVietnamAdminName('Cua Nam Ward', isProvince: false),
-        'CN',
-      );
-      expect(
-        abbreviateVietnamAdminName('Ho Chi Minh City', isProvince: true),
-        'HCM',
-      );
-      expect(
-        abbreviateVietnamAdminName('Ha Noi Province', isProvince: true),
-        'HN',
-      );
-      expect(
-        abbreviateVietnamAdminName('Dong Anh Commune', isProvince: false),
-        'DA',
-      );
-      expect(abbreviateVietnamAdminName('Sa Pa Town', isProvince: false), 'SP');
-    });
+    test(
+      'abbreviateVietnamAdminName strips trailing English admin suffixes',
+      () {
+        expect(
+          abbreviateVietnamAdminName('Cua Nam Ward', isProvince: false),
+          'CN',
+        );
+        expect(
+          abbreviateVietnamAdminName('Ho Chi Minh City', isProvince: true),
+          'HCM',
+        );
+        expect(
+          abbreviateVietnamAdminName('Ha Noi Province', isProvince: true),
+          'HN',
+        );
+        expect(
+          abbreviateVietnamAdminName('Dong Anh Commune', isProvince: false),
+          'DA',
+        );
+        expect(
+          abbreviateVietnamAdminName('Sa Pa Town', isProvince: false),
+          'SP',
+        );
+      },
+    );
 
     test(
       'generateLocationDeviceName increments per province-ward and preserves existing counter in same ward',
@@ -364,86 +370,82 @@ void main() {
         );
         expect(nameField.controller?.text, 'HN-CN-001');
 
-        await tester.enterText(
-          find.byKey(const Key('sensor-ward-input')),
-          '',
-        );
+        await tester.enterText(find.byKey(const Key('sensor-ward-input')), '');
         await tester.pumpAndSettle();
 
         expect(nameField.controller?.text, isEmpty);
       },
     );
 
-    testWidgets(
-      'surfaces TbFailure message when rename fails during save',
-      (WidgetTester tester) async {
-        final hanoi = findVietnamAdminUnit('Hà Nội')!;
-        const failureMessage = 'Device with such name already exists';
-        final failingController = _RecordingSensorMapController(
-          const [],
-          errorOnSave: const TbFailure(
-            type: TbFailureType.conflict,
-            message: failureMessage,
-            statusCode: 400,
-          ),
-        );
+    testWidgets('surfaces TbFailure message when rename fails during save', (
+      WidgetTester tester,
+    ) async {
+      final hanoi = findVietnamAdminUnit('Hà Nội')!;
+      const failureMessage = 'Device with such name already exists';
+      final failingController = _RecordingSensorMapController(
+        const [],
+        errorOnSave: const TbFailure(
+          type: TbFailureType.conflict,
+          message: failureMessage,
+          statusCode: 400,
+        ),
+      );
 
-        final container = ProviderContainer(
-          overrides: [
-            sensorMapControllerProvider.overrideWith(() => failingController),
-            deviceLocationServiceProvider.overrideWithValue(
-              _FakeLocationService(
-                DeviceLocationFix(
-                  latitude: 21.027764,
-                  longitude: 105.841171,
-                  province: hanoi,
-                  provinceName: 'TP. Hà Nội',
-                  wardName: 'Phường Cửa Nam',
-                ),
+      final container = ProviderContainer(
+        overrides: [
+          sensorMapControllerProvider.overrideWith(() => failingController),
+          deviceLocationServiceProvider.overrideWithValue(
+            _FakeLocationService(
+              DeviceLocationFix(
+                latitude: 21.027764,
+                longitude: 105.841171,
+                province: hanoi,
+                provinceName: 'TP. Hà Nội',
+                wardName: 'Phường Cửa Nam',
               ),
             ),
-          ],
-        );
-        addTearDown(container.dispose);
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
 
-        await tester.pumpWidget(
-          UncontrolledProviderScope(
-            container: container,
-            child: MaterialApp(
-              theme: tbLightTheme(),
-              home: Scaffold(
-                body: Builder(
-                  builder: (context) => ElevatedButton(
-                    onPressed: () => showTbSensorLocationSheet(
-                      context,
-                      deviceId: 'dev-new',
-                      deviceName: 'FLD-9310A0EF99EEE02E',
-                    ),
-                    child: const Text('Open'),
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: tbLightTheme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showTbSensorLocationSheet(
+                    context,
+                    deviceId: 'dev-new',
+                    deviceName: 'FLD-9310A0EF99EEE02E',
                   ),
+                  child: const Text('Open'),
                 ),
               ),
             ),
           ),
-        );
+        ),
+      );
 
-        await tester.tap(find.text('Open'));
-        await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
 
-        await tester.tap(
-          find.byKey(const Key('sensor-use-current-location-btn')),
-        );
-        await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('sensor-use-current-location-btn')),
+      );
+      await tester.pumpAndSettle();
 
-        await tester.ensureVisible(
-          find.byKey(const Key('sensor-location-save-btn')),
-        );
-        await tester.tap(find.byKey(const Key('sensor-location-save-btn')));
-        await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('sensor-location-save-btn')),
+      );
+      await tester.tap(find.byKey(const Key('sensor-location-save-btn')));
+      await tester.pumpAndSettle();
 
-        expect(find.text(failureMessage), findsOneWidget);
-      },
-    );
+      expect(find.text(failureMessage), findsOneWidget);
+    });
 
     test(
       'saveSensorCoordinates invalidates entityAttributesProvider and rethrows TbFailure when rename fails',
@@ -472,7 +474,10 @@ void main() {
           (_, __) {},
         );
         addTearDown(attrSub.close);
-        final mapSub = container.listen(sensorMapControllerProvider, (_, __) {});
+        final mapSub = container.listen(
+          sensorMapControllerProvider,
+          (_, __) {},
+        );
         addTearDown(mapSub.close);
 
         final beforeAttrs = await container.read(
@@ -603,6 +608,103 @@ void main() {
     );
 
     testWidgets(
+      'scanning an already-existing device preserves its name and never calls POST /api/device',
+      (WidgetTester tester) async {
+        final adapter = MockDioAdapter();
+        final storage = FakeSecureStorage();
+        await storage.write(TbStorageKeys.accessToken, _testJwt());
+        await storage.write(TbStorageKeys.refreshToken, 'ref-1');
+
+        adapter.on(
+          'GET',
+          '/api/system/info',
+          (_) => MockDioAdapter.jsonResponse({'version': '4.4.1PE'}),
+        );
+        adapter.on(
+          'GET',
+          '/api/auth/user',
+          (_) => MockDioAdapter.jsonResponse({
+            'id': {'entityType': 'USER', 'id': 'u-tech'},
+            'email': 'tech@xsmartbin.vn',
+            'authority': 'TENANT_ADMIN',
+          }),
+        );
+        adapter.on(
+          'GET',
+          '/api/deviceInfos/all',
+          (_) => MockDioAdapter.jsonResponse({
+            'data': [
+              {
+                'id': {'entityType': 'DEVICE', 'id': 'dev-existing-1'},
+                'name': 'HN-CN-001',
+                'type': 'SmartFlood',
+              },
+            ],
+            'totalPages': 1,
+            'totalElements': 1,
+            'hasNext': false,
+          }),
+        );
+        adapter.on(
+          'GET',
+          '/api/device/dev-existing-1/credentials',
+          (_) => MockDioAdapter.jsonResponse({
+            'id': {'entityType': 'DEVICE_CREDENTIALS', 'id': 'cred-1'},
+            'deviceId': {'entityType': 'DEVICE', 'id': 'dev-existing-1'},
+            'credentialsType': 'ACCESS_TOKEN',
+            'credentialsId': '9310A0EF99EEE02E',
+          }),
+        );
+
+        var postCalled = false;
+        adapter.on('POST', '/api/device', (_) {
+          postCalled = true;
+          return MockDioAdapter.jsonResponse({}, statusCode: 500);
+        });
+
+        final recordingMap = _RecordingSensorMapController(const []);
+        final container = ProviderContainer(
+          overrides: [
+            tbStorageProvider.overrideWithValue(storage),
+            tbAppPreferencesProvider.overrideWithValue(FakeAppPreferences()),
+            tbHttpClientAdapterProvider.overrideWithValue(adapter),
+            wsChannelFactoryProvider.overrideWithValue(
+              (_) => FakeWebSocketChannel(),
+            ),
+            serverConfigProvider.overrideWith(() => _StaticLiveServerConfig()),
+            authProvider.overrideWith(() => _StaticAuthenticatedAuth()),
+            sensorMapControllerProvider.overrideWith(() => recordingMap),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: MaterialApp(
+                theme: tbLightTheme(),
+                home: const QrCodeScannerPage(enableCamera: false),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final state = tester.state(find.byType(QrCodeScannerPage)) as dynamic;
+        final scanFuture = state.handleScannedPayload('9310A0EF99EEE02E');
+        await tester.pumpAndSettle();
+        await scanFuture;
+        await tester.pumpAndSettle();
+
+        expect(postCalled, isFalse);
+        expect(find.text('HN-CN-001'), findsOneWidget);
+        expect(find.textContaining('already exists'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'surfaces 400 duplicate-token error from POST /api/device cleanly without crashing',
       (WidgetTester tester) async {
         final adapter = MockDioAdapter();
@@ -646,10 +748,11 @@ void main() {
         adapter.on(
           'POST',
           '/api/device',
-          (_) => MockDioAdapter.jsonResponse(
-            {'status': 400, 'errorCode': 31, 'message': duplicateMsg},
-            statusCode: 400,
-          ),
+          (_) => MockDioAdapter.jsonResponse({
+            'status': 400,
+            'errorCode': 31,
+            'message': duplicateMsg,
+          }, statusCode: 400),
         );
 
         final container = ProviderContainer(
@@ -687,10 +790,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(duplicateMsg), findsOneWidget);
-        expect(
-          find.byKey(const Key('qr-imported-device-card')),
-          findsNothing,
-        );
+        expect(find.byKey(const Key('qr-imported-device-card')), findsNothing);
       },
     );
   });

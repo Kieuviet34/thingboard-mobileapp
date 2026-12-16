@@ -7,6 +7,10 @@ import 'package:thingsboard_democloud_app/config/themes/tb_text_styles.dart';
 import 'package:thingsboard_democloud_app/core/geo/vietnam_locations.dart';
 import 'package:thingsboard_democloud_app/core/geo/vietnam_province_boundaries.dart';
 
+/// Default whole-country Vietnam center and zoom for the initial map view.
+const LatLng kMapVietnamCenter = LatLng(16.2, 106.3);
+const double kMapVietnamOverviewZoom = 5.6;
+
 /// Zoom threshold below which individual pins collapse into ward/commune clusters
 /// (while `>= kMapProvinceOverviewThreshold` stays above province-level overview).
 const double kMapWardClusterThreshold = 12.2;
@@ -16,6 +20,33 @@ const double kMapWardClusterZoom = 11.3;
 
 /// Street-level zoom used when jumping directly to an alarming sensor.
 const double kMapAlarmFocusZoom = 15.5;
+
+/// Frames a province polygon boundary (falling back to [unit] center at
+/// [kMapWardClusterZoom] when geometry rings are unavailable).
+double fitProvinceBoundary(
+  MapController controller,
+  VietnamAdminUnit unit,
+  VietnamProvinceGeometry? geometry, {
+  double minZoom = kMapProvinceOverviewThreshold,
+  double maxZoom = 11.8,
+}) {
+  if (geometry != null && geometry.rings.isNotEmpty) {
+    final pts = <LatLng>[for (final ring in geometry.rings) ...ring];
+    if (pts.isNotEmpty) {
+      controller.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints(pts),
+          padding: const EdgeInsets.all(20),
+          minZoom: minZoom,
+          maxZoom: maxZoom,
+        ),
+      );
+      return controller.camera.zoom;
+    }
+  }
+  controller.move(LatLng(unit.latitude, unit.longitude), kMapWardClusterZoom);
+  return kMapWardClusterZoom;
+}
 
 /// Aggregated sensor statistics for a single consolidated Vietnam province
 /// shown in zoomed-out provincial choropleth overview mode.
@@ -154,8 +185,7 @@ List<WardClusterSummary> aggregateWardClusters<T>({
   for (final item in items) {
     final label = wardLabelOf(item).trim();
     final prov = provinceOf(item);
-    final key =
-        '${prov?.code ?? 'VN'}:${normalizeVietnameseForSearch(label)}';
+    final key = '${prov?.code ?? 'VN'}:${normalizeVietnameseForSearch(label)}';
     labelByKey[key] = label;
     provinceByKey[key] = prov;
     (buckets[key] ??= <T>[]).add(item);
@@ -412,9 +442,7 @@ PolygonLayer buildVietnamChoroplethPolygonLayer({
           : (hasSensors ? activeProvinceFill : baseFill);
       borderColor = isFocused
           ? focusedBorder
-          : (hasAlert
-                ? alertBorder
-                : (hasSensors ? activeBorder : baseBorder));
+          : (hasAlert ? alertBorder : (hasSensors ? activeBorder : baseBorder));
       strokeWidth = isFocused ? 2.4 : (hasSensors ? 1.5 : 1.0);
     } else {
       fillColor = Colors.transparent;

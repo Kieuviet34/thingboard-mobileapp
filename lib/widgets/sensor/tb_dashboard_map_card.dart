@@ -82,14 +82,10 @@ class _TbDashboardMapCardState extends ConsumerState<TbDashboardMapCard> {
 
   void _fitPins() {
     if (widget.pins.isEmpty) return;
-    final zoom = fitMapToPoints(
-      _mapController,
-      [
-        for (final pin in widget.pins)
-          LatLng(pin.geoPoint.latitude, pin.geoPoint.longitude),
-      ],
-      padding: const EdgeInsets.all(36),
-    );
+    final zoom = fitMapToPoints(_mapController, [
+      for (final pin in widget.pins)
+        LatLng(pin.geoPoint.latitude, pin.geoPoint.longitude),
+    ], padding: const EdgeInsets.all(36));
     if (zoom != null && mounted) {
       setState(() {
         _currentZoom = zoom;

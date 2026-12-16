@@ -187,6 +187,10 @@ class _ControlledDevicesListRepo implements DeviceRepository {
   }
 
   @override
+  Future<TbDeviceInfo?> findDeviceByAccessToken(String accessToken) async =>
+      null;
+
+  @override
   Future<TbDeviceInfo> importDeviceByAccessToken({
     required String accessToken,
     required String name,
@@ -194,6 +198,9 @@ class _ControlledDevicesListRepo implements DeviceRepository {
     String? deviceProfileId,
     String? deviceProfileName,
   }) async => TbDeviceInfo(id: 'imported-1', name: name, type: 'SmartFlood');
+
+  @override
+  Future<void> deleteDevice(String deviceId) async {}
 
   @override
   Future<TbDeviceInfo> updateDeviceFirmware(

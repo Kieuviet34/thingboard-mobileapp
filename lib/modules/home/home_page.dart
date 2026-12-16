@@ -684,18 +684,93 @@ class _KpiTile extends StatelessWidget {
   }
 }
 
-/// Live fleet water-level telemetry across all water/flood sensors.
-class _LiveWaterLevelSection extends StatelessWidget {
+/// Shared compact pager for Home telemetry lists (10 items per page).
+class _HomeTelemetryPager extends StatelessWidget {
+  const _HomeTelemetryPager({
+    super.key,
+    required this.page,
+    required this.totalPages,
+    required this.onPageChanged,
+  });
+
+  final int page;
+  final int totalPages;
+  final ValueChanged<int> onPageChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: DesignTokens.spacing8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton(
+            key: Key('${(key as ValueKey<String>?)?.value ?? 'pager'}-prev'),
+            tooltip: l10n.tr('Trang trước', 'Previous page'),
+            constraints: const BoxConstraints(
+              minWidth: DesignTokens.minTouchTarget,
+              minHeight: DesignTokens.minTouchTarget,
+            ),
+            icon: const Icon(Icons.chevron_left),
+            onPressed: page > 0 ? () => onPageChanged(page - 1) : null,
+          ),
+          Text(
+            l10n.tr(
+              'Trang ${page + 1} / $totalPages',
+              'Page ${page + 1} / $totalPages',
+            ),
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          IconButton(
+            key: Key('${(key as ValueKey<String>?)?.value ?? 'pager'}-next'),
+            tooltip: l10n.tr('Trang sau', 'Next page'),
+            constraints: const BoxConstraints(
+              minWidth: DesignTokens.minTouchTarget,
+              minHeight: DesignTokens.minTouchTarget,
+            ),
+            icon: const Icon(Icons.chevron_right),
+            onPressed: page + 1 < totalPages
+                ? () => onPageChanged(page + 1)
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Live fleet water-level telemetry across water/flood sensors (10 items/page).
+class _LiveWaterLevelSection extends StatefulWidget {
   const _LiveWaterLevelSection({required this.nodes, required this.isLoading});
 
   final List<SensorMapNode> nodes;
   final bool isLoading;
 
   @override
+  State<_LiveWaterLevelSection> createState() => _LiveWaterLevelSectionState();
+}
+
+class _LiveWaterLevelSectionState extends State<_LiveWaterLevelSection> {
+  static const int _pageSize = 10;
+  int _page = 0;
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
+    final nodes = widget.nodes;
+    final totalPages = nodes.isEmpty ? 1 : (nodes.length / _pageSize).ceil();
+    final safePage = _page.clamp(0, totalPages - 1);
+    final pageNodes = nodes
+        .skip(safePage * _pageSize)
+        .take(_pageSize)
+        .toList(growable: false);
     final alertCount = nodes
         .where(
           (n) =>
@@ -718,7 +793,7 @@ class _LiveWaterLevelSection extends StatelessWidget {
                   ? statusColors.warning
                   : scheme.primary,
             ),
-      child: isLoading
+      child: widget.isLoading
           ? const TbShimmerList(itemCount: 2)
           : nodes.isEmpty
           ? Padding(
@@ -734,13 +809,20 @@ class _LiveWaterLevelSection extends StatelessWidget {
             )
           : Column(
               children: [
-                for (final node in nodes)
+                for (final node in pageNodes)
                   _LiveWaterSensorRow(
                     key: Key('home-water-row-${node.device.id}'),
                     node: node,
                     onTap: () => context.push(
                       AppRoutes.deviceDetailsPath(node.device.id),
                     ),
+                  ),
+                if (totalPages > 1)
+                  _HomeTelemetryPager(
+                    key: const ValueKey<String>('home-water-pager'),
+                    page: safePage,
+                    totalPages: totalPages,
+                    onPageChanged: (p) => setState(() => _page = p),
                   ),
               ],
             ),
@@ -764,48 +846,27 @@ class _LiveWaterSensorRow extends StatelessWidget {
     final statusColors = TbStatusColors.of(context);
     final water = node.snapshot.waterLevel!;
     final regionLabel = node.regionInfo.shortLabel(isVi: l10n.isVi);
-    final rising = water.formattedRisingRate;
-    final metaParts = <String>[regionLabel, if (rising != null) rising];
 
-    final (
-      Color tileBg,
-      Color tileFg,
-      Color accent,
-      TbStatusBadge badge,
-    ) = switch (node.status) {
+    final (Color tileBg, Color tileFg, Color accent) = switch (node.status) {
       SensorNodeStatus.alarm => (
         statusColors.criticalContainer,
         statusColors.onCriticalContainer,
         statusColors.critical,
-        TbStatusBadge(
-          label: l10n.tr('BÁO ĐỘNG', 'ALARM'),
-          icon: TbIconKind.severityCritical,
-          tone: TbStatusTone.critical,
-          compact: true,
-        ),
       ),
       SensorNodeStatus.watch => (
         statusColors.warningContainer,
         statusColors.onWarningContainer,
         statusColors.warning,
-        TbStatusBadge(
-          label: l10n.tr('THEO DÕI', 'WATCH'),
-          icon: TbIconKind.severityWarning,
-          tone: TbStatusTone.warning,
-          compact: true,
-        ),
       ),
       SensorNodeStatus.offline => (
         statusColors.offlineContainer,
         statusColors.onOfflineContainer,
         statusColors.offline,
-        TbStatusBadge.online(false, compact: true),
       ),
       SensorNodeStatus.active => (
         statusColors.onlineContainer,
         statusColors.onOnlineContainer,
         statusColors.online,
-        TbStatusBadge.online(true, compact: true),
       ),
     };
 
@@ -816,36 +877,44 @@ class _LiveWaterSensorRow extends StatelessWidget {
         foreground: tileFg,
       ),
       title: node.device.name,
-      meta: metaParts.join(' · '),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TbMetricPill(
-            icon: TbIconKind.waterSensor,
-            value: water.formattedLevel,
-            accentColor: accent,
-          ),
-          const SizedBox(width: DesignTokens.spacing4),
-          badge,
-        ],
+      meta: '$regionLabel · ${node.localizedStatus(isVi: l10n.isVi)}',
+      trailing: TbMetricPill(
+        icon: TbIconKind.waterSensor,
+        value: water.formattedLevel,
+        accentColor: accent,
       ),
       onTap: onTap,
     );
   }
 }
 
-/// Live fleet battery percentage telemetry across all sensors (sorted lowest % first).
-class _LiveBatterySection extends StatelessWidget {
+/// Live fleet battery percentage telemetry across sensors (10 items/page, lowest % first).
+class _LiveBatterySection extends StatefulWidget {
   const _LiveBatterySection({required this.nodes, required this.isLoading});
 
   final List<SensorMapNode> nodes;
   final bool isLoading;
 
   @override
+  State<_LiveBatterySection> createState() => _LiveBatterySectionState();
+}
+
+class _LiveBatterySectionState extends State<_LiveBatterySection> {
+  static const int _pageSize = 10;
+  int _page = 0;
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = TbStatusColors.of(context);
+    final nodes = widget.nodes;
+    final totalPages = nodes.isEmpty ? 1 : (nodes.length / _pageSize).ceil();
+    final safePage = _page.clamp(0, totalPages - 1);
+    final pageNodes = nodes
+        .skip(safePage * _pageSize)
+        .take(_pageSize)
+        .toList(growable: false);
     final avgPct = nodes.isEmpty
         ? 0
         : (nodes.fold<double>(
@@ -868,7 +937,7 @@ class _LiveBatterySection extends StatelessWidget {
               value: '$avgPct%',
               accentColor: lowCount > 0 ? statusColors.warning : scheme.primary,
             ),
-      child: isLoading
+      child: widget.isLoading
           ? const TbShimmerList(itemCount: 2)
           : nodes.isEmpty
           ? Padding(
@@ -887,13 +956,20 @@ class _LiveBatterySection extends StatelessWidget {
             )
           : Column(
               children: [
-                for (final node in nodes)
+                for (final node in pageNodes)
                   _LiveBatterySensorRow(
                     key: Key('home-battery-row-${node.device.id}'),
                     node: node,
                     onTap: () => context.push(
                       AppRoutes.deviceDetailsPath(node.device.id),
                     ),
+                  ),
+                if (totalPages > 1)
+                  _HomeTelemetryPager(
+                    key: const ValueKey<String>('home-battery-pager'),
+                    page: safePage,
+                    totalPages: totalPages,
+                    onPageChanged: (p) => setState(() => _page = p),
                   ),
               ],
             ),
@@ -917,13 +993,6 @@ class _LiveBatterySensorRow extends StatelessWidget {
     final statusColors = TbStatusColors.of(context);
     final battery = node.snapshot.battery!;
     final regionLabel = node.regionInfo.shortLabel(isVi: l10n.isVi);
-    final statusLabel = node.localizedStatus(isVi: l10n.isVi);
-    final voltage = battery.formattedVoltageSubtitle;
-    final metaParts = <String>[
-      regionLabel,
-      statusLabel,
-      if (voltage != null) voltage,
-    ];
 
     final (Color tileBg, Color tileFg, Color accent) = !node.device.active
         ? (
@@ -961,7 +1030,7 @@ class _LiveBatterySensorRow extends StatelessWidget {
         foreground: tileFg,
       ),
       title: node.device.name,
-      meta: metaParts.join(' · '),
+      meta: '$regionLabel · ${node.localizedStatus(isVi: l10n.isVi)}',
       trailing: TbMetricPill(
         icon: TbIconKind.battery,
         value: battery.formattedPercent,

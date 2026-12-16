@@ -49,10 +49,14 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
   String? _selectedType;
   String _searchQuery = '';
   VietnamAdminUnit? _focusedProvince;
-  double _currentZoom = kMapDetailZoom;
+  String? _focusedWardKey;
+  String? _focusedWardLabel;
+  int _locateIndex = 0;
+  String? _lastLocatedLabel;
+  double _currentZoom = kMapVietnamOverviewZoom;
   final TbMapTileProviderHolder _tileProviderHolder = TbMapTileProviderHolder();
 
-  static const LatLng _defaultCenter = LatLng(21.0168, 105.7960);
+  static const String _allAreaSentinel = '__ALL__';
 
   bool get _isOverviewMode => _currentZoom < kMapProvinceOverviewThreshold;
   bool get _isWardClusterMode =>
@@ -110,7 +114,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     if (_focusedProvince != null) {
       return LatLng(_focusedProvince!.latitude, _focusedProvince!.longitude);
     }
-    if (mapped.isEmpty) return _defaultCenter;
+    if (mapped.isEmpty) return kMapVietnamCenter;
     var sumLat = 0.0;
     var sumLon = 0.0;
     for (final n in mapped) {
@@ -120,18 +124,117 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     return LatLng(sumLat / mapped.length, sumLon / mapped.length);
   }
 
-  void _focusProvince(VietnamAdminUnit unit, {LatLng? center, double? zoom}) {
-    final targetZoom = zoom ?? unit.defaultZoom;
+  String _wardLabelForNode(SensorMapNode node, {required bool isVi}) =>
+      extractWardLabel(
+        ward: node.ward ?? node.geoPoint?.ward,
+        address: node.geoPoint?.address,
+        deviceName: node.device.name,
+        provinceUnit: node.provinceUnit,
+        isVi: isVi,
+      );
+
+  String _wardKeyForNode(SensorMapNode node, {required bool isVi}) {
+    final label = _wardLabelForNode(node, isVi: isVi);
+    return '${node.provinceUnit?.code ?? 'VN'}:${normalizeVietnameseForSearch(label)}';
+  }
+
+  void _resetToCountryOverview() {
+    setState(() {
+      _focusedProvince = null;
+      _focusedWardKey = null;
+      _focusedWardLabel = null;
+      _locateIndex = 0;
+      _lastLocatedLabel = null;
+      _currentZoom = kMapVietnamOverviewZoom;
+    });
+    _mapController.move(kMapVietnamCenter, kMapVietnamOverviewZoom);
+  }
+
+  void _focusProvince(
+    VietnamAdminUnit unit, {
+    Map<String, VietnamProvinceGeometry> geometries = const {},
+    LatLng? center,
+    double? zoom,
+  }) {
+    final nextZoom = zoom != null
+        ? (() {
+            _mapController.move(
+              center ?? LatLng(unit.latitude, unit.longitude),
+              zoom,
+            );
+            return zoom;
+          })()
+        : fitProvinceBoundary(_mapController, unit, geometries[unit.code]);
     setState(() {
       _focusedProvince = unit;
+      _focusedWardKey = null;
+      _focusedWardLabel = null;
+      _locateIndex = 0;
+      _lastLocatedLabel = null;
       _searchQuery = '';
       _searchController.clear();
-      _currentZoom = targetZoom;
+      _currentZoom = nextZoom;
     });
-    _mapController.move(
-      center ?? LatLng(unit.latitude, unit.longitude),
-      targetZoom,
+  }
+
+  void _selectWard({
+    required String wardKey,
+    required String wardLabel,
+    required List<SensorMapNode> wardNodes,
+    VietnamAdminUnit? provinceUnit,
+  }) {
+    final pts = [
+      for (final n in wardNodes)
+        if (n.hasCoordinates)
+          LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
+    ];
+    final nextZoom = fitMapToPoints(
+      _mapController,
+      pts,
+      singlePointZoom: kMapAlarmFocusZoom,
+      maxZoom: 15.0,
     );
+    setState(() {
+      if (provinceUnit != null) _focusedProvince = provinceUnit;
+      _focusedWardKey = wardKey;
+      _focusedWardLabel = wardLabel;
+      _locateIndex = 0;
+      _lastLocatedLabel = null;
+      if (nextZoom != null) _currentZoom = nextZoom;
+    });
+  }
+
+  /// Sequences through alarming sensors first (if any exist in [areaNodes]),
+  /// otherwise watch sensors, otherwise all mapped sensors in the area.
+  List<SensorMapNode> _locateSequenceFor(List<SensorMapNode> areaNodes) {
+    final mapped = areaNodes.where((n) => n.hasCoordinates).toList();
+    final alarms = mapped
+        .where((n) => n.status == SensorNodeStatus.alarm)
+        .toList(growable: false);
+    if (alarms.isNotEmpty) return alarms;
+    final watches = mapped
+        .where((n) => n.status == SensorNodeStatus.watch)
+        .toList(growable: false);
+    if (watches.isNotEmpty) return watches;
+    return mapped;
+  }
+
+  void _locateNextInArea(List<SensorMapNode> areaNodes) {
+    final sequence = _locateSequenceFor(areaNodes);
+    if (sequence.isEmpty) return;
+    final idx = _locateIndex % sequence.length;
+    final target = sequence[idx];
+    final geo = target.geoPoint!;
+    _mapController.move(
+      LatLng(geo.latitude, geo.longitude),
+      kMapAlarmFocusZoom,
+    );
+    setState(() {
+      _currentZoom = kMapAlarmFocusZoom;
+      _locateIndex = (idx + 1) % sequence.length;
+      _lastLocatedLabel =
+          '${idx + 1}/${sequence.length} · ${target.device.name}';
+    });
   }
 
   void _fitSensorNodes(List<SensorMapNode> mappedFiltered) {
@@ -144,6 +247,8 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final targets = inFocused.isNotEmpty ? inFocused : mappedFiltered;
     if (_focusedProvince != null && inFocused.isEmpty) {
       _focusedProvince = null;
+      _focusedWardKey = null;
+      _focusedWardLabel = null;
     }
     final zoom = fitMapToPoints(_mapController, [
       for (final n in targets)
@@ -167,7 +272,10 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     );
   }
 
-  Future<void> _openProvincePicker(BuildContext context) async {
+  Future<void> _openProvincePicker(
+    BuildContext context,
+    Map<String, VietnamProvinceGeometry> geometries,
+  ) async {
     final selected = await showModalBottomSheet<VietnamAdminUnit>(
       context: context,
       useRootNavigator: true,
@@ -176,7 +284,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
       builder: (_) => const _VietnamProvincePickerSheet(),
     );
     if (!mounted || selected == null) return;
-    _focusProvince(selected);
+    _focusProvince(selected, geometries: geometries);
   }
 
   @override
@@ -189,7 +297,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
       return const SizedBox.shrink();
     }
 
-    final filteredNodes = snapshot.nodes
+    final baseFilteredNodes = snapshot.nodes
         .where((node) {
           if (_statusFilter != null && node.status != _statusFilter) {
             return false;
@@ -204,9 +312,74 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
         })
         .toList(growable: false);
 
+    final mappedBase = baseFilteredNodes
+        .where((n) => n.hasCoordinates)
+        .toList(growable: false);
+
+    final filteredNodes = baseFilteredNodes
+        .where((node) {
+          if (_focusedProvince != null &&
+              node.provinceUnit?.code != _focusedProvince!.code) {
+            return false;
+          }
+          if (_focusedWardKey != null &&
+              _wardKeyForNode(node, isVi: l10n.isVi) != _focusedWardKey) {
+            return false;
+          }
+          return true;
+        })
+        .toList(growable: false);
+
     final mappedFiltered = filteredNodes
         .where((n) => n.hasCoordinates)
         .toList(growable: false);
+
+    // Hierarchy options: Provinces with sensors -> Wards within selected province.
+    final provinceCounts =
+        <String, ({VietnamAdminUnit unit, int count, int alarms})>{};
+    for (final n in mappedBase) {
+      final unit = n.provinceUnit;
+      if (unit == null) continue;
+      final prev = provinceCounts[unit.code];
+      provinceCounts[unit.code] = (
+        unit: unit,
+        count: (prev?.count ?? 0) + 1,
+        alarms:
+            (prev?.alarms ?? 0) + (n.status == SensorNodeStatus.alarm ? 1 : 0),
+      );
+    }
+    final availableProvinces = provinceCounts.values.toList(growable: false)
+      ..sort((a, b) {
+        final ac = b.alarms.compareTo(a.alarms);
+        if (ac != 0) return ac;
+        return a.unit
+            .localizedName(isVi: l10n.isVi)
+            .compareTo(b.unit.localizedName(isVi: l10n.isVi));
+      });
+
+    final provinceScopedNodes = _focusedProvince == null
+        ? const <SensorMapNode>[]
+        : mappedBase
+              .where((n) => n.provinceUnit?.code == _focusedProvince!.code)
+              .toList(growable: false);
+    final wardOptions = _focusedProvince == null
+        ? const <WardClusterSummary>[]
+        : aggregateWardClusters<SensorMapNode>(
+            items: provinceScopedNodes,
+            pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
+            wardLabelOf: (n) => _wardLabelForNode(n, isVi: l10n.isVi),
+            provinceOf: (n) => n.provinceUnit,
+            isAlarm: (n) => n.status == SensorNodeStatus.alarm,
+            isWatch: (n) => n.status == SensorNodeStatus.watch,
+            isOffline: (n) => n.status == SensorNodeStatus.offline,
+          );
+    final activeWardKey = wardOptions.any((w) => w.key == _focusedWardKey)
+        ? _focusedWardKey
+        : null;
+    final focusedAreaNodes = _focusedProvince == null
+        ? const <SensorMapNode>[]
+        : mappedFiltered;
+    final locateSequence = _locateSequenceFor(focusedAreaNodes);
     final matchingProvinces = _searchQuery.isEmpty
         ? const <VietnamAdminUnit>[]
         : searchVietnamAdminUnits(_searchQuery).take(5).toList(growable: false);
@@ -236,7 +409,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     }
     final provinceClusters = isOverviewMode
         ? aggregateProvinceClusters<SensorMapNode>(
-            items: mappedFiltered,
+            items: mappedBase,
             provinceOf: (n) => n.provinceUnit,
             pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
             isAlarm: (n) => n.status == SensorNodeStatus.alarm,
@@ -249,13 +422,7 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
         ? aggregateWardClusters<SensorMapNode>(
             items: mappedFiltered,
             pointOf: (n) => LatLng(n.geoPoint!.latitude, n.geoPoint!.longitude),
-            wardLabelOf: (n) => extractWardLabel(
-              ward: n.geoPoint?.ward,
-              address: n.geoPoint?.address,
-              deviceName: n.device.name,
-              provinceUnit: n.provinceUnit,
-              isVi: l10n.isVi,
-            ),
+            wardLabelOf: (n) => _wardLabelForNode(n, isVi: l10n.isVi),
             provinceOf: (n) => n.provinceUnit,
             isAlarm: (n) => n.status == SensorNodeStatus.alarm,
             isWatch: (n) => n.status == SensorNodeStatus.watch,
@@ -273,12 +440,8 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final types = snapshot.availableTypes;
 
-    return Column(
-      key: const Key('sensor-map-command-center'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 1. 4 Status Counter Cards
+    final filtersAndCounters = <Widget>[
+      // 1. 4 Status Counter Cards
         _StatusCountersGrid(
           activeCount: snapshot.activeCount,
           alarmCount: snapshot.alarmCount,
@@ -394,7 +557,8 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                     minHeight: DesignTokens.minTouchTarget,
                   ),
                   icon: const Icon(Icons.location_city_outlined),
-                  onPressed: () => _openProvincePicker(context),
+                  onPressed: () =>
+                      _openProvincePicker(context, provinceGeometries),
                 ),
               ),
             ],
@@ -418,7 +582,8 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                         color: scheme.primary,
                       ),
                       label: Text(unit.localizedName(isVi: l10n.isVi)),
-                      onPressed: () => _focusProvince(unit),
+                      onPressed: () =>
+                          _focusProvince(unit, geometries: provinceGeometries),
                     ),
                     const SizedBox(width: DesignTokens.spacing8),
                   ],
@@ -441,33 +606,173 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
               ),
             ),
           ],
-          if (_focusedProvince != null) ...[
-            const SizedBox(height: DesignTokens.spacing8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: InputChip(
-                key: const Key('sensor-map-focused-province-chip'),
-                avatar: Icon(
-                  Icons.place,
-                  size: DesignTokens.iconXs,
-                  color: scheme.primary,
+          const SizedBox(height: DesignTokens.spacing8),
+          // Hierarchical area filter: City / Province -> Ward / Commune
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.tr('Tỉnh / Thành phố', 'City / Province'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: DesignTokens.spacing4),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey<String>(
+                        'sensor-map-province-filter-${_focusedProvince?.code ?? _allAreaSentinel}',
+                      ),
+                      initialValue:
+                          availableProvinces.any(
+                            (p) => p.unit.code == _focusedProvince?.code,
+                          )
+                          ? _focusedProvince!.code
+                          : _allAreaSentinel,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: DesignTokens.spacing12,
+                          vertical: DesignTokens.spacing12,
+                        ),
+                      ),
+                      items: [
+                        DropdownMenuItem<String>(
+                          value: _allAreaSentinel,
+                          child: Text(
+                            l10n.tr(
+                              'Toàn quốc (${mappedBase.length})',
+                              'All Vietnam (${mappedBase.length})',
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        for (final entry in availableProvinces)
+                          DropdownMenuItem<String>(
+                            value: entry.unit.code,
+                            child: Text(
+                              '${compactProvinceMapLabel(entry.unit, isVi: l10n.isVi)} (${entry.count})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (code) {
+                        if (code == null || code == _allAreaSentinel) {
+                          _resetToCountryOverview();
+                          return;
+                        }
+                        final picked = availableProvinces
+                            .firstWhere((e) => e.unit.code == code)
+                            .unit;
+                        _focusProvince(picked, geometries: provinceGeometries);
+                      },
+                    ),
+                  ],
                 ),
-                label: Text(_focusedProvince!.localizedName(isVi: l10n.isVi)),
-                onDeleted: () {
-                  setState(() => _focusedProvince = null);
-                  if (mappedFiltered.isNotEmpty) {
-                    _moveCamera(_computeCenter(mappedFiltered), kMapDetailZoom);
-                  }
-                },
               ),
-            ),
-          ],
+              const SizedBox(width: DesignTokens.spacing8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.tr('Phường / Xã', 'Ward / Commune'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: DesignTokens.spacing4),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey<String>(
+                        'sensor-map-ward-filter-${_focusedProvince?.code ?? 'none'}-${activeWardKey ?? _allAreaSentinel}',
+                      ),
+                      initialValue: activeWardKey ?? _allAreaSentinel,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: DesignTokens.spacing12,
+                          vertical: DesignTokens.spacing12,
+                        ),
+                      ),
+                      items: [
+                        DropdownMenuItem<String>(
+                          value: _allAreaSentinel,
+                          child: Text(
+                            _focusedProvince == null
+                                ? l10n.tr(
+                                    'Chọn tỉnh trước',
+                                    'Select province first',
+                                  )
+                                : l10n.tr(
+                                    'Tất cả (${provinceScopedNodes.length})',
+                                    'All wards (${provinceScopedNodes.length})',
+                                  ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        for (final w in wardOptions)
+                          DropdownMenuItem<String>(
+                            value: w.key,
+                            child: Text(
+                              '${w.label} (${w.totalCount})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: _focusedProvince == null
+                          ? null
+                          : (wardKey) {
+                              if (wardKey == null ||
+                                  wardKey == _allAreaSentinel) {
+                                _focusProvince(
+                                  _focusedProvince!,
+                                  geometries: provinceGeometries,
+                                );
+                                return;
+                              }
+                              final ward = wardOptions.firstWhere(
+                                (w) => w.key == wardKey,
+                              );
+                              final wardNodes = provinceScopedNodes
+                                  .where(
+                                    (n) =>
+                                        _wardKeyForNode(n, isVi: l10n.isVi) ==
+                                        wardKey,
+                                  )
+                                  .toList(growable: false);
+                              _selectWard(
+                                wardKey: ward.key,
+                                wardLabel: ward.label,
+                                wardNodes: wardNodes,
+                                provinceUnit: _focusedProvince,
+                              );
+                            },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: DesignTokens.spacing12),
         ],
+    ];
 
-        // 4. Zoom-responsive Map: Provincial Choropleth Overview (zoomed out)
-        //    <-> Detailed Street Map with Floating Sensor Name + Status Pins (zoomed in)
-        DecoratedBox(
+        // 4. Zoom-responsive Map: Whole-Country Vietnam Overview (default)
+        //    -> Province Boundary & Ward Clusters -> Street Sensor Pins
+        final mapCanvas = DecoratedBox(
           decoration: BoxDecoration(
             color: isOverviewMode
                 ? vietnamOverviewBackdropColor(isDark: isDark)
@@ -479,16 +784,17 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
             borderRadius: DesignTokens.borderRadiusLarge,
             child: SizedBox(
               key: const Key('sensor-map-canvas'),
-              height: 280,
+              height: (MediaQuery.sizeOf(context).height * 0.54).clamp(
+                380.0,
+                520.0,
+              ),
               child: Stack(
                 children: [
                   FlutterMap(
                     mapController: _mapController,
                     options: MapOptions(
-                      initialCenter: _computeCenter(mappedFiltered),
-                      initialZoom: _focusedProvince != null
-                          ? _focusedProvince!.defaultZoom
-                          : (mappedFiltered.isEmpty ? 11.5 : kMapDetailZoom),
+                      initialCenter: kMapVietnamCenter,
+                      initialZoom: kMapVietnamOverviewZoom,
                       minZoom: 4,
                       maxZoom: 18,
                       backgroundColor: isOverviewMode
@@ -522,18 +828,10 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           clusters: provinceClusters,
                           currentZoom: _currentZoom,
                           focusedProvinceCode: _focusedProvince?.code,
-                          onSelectProvince: (unit, targetCenter) {
-                            final cluster = provinceClusters[unit.code];
-                            final hasAlarm = cluster?.alarmFocusPoint != null;
-                            final hasSensors = cluster?.hasSensors ?? false;
+                          onSelectProvince: (unit, _) {
                             _focusProvince(
                               unit,
-                              center: targetCenter,
-                              zoom: hasAlarm
-                                  ? kMapAlarmFocusZoom
-                                  : (hasSensors
-                                        ? kMapDetailZoom
-                                        : unit.defaultZoom.clamp(11.0, 13.0)),
+                              geometries: provinceGeometries,
                             );
                           },
                         )
@@ -542,15 +840,19 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                           context: context,
                           clusters: wardClusters,
                           onSelectWard: (cluster) {
-                            final target =
-                                cluster.alarmFocusPoint ?? cluster.focusCenter;
-                            final targetZoom = cluster.alarmFocusPoint != null
-                                ? kMapAlarmFocusZoom
-                                : 14.2;
-                            setState(() {
-                              _focusedProvince = cluster.provinceUnit;
-                            });
-                            _moveCamera(target, targetZoom);
+                            final wardNodes = mappedBase
+                                .where(
+                                  (n) =>
+                                      _wardKeyForNode(n, isVi: l10n.isVi) ==
+                                      cluster.key,
+                                )
+                                .toList(growable: false);
+                            _selectWard(
+                              wardKey: cluster.key,
+                              wardLabel: cluster.label,
+                              wardNodes: wardNodes,
+                              provinceUnit: cluster.provinceUnit,
+                            );
                           },
                         )
                       else
@@ -677,20 +979,21 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
                                 kMapDetailZoom,
                               );
                             } else {
-                              _moveCamera(
-                                _computeCenter(mappedFiltered),
-                                kMapProvinceOverviewZoom,
-                              );
+                              _resetToCountryOverview();
                             }
                           },
                         ),
                         const SizedBox(width: DesignTokens.spacing4),
-                        if (mappedFiltered.isNotEmpty) ...[
+                        if (mappedBase.isNotEmpty) ...[
                           _MapOverlayIconButton(
                             key: const Key('sensor-map-recenter-btn'),
                             tooltip: l10n.tr('Căn vừa cảm biến', 'Fit sensors'),
                             icon: Icons.center_focus_strong_outlined,
-                            onPressed: () => _fitSensorNodes(mappedFiltered),
+                            onPressed: () => _fitSensorNodes(
+                              mappedFiltered.isNotEmpty
+                                  ? mappedFiltered
+                                  : mappedBase,
+                            ),
                           ),
                           const SizedBox(width: DesignTokens.spacing4),
                         ],
@@ -801,7 +1104,43 @@ class _TbSensorMapSectionState extends ConsumerState<TbSensorMapSection> {
               ),
             ),
           ),
-        ),
+        );
+
+    return Column(
+      key: const Key('sensor-map-command-center'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Pinned map at top for immediate visualization
+        mapCanvas,
+        if (_focusedProvince != null) ...[
+          const SizedBox(height: DesignTokens.spacing8),
+          _AreaLocateBar(
+            key: const Key('sensor-map-area-locate-bar'),
+            areaLabel: activeWardKey != null && _focusedWardLabel != null
+                ? '${_focusedWardLabel!} · ${compactProvinceMapLabel(_focusedProvince!, isVi: l10n.isVi)}'
+                : _focusedProvince!.localizedName(isVi: l10n.isVi),
+            totalCount: focusedAreaNodes.length,
+            alarmCount: focusedAreaNodes
+                .where((n) => n.status == SensorNodeStatus.alarm)
+                .length,
+            lastLocatedLabel: _lastLocatedLabel,
+            canLocate: locateSequence.isNotEmpty,
+            onLocateNext: () => _locateNextInArea(focusedAreaNodes),
+            onClear: () {
+              if (activeWardKey != null) {
+                _focusProvince(
+                  _focusedProvince!,
+                  geometries: provinceGeometries,
+                );
+              } else {
+                _resetToCountryOverview();
+              }
+            },
+          ),
+        ],
+        const SizedBox(height: DesignTokens.spacing12),
+        ...filtersAndCounters,
 
         // 5. Action Required Priority Sensors
         if (priorityNodes.isNotEmpty) ...[
@@ -1528,6 +1867,131 @@ class _VietnamProvincePickerSheetState
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact summary & sequential locator bar for a selected Province or Ward.
+class _AreaLocateBar extends StatelessWidget {
+  const _AreaLocateBar({
+    super.key,
+    required this.areaLabel,
+    required this.totalCount,
+    required this.alarmCount,
+    required this.canLocate,
+    required this.onLocateNext,
+    required this.onClear,
+    this.lastLocatedLabel,
+  });
+
+  final String areaLabel;
+  final int totalCount;
+  final int alarmCount;
+  final bool canLocate;
+  final VoidCallback onLocateNext;
+  final VoidCallback onClear;
+  final String? lastLocatedLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final statusColors = TbStatusColors.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final hasAlarm = alarmCount > 0;
+    final summaryText = hasAlarm
+        ? l10n.tr(
+            '$totalCount cảm biến · $alarmCount cảnh báo',
+            '$totalCount sensors · $alarmCount alarm',
+          )
+        : l10n.tr('$totalCount cảm biến', '$totalCount sensors');
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: hasAlarm
+            ? statusColors.criticalContainer.withValues(alpha: 0.45)
+            : scheme.surfaceContainerLow,
+        borderRadius: DesignTokens.borderRadiusMedium,
+        border: Border.all(
+          color: hasAlarm ? statusColors.critical : scheme.outlineVariant,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: DesignTokens.spacing12,
+          vertical: DesignTokens.spacing8,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.place,
+                  size: DesignTokens.iconSmall,
+                  color: hasAlarm ? statusColors.critical : statusColors.online,
+                ),
+                const SizedBox(width: DesignTokens.spacing8),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        areaLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        lastLocatedLabel != null
+                            ? '$summaryText · $lastLocatedLabel'
+                            : summaryText,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: hasAlarm
+                              ? statusColors.critical
+                              : statusColors.online,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: const Key('sensor-map-area-clear-btn'),
+                  tooltip: l10n.tr('Quay lại', 'Back'),
+                  constraints: const BoxConstraints(
+                    minWidth: DesignTokens.minTouchTarget,
+                    minHeight: DesignTokens.minTouchTarget,
+                  ),
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: onClear,
+                ),
+              ],
+            ),
+            if (canLocate) ...[
+              const SizedBox(height: DesignTokens.spacing8),
+              FilledButton.tonalIcon(
+                key: const Key('sensor-map-locate-next-btn'),
+                onPressed: onLocateNext,
+                icon: const Icon(Icons.my_location, size: 16),
+                label: Text(
+                  hasAlarm
+                      ? l10n.tr('Định vị cảnh báo', 'Locate alarm')
+                      : l10n.tr('Định vị cảm biến', 'Locate sensor'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

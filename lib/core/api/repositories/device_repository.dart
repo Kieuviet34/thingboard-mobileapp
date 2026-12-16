@@ -32,6 +32,7 @@ abstract interface class DeviceRepository {
   Future<TbDeviceInfo> getDeviceInfo(String deviceId);
   Future<TbDeviceCredentials> getDeviceCredentials(String deviceId);
   Future<TbClaimResult> claimDevice(String deviceName, {String? secretKey});
+  Future<TbDeviceInfo?> findDeviceByAccessToken(String accessToken);
   Future<TbDeviceInfo> importDeviceByAccessToken({
     required String accessToken,
     required String name,
@@ -39,6 +40,7 @@ abstract interface class DeviceRepository {
     String? deviceProfileId,
     String? deviceProfileName,
   });
+  Future<void> deleteDevice(String deviceId);
   Future<TbDeviceInfo> updateDeviceFirmware(
     String deviceId, {
     String? firmwareId,
@@ -853,6 +855,55 @@ final class RestDeviceRepository implements DeviceRepository {
   }
 
   @override
+  Future<TbDeviceInfo?> findDeviceByAccessToken(String accessToken) async {
+    final target = accessToken.trim().toLowerCase();
+    if (target.isEmpty) return null;
+
+    // Scan tenant devices in bounded batches so an already-imported hardware
+    // token is found without creating a duplicate or overwriting its name.
+    const maxPages = 5;
+    const batchSize = 6;
+    try {
+      for (var pageIndex = 0; pageIndex < maxPages; pageIndex++) {
+        final page = await getDevices(
+          PageQuery(page: pageIndex, pageSize: 100),
+          const TbDeviceQuery(),
+        );
+        final devices = page.data;
+        if (devices.isEmpty) break;
+
+        for (var i = 0; i < devices.length; i += batchSize) {
+          final end = (i + batchSize > devices.length)
+              ? devices.length
+              : i + batchSize;
+          final batch = devices.sublist(i, end);
+          final results = await Future.wait<TbDeviceInfo?>(
+            batch.map((device) async {
+              try {
+                final creds = await getDeviceCredentials(device.id);
+                if (creds.credentialsId.trim().toLowerCase() == target) {
+                  return device;
+                }
+              } catch (_) {
+                // Ignore per-device 403/404 credential lookups.
+              }
+              return null;
+            }),
+          );
+          for (final match in results) {
+            if (match != null) return match;
+          }
+        }
+
+        if (!page.hasNext) break;
+      }
+    } catch (_) {
+      // Best-effort lookup; fall through when device listing is restricted.
+    }
+    return null;
+  }
+
+  @override
   Future<TbDeviceInfo> importDeviceByAccessToken({
     required String accessToken,
     required String name,
@@ -907,7 +958,28 @@ final class RestDeviceRepository implements DeviceRepository {
           },
       },
     );
-    return TbDeviceInfo.fromJson(response.data ?? const <String, dynamic>{});
+    final created = TbDeviceInfo.fromJson(
+      response.data ?? const <String, dynamic>{},
+    );
+    if (created.id.isEmpty) {
+      throw const TbFailure(
+        type: TbFailureType.unknown,
+        message: 'Server returned imported device without ID',
+      );
+    }
+    return created;
+  }
+
+  @override
+  Future<void> deleteDevice(String deviceId) async {
+    final trimmedId = deviceId.trim();
+    if (trimmedId.isEmpty) {
+      throw const TbFailure(
+        type: TbFailureType.validation,
+        message: 'Device ID is required',
+      );
+    }
+    await _client.delete<void>('/api/device/${Uri.encodeComponent(trimmedId)}');
   }
 
   @override
@@ -1143,6 +1215,19 @@ final class DemoDeviceRepository implements DeviceRepository {
     return TbClaimResult(response: 'CLAIMED', device: _devices.first);
   }
 
+  final Map<String, String> _importedTokens = <String, String>{};
+
+  @override
+  Future<TbDeviceInfo?> findDeviceByAccessToken(String accessToken) async {
+    final key = accessToken.trim().toLowerCase();
+    final deviceId = _importedTokens[key];
+    if (deviceId == null) return null;
+    for (final d in _devices) {
+      if (d.id == deviceId) return d;
+    }
+    return null;
+  }
+
   @override
   Future<TbDeviceInfo> importDeviceByAccessToken({
     required String accessToken,
@@ -1166,7 +1251,14 @@ final class DemoDeviceRepository implements DeviceRepository {
       active: false,
     );
     _devices.insert(0, created);
+    _importedTokens[accessToken.trim().toLowerCase()] = created.id;
     return created;
+  }
+
+  @override
+  Future<void> deleteDevice(String deviceId) async {
+    _devices.removeWhere((d) => d.id == deviceId);
+    _importedTokens.removeWhere((_, id) => id == deviceId);
   }
 
   @override

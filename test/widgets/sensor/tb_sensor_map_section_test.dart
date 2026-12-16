@@ -85,6 +85,20 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Starts in whole-country Vietnam overview with generous map height.
+        expect(
+          tester.getSize(find.byKey(const Key('sensor-map-canvas'))).height,
+          greaterThanOrEqualTo(380.0),
+        );
+        expect(
+          find.byKey(const Key('vietnam-province-cluster-layer')),
+          findsOneWidget,
+        );
+
+        // Switch to street detail mode to inspect TileLayer.
+        await tester.tap(find.byKey(const Key('sensor-map-view-mode-btn')));
+        await tester.pumpAndSettle();
+
         // Default TileLayer uses OpenStreetMap
         final initialTileLayer = tester.widget<TileLayer>(
           find.byType(TileLayer),
@@ -186,6 +200,13 @@ void main() {
 
         expect(tester.takeException(), isNull);
 
+        // Switch from whole-country overview to detail street map to inspect pins.
+        final viewModeBtn = find.byKey(const Key('sensor-map-view-mode-btn'));
+        await tester.ensureVisible(viewModeBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(viewModeBtn);
+        await tester.pumpAndSettle();
+
         // Sensor pins show both sensor name AND status
         final underpassPin = find.byKey(const Key('sensor-pin-dev-7'));
         expect(underpassPin, findsOneWidget);
@@ -243,7 +264,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('sensor-map-focused-province-chip')),
+          find.byKey(const Key('sensor-map-area-locate-bar')),
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
@@ -300,30 +321,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Starts zoomed-in (detailed street map with individual sensor pins)
-        expect(find.byType(TileLayer), findsOneWidget);
-        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
-        expect(
-          find.byKey(const Key('vietnam-province-cluster-layer')),
-          findsNothing,
-        );
-
-        // Overview/Detail toggle meets >= 48dp touch target
-        final viewModeBtn = find.byKey(const Key('sensor-map-view-mode-btn'));
-        expect(viewModeBtn, findsOneWidget);
-        expect(tester.getSize(viewModeBtn).width, greaterThanOrEqualTo(48.0));
-        expect(tester.getSize(viewModeBtn).height, greaterThanOrEqualTo(48.0));
-
-        // Zoom out via zoom-out button until below overview threshold (< 10.5)
-        final zoomOutBtn = find.byKey(const Key('sensor-map-zoom-out-btn'));
-        await tester.ensureVisible(zoomOutBtn);
-        await tester.pumpAndSettle();
-        await tester.tap(zoomOutBtn);
-        await tester.pumpAndSettle();
-        await tester.tap(zoomOutBtn);
-        await tester.pumpAndSettle();
-
-        // Now in Vietnam provincial choropleth overview mode
+        // Starts in whole-country Vietnam provincial choropleth overview mode
         expect(find.byType(TileLayer), findsNothing);
         expect(
           find.byKey(const Key('vietnam-province-polygon-layer')),
@@ -343,23 +341,37 @@ void main() {
           findsOneWidget,
         );
         expect(find.byKey(const Key('sensor-pin-dev-7')), findsNothing);
-        expect(tester.takeException(), isNull);
 
-        // Tapping Hanoi province cluster with an active alarm jumps directly to the alarming sensor (dev-2).
+        // Overview/Detail toggle meets >= 48dp touch target
+        final viewModeBtn = find.byKey(const Key('sensor-map-view-mode-btn'));
+        expect(viewModeBtn, findsOneWidget);
+        expect(tester.getSize(viewModeBtn).width, greaterThanOrEqualTo(48.0));
+        expect(tester.getSize(viewModeBtn).height, greaterThanOrEqualTo(48.0));
+
+        // Tapping Hanoi province cluster frames its boundary + shows Area Locate Bar
         final hanoiCluster = find.byKey(const Key('province-cluster-HN'));
         await tester.ensureVisible(hanoiCluster);
         await tester.pumpAndSettle();
         await tester.tap(hanoiCluster);
         await tester.pumpAndSettle();
 
-        expect(find.byType(TileLayer), findsOneWidget);
-        expect(find.byKey(const Key('sensor-pin-dev-2')), findsOneWidget);
         expect(
-          find.byKey(const Key('vietnam-province-cluster-layer')),
-          findsNothing,
+          find.byKey(const Key('sensor-map-area-locate-bar')),
+          findsOneWidget,
         );
+        expect(find.byType(TileLayer), findsOneWidget);
 
-        // One-tap overview toggle jumps straight back to provincial choropleth
+        // Tapping Locate Alarm jumps directly to the alarming sensor in Hanoi
+        final locateBtn = find.byKey(const Key('sensor-map-locate-next-btn'));
+        expect(locateBtn, findsOneWidget);
+        await tester.ensureVisible(locateBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(locateBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('sensor-pin-dev-2')), findsOneWidget);
+
+        // One-tap overview toggle jumps straight back to whole-country choropleth
         await tester.ensureVisible(viewModeBtn);
         await tester.pumpAndSettle();
         await tester.tap(viewModeBtn);
@@ -420,6 +432,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Starts in overview mode -> switch to street detail mode first.
+        final viewModeBtn = find.byKey(const Key('sensor-map-view-mode-btn'));
+        await tester.ensureVisible(viewModeBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(viewModeBtn);
+        await tester.pumpAndSettle();
+
         final firstProvider =
             tester.widget<TileLayer>(find.byType(TileLayer)).tileProvider
                 as _TrackingTileProvider;
@@ -442,7 +461,6 @@ void main() {
         expect(identical(firstProvider, secondProvider), isTrue);
 
         // Toggle to Vietnam overview mode -> TileLayer unmounts and disposes firstProvider.
-        final viewModeBtn = find.byKey(const Key('sensor-map-view-mode-btn'));
         await tester.ensureVisible(viewModeBtn);
         await tester.pumpAndSettle();
         await tester.tap(viewModeBtn);
@@ -559,11 +577,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Zoom out 1 step from 12.8 -> 11.3: shows ward cluster layer before province overview.
-        final zoomOutBtn = find.byKey(const Key('sensor-map-zoom-out-btn'));
-        await tester.ensureVisible(zoomOutBtn);
+        // Click Hanoi province from whole-country overview -> enters ward cluster view inside Hanoi boundary.
+        final hanoiCluster = find.byKey(const Key('province-cluster-HN'));
+        await tester.ensureVisible(hanoiCluster);
         await tester.pumpAndSettle();
-        await tester.tap(zoomOutBtn);
+        await tester.tap(hanoiCluster);
         await tester.pumpAndSettle();
 
         expect(
@@ -682,11 +700,13 @@ void main() {
           Key('map-province-suggestion-${caMau.code}'),
         );
         expect(provinceSuggestion, findsOneWidget);
+        await tester.ensureVisible(provinceSuggestion);
+        await tester.pumpAndSettle();
         await tester.tap(provinceSuggestion);
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('sensor-map-focused-province-chip')),
+          find.byKey(const Key('sensor-map-area-locate-bar')),
           findsOneWidget,
         );
 
@@ -701,7 +721,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('sensor-map-focused-province-chip')),
+          find.byKey(const Key('sensor-map-area-locate-bar')),
           findsNothing,
         );
       },
@@ -776,11 +796,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Zoom out once to enter ward-cluster mode.
-        final zoomOutBtn = find.byKey(const Key('sensor-map-zoom-out-btn'));
-        await tester.ensureVisible(zoomOutBtn);
+        // Tap Hanoi province from whole-country overview -> enters ward-cluster mode.
+        final hanoiCluster = find.byKey(const Key('province-cluster-HN'));
+        await tester.ensureVisible(hanoiCluster);
         await tester.pumpAndSettle();
-        await tester.tap(zoomOutBtn);
+        await tester.tap(hanoiCluster);
         await tester.pumpAndSettle();
 
         final wardBadge = find.byKey(
@@ -789,6 +809,14 @@ void main() {
         expect(wardBadge, findsOneWidget);
 
         await tester.tap(wardBadge);
+        await tester.pumpAndSettle();
+
+        // Ward summary + Locate Alarm bar appears; tapping Locate sequences to the alarming sensor.
+        final locateBtn = find.byKey(const Key('sensor-map-locate-next-btn'));
+        expect(locateBtn, findsOneWidget);
+        await tester.ensureVisible(locateBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(locateBtn);
         await tester.pumpAndSettle();
 
         expect(

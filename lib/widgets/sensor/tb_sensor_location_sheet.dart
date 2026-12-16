@@ -18,6 +18,7 @@ Future<bool?> showTbSensorLocationSheet(
   required String deviceId,
   required String deviceName,
   SensorGeoPoint? currentGeoPoint,
+  bool autoRenameByDefault = true,
 }) {
   return showModalBottomSheet<bool>(
     context: context,
@@ -28,6 +29,7 @@ Future<bool?> showTbSensorLocationSheet(
       deviceId: deviceId,
       deviceName: deviceName,
       currentGeoPoint: currentGeoPoint,
+      autoRenameByDefault: autoRenameByDefault,
     ),
   );
 }
@@ -37,11 +39,13 @@ class _TbSensorLocationSheet extends ConsumerStatefulWidget {
     required this.deviceId,
     required this.deviceName,
     this.currentGeoPoint,
+    this.autoRenameByDefault = true,
   });
 
   final String deviceId;
   final String deviceName;
   final SensorGeoPoint? currentGeoPoint;
+  final bool autoRenameByDefault;
 
   @override
   ConsumerState<_TbSensorLocationSheet> createState() =>
@@ -57,7 +61,7 @@ class _TbSensorLocationSheetState
   late final TextEditingController _nameController;
   VietnamAdminUnit? _selectedProvince;
   String? _provinceFallbackName;
-  bool _autoRename = true;
+  late bool _autoRename;
   bool _locating = false;
   String? _validationError;
   bool _saving = false;
@@ -65,6 +69,7 @@ class _TbSensorLocationSheetState
   @override
   void initState() {
     super.initState();
+    _autoRename = widget.autoRenameByDefault;
     final geo = widget.currentGeoPoint;
     _latController = TextEditingController(
       text: geo != null ? geo.latitude.toStringAsFixed(6) : '',

@@ -46,6 +46,7 @@ class SensorMapNode {
     this.geoPoint,
     this.activeAlarm,
     this.provinceUnit,
+    this.ward,
     this.regionInfo = const DeviceRegionInfo.unassigned(),
   });
 
@@ -55,6 +56,7 @@ class SensorMapNode {
   final SensorGeoPoint? geoPoint;
   final TbAlarmInfo? activeAlarm;
   final VietnamAdminUnit? provinceUnit;
+  final String? ward;
   final DeviceRegionInfo regionInfo;
 
   bool get hasCoordinates => geoPoint != null;
@@ -1143,6 +1145,9 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
             ? nearestVietnamAdminUnit(geoPoint.latitude, geoPoint.longitude)
             : null);
 
+    final rawWard = effectiveAttributes['ward']?.toString().trim();
+    final ward = (rawWard != null && rawWard.isNotEmpty) ? rawWard : null;
+
     return SensorMapNode(
       device: record.device,
       status: status,
@@ -1150,6 +1155,7 @@ class SensorMapController extends AutoDisposeAsyncNotifier<SensorMapSnapshot> {
       geoPoint: geoPoint,
       activeAlarm: matchedAlarm,
       provinceUnit: provinceUnit,
+      ward: ward,
       regionInfo: regionInfo,
     );
   }

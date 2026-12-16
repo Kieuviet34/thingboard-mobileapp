@@ -165,6 +165,10 @@ class _StubProfilesDeviceRepo implements DeviceRepository {
   }) async => throw UnimplementedError();
 
   @override
+  Future<TbDeviceInfo?> findDeviceByAccessToken(String accessToken) async =>
+      throw UnimplementedError();
+
+  @override
   Future<TbDeviceInfo> importDeviceByAccessToken({
     required String accessToken,
     required String name,
@@ -172,6 +176,10 @@ class _StubProfilesDeviceRepo implements DeviceRepository {
     String? deviceProfileId,
     String? deviceProfileName,
   }) async => throw UnimplementedError();
+
+  @override
+  Future<void> deleteDevice(String deviceId) async =>
+      throw UnimplementedError();
 
   @override
   Future<TbDeviceInfo> updateDeviceFirmware(

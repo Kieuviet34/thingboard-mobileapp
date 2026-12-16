@@ -159,6 +159,10 @@ class _ControlledDeviceRepo implements DeviceRepository {
       _inner.claimDevice(deviceName, secretKey: secretKey);
 
   @override
+  Future<TbDeviceInfo?> findDeviceByAccessToken(String accessToken) =>
+      _inner.findDeviceByAccessToken(accessToken);
+
+  @override
   Future<TbDeviceInfo> importDeviceByAccessToken({
     required String accessToken,
     required String name,
@@ -172,6 +176,9 @@ class _ControlledDeviceRepo implements DeviceRepository {
     deviceProfileId: deviceProfileId,
     deviceProfileName: deviceProfileName,
   );
+
+  @override
+  Future<void> deleteDevice(String deviceId) => _inner.deleteDevice(deviceId);
 
   @override
   Future<TbDeviceInfo> updateDeviceFirmware(
@@ -456,7 +463,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('home-water-row-dev-8')),
-            matching: find.text('WATCH'),
+            matching: find.textContaining('Watch'),
           ),
           findsOneWidget,
         );
@@ -575,8 +582,11 @@ void main() {
         );
         expect(find.byKey(const Key('sensor-counter-offline')), findsOneWidget);
         expect(find.byKey(const Key('sensor-map-canvas')), findsOneWidget);
-        expect(find.byKey(const Key('sensor-pin-dev-7')), findsOneWidget);
-        expect(find.byKey(const Key('sensor-pin-dev-8')), findsOneWidget);
+        expect(
+          find.byKey(const Key('vietnam-province-cluster-layer')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('province-cluster-HN')), findsOneWidget);
 
         // 3. Granting Alarm Notification Authority via app-bar icon sheet requests OS permission
         // and dispatches system-tray notifications for unacknowledged alarms!

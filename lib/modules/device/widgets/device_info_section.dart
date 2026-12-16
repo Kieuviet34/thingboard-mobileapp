@@ -12,6 +12,7 @@ class _DeviceInfoSection extends ConsumerWidget {
     required this.showTechnical,
     required this.onToggleTechnical,
     required this.onEditDeviceInfo,
+    required this.onDeleteDevice,
   });
 
   final TbDeviceInfo device;
@@ -21,6 +22,7 @@ class _DeviceInfoSection extends ConsumerWidget {
   final bool showTechnical;
   final VoidCallback onToggleTechnical;
   final VoidCallback onEditDeviceInfo;
+  final VoidCallback onDeleteDevice;
 
   static final DateFormat _dateFormat = DateFormat('yyyy-MM-dd HH:mm');
 
@@ -334,6 +336,17 @@ class _DeviceInfoSection extends ConsumerWidget {
               l10n.tr('Đã sao chép thông tin xác thực', 'Credentials copied'),
             );
           },
+        ),
+        const SizedBox(height: DesignTokens.spacing16),
+        OutlinedButton.icon(
+          key: const Key('info-delete-device-button'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: scheme.error,
+            side: BorderSide(color: scheme.error),
+          ),
+          onPressed: onDeleteDevice,
+          icon: const Icon(Icons.delete_outline),
+          label: Text(l10n.tr('Xóa thiết bị', 'Delete Device')),
         ),
       ],
     );

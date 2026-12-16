@@ -196,6 +196,60 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
     });
   }
 
+  Future<void> _confirmAndDeleteDevice(TbDeviceInfo device) async {
+    final l10n = context.l10n;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(l10n.tr('Xóa thiết bị?', 'Delete device?')),
+        content: Text(
+          l10n.tr(
+            'Bạn có chắc muốn xóa "${device.name}" khỏi hệ thống? Hành động này không thể hoàn tác.',
+            'Are you sure you want to delete "${device.name}"? This action cannot be undone.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            key: const Key('confirm-delete-device-btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogCtx).colorScheme.error,
+              foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: Text(l10n.tr('Xóa', 'Delete')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await ref.read(deviceRepositoryProvider).deleteDevice(device.id);
+      if (!mounted) return;
+      ref.invalidate(devicesListProvider);
+      ref.invalidate(deviceProfilesListProvider);
+      ref.invalidate(deviceProfileCountsProvider);
+      ref.invalidate(sensorMapControllerProvider);
+      _showDeviceSnackBar(
+        context,
+        l10n.tr('Đã xóa thiết bị ${device.name}', 'Deleted ${device.name}'),
+      );
+      final router = GoRouter.maybeOf(context);
+      if (router != null && router.canPop()) {
+        router.pop();
+      } else {
+        router?.go(AppRoutes.devices);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _showDeviceSnackBar(context, e is TbFailure ? e.message : e.toString());
+    }
+  }
+
   Future<void> _openEditDeviceSheet(TbDeviceInfo device) async {
     final l10n = context.l10n;
     final saved = await showEditDeviceDetailsSheet(
@@ -508,6 +562,7 @@ class _DeviceDetailsPageState extends ConsumerState<DeviceDetailsPage> {
                     onToggleTechnical: () =>
                         setState(() => _showTechnical = !_showTechnical),
                     onEditDeviceInfo: () => _openEditDeviceSheet(device),
+                    onDeleteDevice: () => _confirmAndDeleteDevice(device),
                   ),
                 },
               ),

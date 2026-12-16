@@ -131,6 +131,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
   bool _isError = false;
   TbDeviceInfo? _importedDevice;
   String? _importedToken;
+  bool _importedAlreadyExisted = false;
 
   @override
   void initState() {
@@ -198,13 +199,28 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
           });
           return;
         }
-        final created = await ref
-            .read(deviceRepositoryProvider)
-            .importDeviceByAccessToken(
-              accessToken: action.accessToken,
-              name: action.suggestedName,
-              label: action.label,
+        final repo = ref.read(deviceRepositoryProvider);
+        final existing = await repo.findDeviceByAccessToken(action.accessToken);
+        if (!mounted) return;
+        if (existing != null) {
+          setState(() {
+            _importedDevice = existing;
+            _importedToken = action.accessToken;
+            _importedAlreadyExisted = true;
+            _statusMessage = l10n.tr(
+              'Thiết bị đã tồn tại: ${existing.name} (giữ nguyên tên và dữ liệu)',
+              'Device already exists: ${existing.name} (name & telemetry preserved)',
             );
+            _isError = false;
+          });
+          return;
+        }
+
+        final created = await repo.importDeviceByAccessToken(
+          accessToken: action.accessToken,
+          name: action.suggestedName,
+          label: action.label,
+        );
         if (!mounted) return;
         ref.invalidate(devicesListProvider);
         ref.invalidate(deviceProfilesListProvider);
@@ -213,6 +229,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
         setState(() {
           _importedDevice = created;
           _importedToken = action.accessToken;
+          _importedAlreadyExisted = false;
           _statusMessage = l10n.tr(
             'Đã nhập thiết bị ${created.name}. Hãy lấy vị trí để tự động đặt tên.',
             'Imported device ${created.name}. Set location to auto-rename.',
@@ -284,6 +301,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
       context,
       deviceId: device.id,
       deviceName: device.name,
+      autoRenameByDefault: !_importedAlreadyExisted,
     );
     if (!mounted || saved != true) return;
 
@@ -317,6 +335,7 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
     setState(() {
       _importedDevice = null;
       _importedToken = null;
+      _importedAlreadyExisted = false;
       _statusMessage = null;
       _isError = false;
     });
@@ -529,12 +548,16 @@ class _QrCodeScannerPageState extends ConsumerState<QrCodeScannerPage>
                                   Expanded(
                                     child: OutlinedButton(
                                       key: const Key('qr-open-device-button'),
-                                      onPressed: () {
-                                        final id = _importedDevice!.id;
-                                        GoRouter.maybeOf(context)?.push(
-                                          AppRoutes.deviceDetailsPath(id),
-                                        );
-                                      },
+                                      onPressed:
+                                          _importedDevice!.id.trim().isEmpty
+                                          ? null
+                                          : () {
+                                              final id = _importedDevice!.id
+                                                  .trim();
+                                              GoRouter.maybeOf(context)?.go(
+                                                AppRoutes.deviceDetailsPath(id),
+                                              );
+                                            },
                                       child: Text(
                                         l10n.tr('Mở thiết bị', 'Open Device'),
                                       ),
